@@ -4,7 +4,7 @@ import { createWorkbenchLoginSession } from "./workbench-login-session";
 describe("createWorkbenchLoginSession", () => {
   it("authenticates credentials and issues one database Web session", async () => {
     const cookieStore = { set: vi.fn() };
-    const request = new Request("http://localhost:3000/login");
+    const request = new Request("https://www.humanthread.cn/login");
     const authenticateUser = vi.fn().mockResolvedValue({
       id: "user_owner",
       email: "caoty@luckydcms.com",

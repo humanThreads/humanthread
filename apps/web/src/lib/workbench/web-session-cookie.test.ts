@@ -12,7 +12,7 @@ describe("web session cookies", () => {
     setWebSessionCookie({
       cookieStore,
       token: "opaque",
-      request: new Request("http://localhost:3000/login"),
+      request: new Request("https://www.humanthread.cn/login"),
     });
     expect(cookieStore.set).toHaveBeenCalledWith(WEB_SESSION_COOKIE, "opaque", {
       httpOnly: true,

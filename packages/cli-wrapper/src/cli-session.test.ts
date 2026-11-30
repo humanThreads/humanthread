@@ -10,7 +10,7 @@ describe("CLI session storage", () => {
     const directory = await mkdtemp(join(tmpdir(), "humanthread-cli-test-"));
     const path = join(directory, "config", "cli-session.json");
     const session = {
-      baseUrl: "http://localhost:3000",
+      baseUrl: "https://www.humanthread.cn",
       installationId: "ht-cli-installation",
       deviceId: "cli_device_1",
       sessionId: "desktop_session_1",

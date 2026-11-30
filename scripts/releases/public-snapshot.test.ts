@@ -45,7 +45,9 @@ describe("public snapshot export", () => {
     );
     expect(sanitizePublicText("host=internal.example.com")).toBe("host=internal.example.com");
     expect(sanitizePublicText("db=192.0.2.10")).toBe("db=192.0.2.10");
-    expect(sanitizePublicText('SITE="http://localhost:3000"')).toBe('SITE="http://localhost:3000"');
+    // 官网是公开地址：README 里的 https://www.humanthread.cn 必须原样保留，
+    // 改成 localhost:3000 会让公开 README 指向本机。
+    expect(sanitizePublicText('SITE="https://www.humanthread.cn"')).toBe('SITE="https://www.humanthread.cn"');
   });
 
   it("drops internal identifiers from the built snapshot", () => {

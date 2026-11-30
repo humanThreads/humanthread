@@ -30,7 +30,7 @@ const ARCHIVE_SHA256 = createHash("sha256").update(ARCHIVE).digest("hex");
 
 function request(token = "htwps_session"): Request {
   return new Request(
-    `http://localhost:3000/api/worker-pools/assignments/${AGENT_RUN_ID}/plugin-packages/${PACKAGE_VERSION_ID}?poolId=${POOL_ID}`,
+    `https://www.humanthread.cn/api/worker-pools/assignments/${AGENT_RUN_ID}/plugin-packages/${PACKAGE_VERSION_ID}?poolId=${POOL_ID}`,
     { headers: token ? { "x-worker-pool-session": token } : {} },
   );
 }
@@ -178,7 +178,7 @@ describe("worker plugin package download", () => {
 
   it("does not use worker-supplied object keys or credentials", async () => {
     const malicious = new Request(
-      `http://localhost:3000/api/worker-pools/assignments/${AGENT_RUN_ID}/plugin-packages/${PACKAGE_VERSION_ID}?poolId=${POOL_ID}&objectKey=/etc/passwd`,
+      `https://www.humanthread.cn/api/worker-pools/assignments/${AGENT_RUN_ID}/plugin-packages/${PACKAGE_VERSION_ID}?poolId=${POOL_ID}&objectKey=/etc/passwd`,
       { headers: { "x-worker-pool-session": "htwps_session" } },
     );
 

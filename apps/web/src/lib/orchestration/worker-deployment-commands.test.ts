@@ -46,8 +46,8 @@ describe("Worker 部署命令模型", () => {
   });
 
   it("部署命令携带 Worker Pool 注册凭证，更新和卸载命令不重复暴露凭证", () => {
-    const result = generateWorkerDeploymentCommands({ ...base, runtime: "docker", namespace: "ht", platformUrl: "http://localhost:3000", poolName: "ht-agnet", poolToken: "htwp_test_token" });
-    expect(result.commands[0]!.command).toContain("HT_PLATFORM_URL='http://localhost:3000'");
+    const result = generateWorkerDeploymentCommands({ ...base, runtime: "docker", namespace: "ht", platformUrl: "https://www.humanthread.cn", poolName: "ht-agnet", poolToken: "htwp_test_token" });
+    expect(result.commands[0]!.command).toContain("HT_PLATFORM_URL='https://www.humanthread.cn'");
     expect(result.commands[0]!.command).toContain("HT_WORKER_POOL_TOKEN=%s");
     expect(result.commands[0]!.command).toContain("'htwp_test_token'");
     expect(result.commands[0]!.command).toContain("'ht-agnet'");

@@ -24,7 +24,7 @@ const tokens = {
 const oldPassword = "integration-old-password";
 const newPassword = "integration-new-password";
 const now = new Date("2026-08-12T08:00:00.000Z");
-const request = new Request("http://localhost:3000/login", {
+const request = new Request("https://www.humanthread.cn/login", {
   headers: {
     "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140.0",
     "x-forwarded-for": "192.0.2.10",

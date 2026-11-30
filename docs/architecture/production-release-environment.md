@@ -112,7 +112,7 @@ HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY="<random-secret>"
 HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY="<random-secret>"
 # 逗号分隔；仅允许这里的私仓域名参与项目仓库校验。
 HUMANTHREAD_PRIVATE_GIT_HOST_ALLOWLIST="git.example.com"
-HUMANTHREAD_SITE_BASE_URL="http://localhost:3000"
+HUMANTHREAD_SITE_BASE_URL="https://www.humanthread.cn"
 HUMANTHREAD_SMTP_HOST="smtp.qiye.aliyun.com"
 HUMANTHREAD_SMTP_PORT="465"
 HUMANTHREAD_SMTP_USERNAME="server@humanthread.cn"
@@ -255,7 +255,7 @@ export HUMANTHREAD_SITE_BASE_URL="https://internal.example.com"
 K8S_NAMESPACE=etl ./scripts/apply-production-secrets.sh
 ```
 
-如果是在生产机或生产发版流程中执行，则不要做这条覆写，继续保持 `http://localhost:3000`。
+如果是在生产机或生产发版流程中执行，则不要做这条覆写，继续保持 `https://www.humanthread.cn`。
 
 ```bash
 set -a
@@ -358,7 +358,7 @@ DATABASE_URL="mysql://<user>:<url-encoded-password>@<host>:<port>/humanthread"
 HUMANTHREAD_BINDING_CODE_SECRET="<random-secret>"
 HUMANTHREAD_WEB_SESSION_SECRET="<random-secret>"
 HUMANTHREAD_DESKTOP_SESSION_SECRET="<independent-random-secret>"
-HUMANTHREAD_SITE_BASE_URL="http://localhost:3000"
+HUMANTHREAD_SITE_BASE_URL="https://www.humanthread.cn"
 HUMANTHREAD_SMTP_HOST="smtp.qiye.aliyun.com"
 HUMANTHREAD_SMTP_PORT="465"
 HUMANTHREAD_SMTP_USERNAME="server@humanthread.cn"
@@ -522,9 +522,9 @@ curl -fsSI http://127.0.0.1:3000/downloads/local-agent/macos
 再从开发机验证公网域名：
 
 ```bash
-curl -fsS http://localhost:3000/api/health
-curl -fsS http://localhost:3000/api/health/db
-curl -fsSI http://localhost:3000/downloads/local-agent/macos
+curl -fsS https://www.humanthread.cn/api/health
+curl -fsS https://www.humanthread.cn/api/health/db
+curl -fsSI https://www.humanthread.cn/downloads/local-agent/macos
 ```
 
 > `internal.example.com` 是内部 K8s Ingress，`www.humanthread.cn` 才是

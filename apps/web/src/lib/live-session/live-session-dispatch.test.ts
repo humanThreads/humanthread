@@ -46,7 +46,7 @@ describe("live session dispatch", () => {
         updatedAt: now.toISOString(),
       },
       executionTicket: { token: "lst1.attempt.execution" },
-      relayBaseUrl: "http://localhost:3000",
+      relayBaseUrl: "https://www.humanthread.cn",
     });
 
     expect(dispatch).toMatchObject({
@@ -76,7 +76,7 @@ describe("live session dispatch", () => {
         status: "starting",
         expiresAt: new Date("2026-09-24T10:30:00.000Z"),
       },
-      relayBaseUrl: "http://localhost:3000",
+      relayBaseUrl: "https://www.humanthread.cn",
       now,
     });
 
@@ -106,7 +106,7 @@ describe("live session dispatch", () => {
         status: "ended",
         expiresAt: new Date("2026-09-24T10:30:00.000Z"),
       },
-      relayBaseUrl: "http://localhost:3000",
+      relayBaseUrl: "https://www.humanthread.cn",
       now,
     })).toThrow("Live session is not dispatchable");
   });
@@ -131,7 +131,7 @@ describe("live session dispatch", () => {
       deviceId: "device_1",
       userId: "user_1",
       now,
-      relayBaseUrl: "http://localhost:3000",
+      relayBaseUrl: "https://www.humanthread.cn",
       load,
     })).resolves.toMatchObject({ sessionId });
     expect(load).toHaveBeenCalledWith("device_1", "user_1", now);
@@ -158,7 +158,7 @@ describe("live session dispatch", () => {
       deviceId: "device_1",
       userId: "user_1",
       now,
-      relayBaseUrl: "http://localhost:3000",
+      relayBaseUrl: "https://www.humanthread.cn",
       load,
       claimStarting,
     });
@@ -186,7 +186,7 @@ describe("live session dispatch", () => {
       ownerUserId: "user_1",
       target: { type: "worker_pool", id: "b".repeat(32) },
       loopRunId: "loop_1",
-      relayBaseUrl: "http://localhost:3000",
+      relayBaseUrl: "https://www.humanthread.cn",
       now,
       load,
     })).resolves.toMatchObject({ sessionId });
@@ -220,7 +220,7 @@ describe("live session dispatch", () => {
       ownerUserId: "user_1",
       target: { type: "worker_pool", id: "b".repeat(32) },
       loopRunId: "loop_1",
-      relayBaseUrl: "http://localhost:3000",
+      relayBaseUrl: "https://www.humanthread.cn",
       now,
       load,
       markRunning,
@@ -251,7 +251,7 @@ describe("live session dispatch", () => {
     await expect(findDispatchableWorkerLiveSession({
       workerPoolId: "b".repeat(32),
       now,
-      relayBaseUrl: "http://localhost:3000",
+      relayBaseUrl: "https://www.humanthread.cn",
       load,
       claimStarting: claim,
     })).resolves.toBeNull();
@@ -281,7 +281,7 @@ describe("live session dispatch", () => {
       deviceId: "device_1",
       userId: "user_1",
       now,
-      relayBaseUrl: "http://localhost:3000",
+      relayBaseUrl: "https://www.humanthread.cn",
       load,
     });
 
@@ -313,7 +313,7 @@ describe("live session dispatch", () => {
       deviceId: "device_1",
       userId: "user_1",
       now,
-      relayBaseUrl: "http://localhost:3000",
+      relayBaseUrl: "https://www.humanthread.cn",
       load,
     });
 

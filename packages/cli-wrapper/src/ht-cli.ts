@@ -117,7 +117,7 @@ async function main() {
   }
   if (args.command === "login") {
     const existing = await loadCliSession().catch(() => null);
-    const installation = existing ?? { baseUrl: process.env.HT_API_BASE_URL?.trim() || "http://localhost:3000", ...createCliInstallation() };
+    const installation = existing ?? { baseUrl: process.env.HT_API_BASE_URL?.trim() || "https://www.humanthread.cn", ...createCliInstallation() };
     const session = await loginCliSession({
       baseUrl: process.env.HT_API_BASE_URL?.trim() || installation.baseUrl,
       email: args.email,

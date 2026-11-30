@@ -9,7 +9,7 @@
   随根包同步为 `0.1.6`。
   `apps/desktop-design-preview` 为内部预览包，本次一并统一版本号，但仍不参与发布。
 - 私有化部署不再渲染本地客户端下载目录：工作台下载入口与 `/downloads`
-  直接跳转到官网 `http://localhost:3000/downloads`。
+  直接跳转到官网 `https://www.humanthread.cn/downloads`。
 
 ## 2026-09-23 — 初始化
 

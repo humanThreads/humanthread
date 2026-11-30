@@ -205,8 +205,8 @@ vi.mock("../../lib/workbench/workbench-settings", () => ({
 
 vi.mock("../../lib/workbench/workbench-site-settings", () => ({
   updateWorkbenchSiteSettings: vi.fn().mockResolvedValue({
-    siteBaseUrl: "http://localhost:3000",
-    mcpUrl: "http://localhost:3000/api/mcp",
+    siteBaseUrl: "https://www.humanthread.cn",
+    mcpUrl: "https://www.humanthread.cn/api/mcp",
   }),
 }));
 
@@ -838,13 +838,13 @@ describe("workbench server actions", () => {
 
   it("updates site settings and revalidates site-dependent settings pages", async () => {
     const formData = new FormData();
-    formData.set("siteBaseUrl", " http://localhost:3000/ ");
+    formData.set("siteBaseUrl", " https://www.humanthread.cn/ ");
 
     const state = await updateWorkbenchSiteSettingsAction({ ok: false }, formData);
 
     expect(updateWorkbenchSiteSettings).toHaveBeenCalledWith({
       userId: "user_owner",
-      siteBaseUrl: "http://localhost:3000/",
+      siteBaseUrl: "https://www.humanthread.cn/",
     });
     expect(revalidatePath).toHaveBeenCalledWith("/settings/admin");
     expect(revalidatePath).toHaveBeenCalledWith("/settings/mcp");

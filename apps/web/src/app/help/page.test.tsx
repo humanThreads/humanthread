@@ -53,7 +53,7 @@ describe("帮助中心", () => {
     const text = JSON.stringify(mcp);
 
     expect(text).toContain("codex mcp add humanthread");
-    expect(text).toContain("--url http://localhost:3000/api/mcp");
+    expect(text).toContain("--url https://www.humanthread.cn/api/mcp");
     expect(text).toContain("--bearer-token-env-var HUMANTHREAD_MCP_TOKEN");
     expect(text).toContain("Authorization: Bearer");
     expect(text).toContain("重启");

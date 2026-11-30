@@ -70,8 +70,8 @@ describe("POST /api/worker-pools/claim", () => {
     vi.mocked(assembleProjectMcpRuntimeServers).mockResolvedValue({ servers: [], environment: {} } as never);
     vi.mocked(claimWorkerValidationChallenge).mockResolvedValue(null as never);
     vi.mocked(getWorkbenchSiteSettings).mockResolvedValue({
-      siteBaseUrl: "http://localhost:3000",
-      mcpUrl: "http://localhost:3000/api/mcp",
+      siteBaseUrl: "https://www.humanthread.cn",
+      mcpUrl: "https://www.humanthread.cn/api/mcp",
       userTasks: {} as never,
     });
     vi.mocked(prisma.liveSession.findFirst).mockResolvedValue(null as never);
@@ -548,7 +548,7 @@ describe("POST /api/worker-pools/claim", () => {
     const body = await response.json();
 
     expect(body.result.assignment.checklistMcp).toEqual({
-      url: "http://localhost:3000/api/worker-pools/assignments/agent_run_1/checklist-mcp",
+      url: "https://www.humanthread.cn/api/worker-pools/assignments/agent_run_1/checklist-mcp",
     });
   });
 
@@ -816,8 +816,8 @@ describe("POST /api/worker-pools/claim queue isolation", () => {
     const { authenticateWorkerPoolSession, prisma } = await import("@humanthread/db");
     const { getWorkbenchSiteSettings } = await import("@/lib/workbench/workbench-site-settings");
     vi.mocked(getWorkbenchSiteSettings).mockResolvedValue({
-      siteBaseUrl: "http://localhost:3000",
-      mcpUrl: "http://localhost:3000/api/mcp",
+      siteBaseUrl: "https://www.humanthread.cn",
+      mcpUrl: "https://www.humanthread.cn/api/mcp",
       userTasks: {} as never,
     });
     vi.mocked(prisma.liveSession.updateMany).mockResolvedValue({ count: 1 } as never);

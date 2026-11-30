@@ -9,8 +9,8 @@ import {
 
 describe("workbench client download link", () => {
   it("keeps the in-app catalog on the official deployment", () => {
-    expect(isPrivateDeploymentSite("http://localhost:3000")).toBe(false);
-    expect(resolveClientDownloadHref("http://localhost:3000")).toBe("/downloads");
+    expect(isPrivateDeploymentSite("https://www.humanthread.cn")).toBe(false);
+    expect(resolveClientDownloadHref("https://www.humanthread.cn")).toBe("/downloads");
   });
 
   it("sends private deployments to the official site catalog", () => {
@@ -35,7 +35,7 @@ describe("workbench client download link", () => {
 
   it("ignores paths, ports and case when matching the official host", () => {
     expect(isPrivateDeploymentSite("https://WWW.HumanThread.cn/")).toBe(false);
-    expect(isPrivateDeploymentSite("http://localhost:3000:443")).toBe(false);
+    expect(isPrivateDeploymentSite("https://www.humanthread.cn:443")).toBe(false);
     expect(isPrivateDeploymentSite("https://mirror.humanthread.cn")).toBe(true);
   });
 
@@ -43,7 +43,7 @@ describe("workbench client download link", () => {
     expect(resolveClientDownloadRedirect("https://ht.example.com")).toBe(
       OFFICIAL_CLIENT_DOWNLOAD_URL,
     );
-    expect(resolveClientDownloadRedirect("http://localhost:3000")).toBeNull();
+    expect(resolveClientDownloadRedirect("https://www.humanthread.cn")).toBeNull();
     expect(resolveClientDownloadRedirect(null)).toBe(OFFICIAL_CLIENT_DOWNLOAD_URL);
   });
 });

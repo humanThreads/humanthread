@@ -51,7 +51,7 @@ describe("registerWorkbenchUser", () => {
       password: " correct-password ",
       verificationCode: "123456",
       cookieStore,
-      request: new Request("http://localhost:3000/register"),
+      request: new Request("https://www.humanthread.cn/register"),
       now,
       createSession,
       db: {
@@ -166,7 +166,7 @@ describe("registerWorkbenchUser", () => {
       verificationCode: "123456",
       cookieStore: { set: vi.fn() },
       now: new Date("2026-05-20T10:20:00.000Z"),
-      request: new Request("http://localhost:3000/register"),
+      request: new Request("https://www.humanthread.cn/register"),
       createSession: vi.fn().mockResolvedValue({ token: "session", session: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
       db: {
         user: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -225,7 +225,7 @@ describe("registerWorkbenchUser", () => {
         email: "alice@example.com",
         password: "correct-password",
         verificationCode: "123456",
-        request: new Request("http://localhost:3000/register"),
+        request: new Request("https://www.humanthread.cn/register"),
         cookieStore: { set: vi.fn() },
         db: {
           user: { findFirst: vi.fn() },
@@ -247,7 +247,7 @@ describe("registerWorkbenchUser", () => {
       verificationCode: "123456",
       cookieStore: { set: vi.fn() },
       now: new Date("2026-05-20T10:20:00.000Z"),
-      request: new Request("http://localhost:3000/register"),
+      request: new Request("https://www.humanthread.cn/register"),
       createSession: vi.fn().mockResolvedValue({ token: "session", session: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
       db: {
         user: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -313,7 +313,7 @@ describe("registerWorkbenchUser", () => {
         email: "alice@example.com",
         password: "correct-password",
         verificationCode: "123456",
-        request: new Request("http://localhost:3000/register"),
+        request: new Request("https://www.humanthread.cn/register"),
         cookieStore: {
           set: vi.fn(),
         },
@@ -356,7 +356,7 @@ describe("registerWorkbenchUser", () => {
         set: vi.fn(),
       },
       now: new Date("2026-05-20T10:20:00.000Z"),
-      request: new Request("http://localhost:3000/register"),
+      request: new Request("https://www.humanthread.cn/register"),
       createSession: vi.fn().mockResolvedValue({ token: "session", session: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
       db: {
         user: {
@@ -454,7 +454,7 @@ describe("registerWorkbenchUser", () => {
         email: "alice@example.com",
         password: "correct-password",
         verificationCode: "",
-        request: new Request("http://localhost:3000/register"),
+        request: new Request("https://www.humanthread.cn/register"),
         cookieStore: {
           set: vi.fn(),
         },

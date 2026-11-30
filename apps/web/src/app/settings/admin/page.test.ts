@@ -32,8 +32,8 @@ vi.mock("../../../lib/workbench/workbench-route-auth", () => ({
 
 vi.mock("../../../lib/workbench/workbench-site-settings", () => ({
   getWorkbenchSiteSettings: vi.fn().mockResolvedValue({
-    siteBaseUrl: "http://localhost:3000",
-    mcpUrl: "http://localhost:3000/api/mcp",
+    siteBaseUrl: "https://www.humanthread.cn",
+    mcpUrl: "https://www.humanthread.cn/api/mcp",
   }),
 }));
 
@@ -89,7 +89,7 @@ describe("Admin settings page", () => {
 
     expect(markup).toContain("平台设置");
     expect(markup).toContain("站点域名");
-    expect(markup).toContain("http://localhost:3000");
+    expect(markup).toContain("https://www.humanthread.cn");
     expect(markup).toContain('name="siteBaseUrl"');
     expect(markup).not.toContain("?site=");
   });

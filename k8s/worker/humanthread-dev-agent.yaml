@@ -40,7 +40,7 @@ spec:
           image: internal.example.com/library/humanthread-dev-worker@sha256:ea8224cef109e04e6d0eedd0a5648abfa2b37a8f2486102acbc0a0c146616adb
           imagePullPolicy: IfNotPresent
           env:
-            - { name: HT_PLATFORM_URL, value: http://localhost:3000 }
+            - { name: HT_PLATFORM_URL, value: https://www.humanthread.cn }
             - { name: HT_WORKER_POOL_NAME, value: ht-agnet }
             - { name: HT_WORKER_INSTANCE_ID, value: ht-agnet-01 }
             - { name: HT_WORKER_RUNTIME, value: kubernetes }
@@ -110,7 +110,7 @@ spec:
           image: internal.example.com/library/humanthread-dev-worker@sha256:ea8224cef109e04e6d0eedd0a5648abfa2b37a8f2486102acbc0a0c146616adb
           imagePullPolicy: IfNotPresent
           env:
-            - { name: HT_PLATFORM_URL, value: http://localhost:3000 }
+            - { name: HT_PLATFORM_URL, value: https://www.humanthread.cn }
             - { name: HT_WORKER_POOL_NAME, value: ht-agnet }
             - { name: HT_WORKER_INSTANCE_ID, value: ht-agnet-02 }
             - { name: HT_WORKER_RUNTIME, value: kubernetes }

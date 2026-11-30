@@ -1,7 +1,7 @@
 import { prisma } from "../../../../../packages/db/src/index";
 import { getUserTaskRollout, type UserTaskRollout } from "../tasks/task-rollout";
 
-export const DEFAULT_WORKBENCH_SITE_BASE_URL = "http://localhost:3000";
+export const DEFAULT_WORKBENCH_SITE_BASE_URL = "https://www.humanthread.cn";
 export const WORKBENCH_SITE_BASE_URL_SETTING_KEY = "siteBaseUrl";
 
 export interface WorkbenchSiteSettings {

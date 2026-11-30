@@ -9,7 +9,7 @@
 Android 客户端采用 Capacitor 壳复用现有响应式 Web 工作台，而不是新写原生业务：
 
 - 原生工程：`apps/mobile-android`（Capacitor 8，`com.humanthread.mobile`）。
-- 默认加载部署地址 `http://localhost:3000`（`HUMANTHREAD_MOBILE_SERVER_URL` 可覆盖，
+- 默认加载部署地址 `https://www.humanthread.cn`（`HUMANTHREAD_MOBILE_SERVER_URL` 可覆盖，
   支持私有化部署）。
 - 本地 `www/` 仅作为离线占位页；启动后由 WebView 加载工作台，登录、任务、审批、
   文档等能力直接复用 Web 端。
@@ -83,7 +83,7 @@ k8s-linux agent 需要 JDK 21；Android SDK 不存在时流水线会用
   Jenkins 凭据配置后替换。
 - `aapt2 dump badging`：`package=com.humanthread.mobile`、`versionCode=103`、
   `versionName=0.1.3`、`targetSdkVersion=36`、label `HumanThread`。
-- 包内 `assets/capacitor.config.json`：`server.url=http://localhost:3000`、
+- 包内 `assets/capacitor.config.json`：`server.url=https://www.humanthread.cn`、
   `cleartext=false`。
 
 ## 5. 未完成 / 阻塞

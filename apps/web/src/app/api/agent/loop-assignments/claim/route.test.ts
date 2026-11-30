@@ -34,8 +34,8 @@ vi.mock("@humanthread/db", () => ({
 
 vi.mock("../../../../../lib/workbench/workbench-site-settings", () => ({
   getWorkbenchSiteSettings: vi.fn().mockResolvedValue({
-    siteBaseUrl: "http://localhost:3000",
-    mcpUrl: "http://localhost:3000/api/mcp",
+    siteBaseUrl: "https://www.humanthread.cn",
+    mcpUrl: "https://www.humanthread.cn/api/mcp",
     userTasks: {},
   }),
 }));

@@ -106,11 +106,11 @@ describe("local gateway configuration", () => {
 
   it("accepts a staging base path without trusting the public alias for platform API calls", () => {
     const config = loadGatewayConfig(environment({
-      HUMANTHREAD_GATEWAY_PLATFORM_URL: "http://localhost:3000",
+      HUMANTHREAD_GATEWAY_PLATFORM_URL: "https://www.humanthread.cn",
       HUMANTHREAD_GATEWAY_PLATFORM_API_URL: "http://127.0.0.1:8080/ht-stage",
     }));
 
-    expect(config.platformUrl).toBe("http://localhost:3000");
+    expect(config.platformUrl).toBe("https://www.humanthread.cn");
     expect(config.apiBaseUrl).toBe("http://127.0.0.1:8080/ht-stage");
   });
 

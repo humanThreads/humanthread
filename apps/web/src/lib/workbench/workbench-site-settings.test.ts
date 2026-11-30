@@ -8,8 +8,8 @@ import {
 
 describe("workbench site settings", () => {
   it("normalizes a public site base URL", () => {
-    expect(normalizeWorkbenchSiteBaseUrl(" http://localhost:3000/ ")).toBe(
-      "http://localhost:3000",
+    expect(normalizeWorkbenchSiteBaseUrl(" https://www.humanthread.cn/ ")).toBe(
+      "https://www.humanthread.cn",
     );
     expect(normalizeWorkbenchSiteBaseUrl("http://humanthread.local:50888/")).toBe(
       "http://humanthread.local:50888",

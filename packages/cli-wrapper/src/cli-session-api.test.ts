@@ -18,14 +18,14 @@ describe("CLI session API", () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => sessionResponse });
 
     await expect(loginCliSession({
-      baseUrl: "http://localhost:3000/",
+      baseUrl: "https://www.humanthread.cn/",
       email: "person@example.com",
       password: "secret",
       installationId: "ht-cli-installation",
       deviceId: "cli_device_1",
       fetch,
-    })).resolves.toMatchObject({ baseUrl: "http://localhost:3000", accessToken: "v1.access.signature" });
-    expect(fetch).toHaveBeenCalledWith("http://localhost:3000/api/desktop/session", expect.objectContaining({
+    })).resolves.toMatchObject({ baseUrl: "https://www.humanthread.cn", accessToken: "v1.access.signature" });
+    expect(fetch).toHaveBeenCalledWith("https://www.humanthread.cn/api/desktop/session", expect.objectContaining({
       method: "POST",
       body: expect.stringContaining('"email":"person@example.com"'),
     }));
@@ -42,7 +42,7 @@ describe("CLI session API", () => {
       },
     }) });
     await expect(refreshCliSession({
-      baseUrl: "http://localhost:3000",
+      baseUrl: "https://www.humanthread.cn",
       installationId: "ht-cli-installation",
       deviceId: "cli_device_1",
       sessionId: "desktop_session_1",
@@ -50,7 +50,7 @@ describe("CLI session API", () => {
       accessExpiresAt: "2026-08-26T07:00:00.000Z",
       refreshToken: "ht_desktop_refresh_old",
     }, fetch)).resolves.toMatchObject({ accessToken: "v1.access.signature", refreshToken: "ht_desktop_refresh_1" });
-    expect(fetch).toHaveBeenCalledWith("http://localhost:3000/api/desktop/session/refresh", expect.objectContaining({
+    expect(fetch).toHaveBeenCalledWith("https://www.humanthread.cn/api/desktop/session/refresh", expect.objectContaining({
       body: JSON.stringify({ sessionId: "desktop_session_1", refreshToken: "ht_desktop_refresh_old" }),
     }));
   });

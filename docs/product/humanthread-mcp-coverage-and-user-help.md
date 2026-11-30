@@ -64,7 +64,7 @@
 
 ```yaml
 server: humanthread
-url: http://localhost:3000/api/mcp
+url: https://www.humanthread.cn/api/mcp
 transport: http
 auth: bearer
 ```
@@ -75,7 +75,7 @@ auth: bearer
 - `transport: http` 容易被理解为普通 HTTP 或旧版 SSE；实际部署使用 Streamable HTTP，并采用无状态 POST JSON-RPC。
 - Bearer Token 的传递方式没有被说明。实际需要 HTTP 请求头 `Authorization: Bearer <token>`，或由客户端支持的等价环境变量机制。
 - 帮助中心写 `transport: streamable-http`，与设置页的 `transport: http` 不一致。
-- 官方默认地址是 `http://localhost:3000/api/mcp`，帮助中心写成了不带 `www` 的地址。私有化部署时两者都可能不同，应以“设置 -> MCP 凭据”页面显示的 URL 为准。
+- 官方默认地址是 `https://www.humanthread.cn/api/mcp`，帮助中心写成了不带 `www` 的地址。私有化部署时两者都可能不同，应以“设置 -> MCP 凭据”页面显示的 URL 为准。
 
 ### 3.2 写操作并非全部需要 `expectedVersion`
 
@@ -168,7 +168,7 @@ export HUMANTHREAD_MCP_TOKEN='<从设置页复制的 Token>'
 
 ```bash
 codex mcp add humanthread \
-  --url http://localhost:3000/api/mcp \
+  --url https://www.humanthread.cn/api/mcp \
   --bearer-token-env-var HUMANTHREAD_MCP_TOKEN
 ```
 
@@ -188,7 +188,7 @@ codex mcp get humanthread --json
   "enabled": true,
   "transport": {
     "type": "streamable_http",
-    "url": "http://localhost:3000/api/mcp",
+    "url": "https://www.humanthread.cn/api/mcp",
     "bearer_token_env_var": "HUMANTHREAD_MCP_TOKEN"
   }
 }
@@ -461,7 +461,7 @@ pnpm --filter @humanthread/web exec vitest run \
 
 ```toml
 [mcp_servers.humanthread]
-url = "http://localhost:3000/api/mcp"
+url = "https://www.humanthread.cn/api/mcp"
 bearer_token_env_var = "HUMANTHREAD_MCP_TOKEN"
 ```
 

@@ -25,7 +25,7 @@ describe("download rate limit", () => {
   });
 
   it("uses the proxy IP and coarse platform family without retaining the full user agent", () => {
-    const request = new Request("http://localhost:3000/downloads/local-agent/macos", {
+    const request = new Request("https://www.humanthread.cn/downloads/local-agent/macos", {
       headers: {
         "x-forwarded-for": "203.0.113.20, 192.0.2.10",
         "user-agent": "HumanThread Local Agent macOS secret-build-marker",

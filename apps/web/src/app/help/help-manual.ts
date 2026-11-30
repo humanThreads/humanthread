@@ -68,7 +68,7 @@ function applyMcpReviewCorrections(division: HelpManualDivision): HelpManualDivi
         blocks: [
           {
             kind: "code",
-            text: "# Codex：先在客户端环境中设置 HUMANTHREAD_MCP_TOKEN，再执行\nexport HUMANTHREAD_MCP_TOKEN='<从设置页复制的 Token>'\ncodex mcp add humanthread \\\n  --url http://localhost:3000/api/mcp \\\n  --bearer-token-env-var HUMANTHREAD_MCP_TOKEN\n\n# 其他支持 Streamable HTTP 的客户端使用以下字段\nserver name: humanthread\nMCP URL: http://localhost:3000/api/mcp\nHTTP header: Authorization: Bearer <Token>\nprotocol request: POST JSON-RPC (stateless)\nprivate deployment: replace the URL with the address shown in Settings -> MCP Credentials",
+            text: "# Codex：先在客户端环境中设置 HUMANTHREAD_MCP_TOKEN，再执行\nexport HUMANTHREAD_MCP_TOKEN='<从设置页复制的 Token>'\ncodex mcp add humanthread \\\n  --url https://www.humanthread.cn/api/mcp \\\n  --bearer-token-env-var HUMANTHREAD_MCP_TOKEN\n\n# 其他支持 Streamable HTTP 的客户端使用以下字段\nserver name: humanthread\nMCP URL: https://www.humanthread.cn/api/mcp\nHTTP header: Authorization: Bearer <Token>\nprotocol request: POST JSON-RPC (stateless)\nprivate deployment: replace the URL with the address shown in Settings -> MCP Credentials",
           },
         ],
       };

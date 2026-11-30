@@ -74,7 +74,7 @@ describe("web session store", () => {
     const result = await createWebSession({
       userId: "user_1",
       now,
-      request: new Request("http://localhost:3000/login", {
+      request: new Request("https://www.humanthread.cn/login", {
         headers: {
           "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140.0",
           "x-forwarded-for": "203.0.113.8, 192.0.2.10",

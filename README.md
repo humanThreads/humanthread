@@ -2,7 +2,7 @@
 
 HumanThread 是一个 self-hosted 的 AI 交付平台。任务、文档、执行、审批都在同一个工作区里，谁改了什么、卡在哪一步、结果有没有人确认，都能在任务页上翻到。
 
-- 官网：<http://localhost:3000>
+- 官网：<https://www.humanthread.cn>
 - 开源仓库：<https://github.com/humanThreads/humanthread>
 - 默认分支：`main`
 
@@ -74,10 +74,10 @@ docs/                       产品、架构、路线图、发布与验收记录
 
 | 用途 | 地址 |
 | --- | --- |
-| 官网 / Web 工作台 | <http://localhost:3000> |
-| 健康检查 | <http://localhost:3000/api/health> |
-| 数据库健康检查 | <http://localhost:3000/api/health/db> |
-| MCP 入口（POST） | `http://localhost:3000/api/mcp` |
+| 官网 / Web 工作台 | <https://www.humanthread.cn> |
+| 健康检查 | <https://www.humanthread.cn/api/health> |
+| 数据库健康检查 | <https://www.humanthread.cn/api/health/db> |
+| MCP 入口（POST） | `https://www.humanthread.cn/api/mcp` |
 
 ## 镜像
 

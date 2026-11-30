@@ -21,7 +21,7 @@ vi.mock("../../../../lib/agent/agent-binding-code-issuer", () => ({
 }));
 
 function request(body: Record<string, unknown> = {}) {
-  return new Request("http://localhost:3000/api/agent/binding-code", {
+  return new Request("https://www.humanthread.cn/api/agent/binding-code", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),

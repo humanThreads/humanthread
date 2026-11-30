@@ -22,8 +22,8 @@ describe("Downloads page", () => {
 
   it("sends private deployments to the official catalog instead of rendering a local one", () => {
     expect(resolveDownloadsPageRedirect({ HUMANTHREAD_SITE_BASE_URL: "https://ht.example.com" }))
-      .toBe("http://localhost:3000/downloads");
-    expect(resolveDownloadsPageRedirect({ HUMANTHREAD_SITE_BASE_URL: "http://localhost:3000" }))
+      .toBe("https://www.humanthread.cn/downloads");
+    expect(resolveDownloadsPageRedirect({ HUMANTHREAD_SITE_BASE_URL: "https://www.humanthread.cn" }))
       .toBeNull();
     expect(resolveDownloadsPageRedirect({})).toBeNull();
   });

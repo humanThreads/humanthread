@@ -18,7 +18,7 @@ import {
 } from "./entrypoint.mjs";
 
 test("validates the bootstrap token without inspecting model credentials", () => {
-  assert.deepEqual(validateRuntimeEnvironment({ HT_WORKER_POOL_TOKEN: "token", HT_PLATFORM_URL: "http://localhost:3000", HT_WORKER_POOL_NAME: "disaster-gpu" }), []);
+  assert.deepEqual(validateRuntimeEnvironment({ HT_WORKER_POOL_TOKEN: "token", HT_PLATFORM_URL: "https://www.humanthread.cn", HT_WORKER_POOL_NAME: "disaster-gpu" }), []);
   assert.deepEqual(validateRuntimeEnvironment({}), ["HT_WORKER_POOL_TOKEN is required", "HT_WORKER_POOL_NAME is required"]);
 });
 
@@ -34,7 +34,7 @@ test("accepts a task-scoped Gateway session file instead of a platform Pool toke
 });
 
 test("requires the pool display name so the token and deployment label cannot drift", () => {
-  assert.deepEqual(validateRuntimeEnvironment({ HT_WORKER_POOL_TOKEN: "token", HT_PLATFORM_URL: "http://localhost:3000" }), ["HT_WORKER_POOL_NAME is required"]);
+  assert.deepEqual(validateRuntimeEnvironment({ HT_WORKER_POOL_TOKEN: "token", HT_PLATFORM_URL: "https://www.humanthread.cn" }), ["HT_WORKER_POOL_NAME is required"]);
 });
 
 test("uses the optional pool name as the visible Worker identity", () => {

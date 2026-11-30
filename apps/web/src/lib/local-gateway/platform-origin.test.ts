@@ -11,7 +11,7 @@ describe("resolvePlatformOrigin", () => {
         "x-forwarded-proto": "https",
         host: "web-service:3000",
       } },
-    ))).toBe("http://localhost:3000");
+    ))).toBe("https://www.humanthread.cn");
   });
 
   it("keeps a non-default forwarded port and rejects invalid protocols", () => {
@@ -29,7 +29,7 @@ describe("resolvePlatformOrigin", () => {
         "x-forwarded-host": "www.humanthread.cn",
         "x-forwarded-proto": "javascript",
       } },
-    ))).toBe("http://localhost:3000");
+    ))).toBe("https://www.humanthread.cn");
   });
 
   it("uses the external forwarded protocol instead of the internal proxy hop", () => {

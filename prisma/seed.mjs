@@ -116,7 +116,7 @@ async function main() {
     update: {},
     create: {
       key: "siteBaseUrl",
-      value: process.env.HUMANTHREAD_SITE_BASE_URL?.trim() || "http://localhost:3000",
+      value: process.env.HUMANTHREAD_SITE_BASE_URL?.trim() || "https://www.humanthread.cn",
     },
   });
 

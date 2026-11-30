@@ -48,7 +48,7 @@ function managedGroup() {
 }
 
 function newInstallCommand(path: string, extraArguments = ""): string {
-  return `printf '请粘贴一次性绑定码: '; read -rs HT_BINDING_TOKEN; echo; ht_installer="$(mktemp)"; chmod 600 "$ht_installer"; curl -fsSL 'http://localhost:3000${path}' -o "$ht_installer" && printf '%s\\n' "$HT_BINDING_TOKEN" | bash "$ht_installer" --binding-token-stdin ${extraArguments}; ht_status=$?; rm -f "$ht_installer"; test "$ht_status" -eq 0`;
+  return `printf '请粘贴一次性绑定码: '; read -rs HT_BINDING_TOKEN; echo; ht_installer="$(mktemp)"; chmod 600 "$ht_installer"; curl -fsSL 'https://www.humanthread.cn${path}' -o "$ht_installer" && printf '%s\\n' "$HT_BINDING_TOKEN" | bash "$ht_installer" --binding-token-stdin ${extraArguments}; ht_status=$?; rm -f "$ht_installer"; test "$ht_status" -eq 0`;
 }
 
 function issuedResponse(roleHint: "leader" | "standby" = "leader") {

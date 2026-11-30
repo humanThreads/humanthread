@@ -41,7 +41,7 @@ describe("GET /downloads/artifacts/[...artifact]", () => {
 
   it("requires a Workbench session before signing", async () => {
     const response = await GET(
-      new Request("http://localhost:3000/downloads/artifacts/desktop/macos/arm64"),
+      new Request("https://www.humanthread.cn/downloads/artifacts/desktop/macos/arm64"),
       { params: Promise.resolve({ artifact: ["desktop", "macos", "arm64"] }) },
     );
     expect(response.status).toBe(302);
@@ -51,10 +51,10 @@ describe("GET /downloads/artifacts/[...artifact]", () => {
   });
 
   it("rejects unknown and unpublished artifact paths", async () => {
-    expect((await GET(new Request("http://localhost:3000/downloads/artifacts/nope"), {
+    expect((await GET(new Request("https://www.humanthread.cn/downloads/artifacts/nope"), {
       params: Promise.resolve({ artifact: ["nope"] }),
     })).status).toBe(404);
-    expect((await GET(new Request("http://localhost:3000/downloads/artifacts/mobile/android"), {
+    expect((await GET(new Request("https://www.humanthread.cn/downloads/artifacts/mobile/android"), {
       params: Promise.resolve({ artifact: ["mobile", "android"] }),
     })).status).toBe(404);
     expect(signatureUrl).not.toHaveBeenCalled();
@@ -62,7 +62,7 @@ describe("GET /downloads/artifacts/[...artifact]", () => {
 
   it("signs the catalog object with bounded response headers", async () => {
     const response = await GET(
-      new Request("http://localhost:3000/downloads/artifacts/desktop/macos/arm64", {
+      new Request("https://www.humanthread.cn/downloads/artifacts/desktop/macos/arm64", {
         headers: { "x-forwarded-for": "203.0.113.10", "user-agent": "Browser" },
       }),
       { params: Promise.resolve({ artifact: ["desktop", "macos", "arm64"] }) },

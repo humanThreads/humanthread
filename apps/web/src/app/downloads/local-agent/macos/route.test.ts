@@ -15,7 +15,7 @@ describe("GET /downloads/local-agent/macos", () => {
 
   it("delegates to the authenticated macOS arm64 release route", async () => {
     const route = await import("./route");
-    const request = new Request("http://localhost:3000/downloads/local-agent/macos");
+    const request = new Request("https://www.humanthread.cn/downloads/local-agent/macos");
 
     const response = await route.GET(request);
 
@@ -35,7 +35,7 @@ describe("GET /downloads/local-agent/macos", () => {
     }));
     const route = await import("./route");
 
-    const response = await route.GET(new Request("http://localhost:3000/downloads/local-agent/macos"));
+    const response = await route.GET(new Request("https://www.humanthread.cn/downloads/local-agent/macos"));
 
     expect(response.status).toBe(404);
     expect(response.headers.get("cache-control")).toBe("no-store");

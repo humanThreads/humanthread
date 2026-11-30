@@ -81,7 +81,6 @@ export const PUBLIC_TEXT_SUBSTITUTIONS = [
   [/\b[a-z0-9-]+\.luckydcms\.com\b/giu, "internal.example.com"],
   [/\b[a-z0-9-]+\.lucky37\.cn\b/giu, "internal.example.com"],
   [PRIVATE_ADDRESS_PATTERN, "192.0.2.10"],
-  [/https:\/\/www\.humanthread\.cn\b/gu, "http://localhost:3000"],
 ];
 
 /**

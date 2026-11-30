@@ -348,7 +348,7 @@ export HT_WORKER_POOL_TOKEN='<Pool 启动 Token>'
 export HT_WORKER_POOL_NAME='<Pool 显示名>'
 
 ht worker run \
-  --platform-url http://localhost:3000 \
+  --platform-url https://www.humanthread.cn \
   --pool-token-env HT_WORKER_POOL_TOKEN \
   --state-dir /var/lib/humanthread
 ```
@@ -543,7 +543,7 @@ node packages/cli-wrapper/dist/ht-cli.js runtime list
 
 ```bash
 node packages/cli-wrapper/dist/ht-cli.js worker run \
-  --platform-url http://localhost:3000 \
+  --platform-url https://www.humanthread.cn \
   --pool-token-env HT_WORKER_POOL_TOKEN \
   --state-dir relative
 ```
@@ -554,7 +554,7 @@ node packages/cli-wrapper/dist/ht-cli.js worker run \
 
 ```bash
 env -u HT_WORKER_POOL_TOKEN node packages/cli-wrapper/dist/ht-cli.js worker run \
-  --platform-url http://localhost:3000 \
+  --platform-url https://www.humanthread.cn \
   --pool-token-env HT_WORKER_POOL_TOKEN \
   --state-dir /tmp/humanthread-cli-audit \
   --json

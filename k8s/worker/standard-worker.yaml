@@ -30,7 +30,7 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: HT_PLATFORM_URL
-              value: http://localhost:3000
+              value: https://www.humanthread.cn
             - name: HT_WORKER_POOL_NAME
               value: standard-linux
             - name: HT_MAX_CONCURRENT_RUNS

@@ -12,8 +12,8 @@ describe("SiteSettingsForm", () => {
     const user = userEvent.setup();
     render(
       <SiteSettingsForm
-        initialSiteBaseUrl="http://localhost:3000"
-        mcpUrl="http://localhost:3000/api/mcp"
+        initialSiteBaseUrl="https://www.humanthread.cn"
+        mcpUrl="https://www.humanthread.cn/api/mcp"
         action={vi.fn().mockResolvedValue({ ok: false, formError: "Site administrator permission is required" })}
       />,
     );

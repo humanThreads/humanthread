@@ -15,7 +15,7 @@ const BINDING_TOKEN = "htgw_fixture-one-time-binding-reference";
 
 function baseInput() {
   return {
-    platformUrl: "http://localhost:3000",
+    platformUrl: "https://www.humanthread.cn",
     companyId: "company_1",
     groupId: "b".repeat(32),
     bindingToken: BINDING_TOKEN,
@@ -32,7 +32,7 @@ function expectStdinDelivery(command: string, installerPath: string): void {
   expect(command).toContain("printf '请粘贴一次性绑定码: '; read -rs HT_BINDING_TOKEN");
   expect(command).toContain('ht_installer="$(mktemp)"');
   expect(command).toContain('chmod 600 "$ht_installer"');
-  expect(command).toContain(`curl -fsSL 'http://localhost:3000${installerPath}' -o "$ht_installer"`);
+  expect(command).toContain(`curl -fsSL 'https://www.humanthread.cn${installerPath}' -o "$ht_installer"`);
   expect(command).toContain('printf \'%s\\n\' "$HT_BINDING_TOKEN" | bash "$ht_installer" --binding-token-stdin');
   expect(command).toContain("ht_status=$?");
   expect(command).toContain('rm -f "$ht_installer"');
@@ -44,8 +44,8 @@ describe("buildGatewayInstallCommand", () => {
     const command = buildLinuxGatewayInstallCommand(baseInput());
 
     expectStdinDelivery(command, "/api/local-gateway/install/linux");
-    expect(command).toContain("http://localhost:3000/api/local-gateway/install/linux");
-    expect(command).toContain("--platform-url 'http://localhost:3000'");
+    expect(command).toContain("https://www.humanthread.cn/api/local-gateway/install/linux");
+    expect(command).toContain("--platform-url 'https://www.humanthread.cn'");
     expect(command).toContain("--company-ref 'company_1'");
     expect(command).toContain(`--ha-group-ref '${"b".repeat(32)}'`);
     expect(command).toContain("--installation-id 'gateway-installation-a'");
@@ -79,10 +79,10 @@ describe("buildGatewayInstallCommand", () => {
   it("can issue a Kubernetes installer command with stdin token delivery", () => {
     const command = buildGatewayInstallCommand({
       ...baseInput(),
-      platformUrl: "http://localhost:3000/ht-stage/",
+      platformUrl: "https://www.humanthread.cn/ht-stage/",
     }, "kubernetes");
 
-    expect(command).toContain("http://localhost:3000/ht-stage/api/local-gateway/install/kubernetes");
+    expect(command).toContain("https://www.humanthread.cn/ht-stage/api/local-gateway/install/kubernetes");
     expect(command).not.toContain("/install/linux");
     expectStdinDelivery(command, "/ht-stage/api/local-gateway/install/kubernetes");
     expect(command).toContain("--worker-image-reference 'registry.internal/humanthread/linux-worker@sha256:");

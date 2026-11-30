@@ -40,14 +40,14 @@ describe("parseHtArgs", () => {
     expect(() => parseHtArgs(["worker", "run"])).toThrow("exactly one");
     expect(parseHtArgs([
       "worker", "run",
-      "--platform-url", "http://localhost:3000",
+      "--platform-url", "https://www.humanthread.cn",
       "--pool-token-env", "HT_WORKER_POOL_TOKEN",
       "--state-dir", "/var/lib/humanthread",
     ])).toEqual({
       command: "worker_run",
       transport: {
         kind: "pool",
-        platformUrl: "http://localhost:3000",
+        platformUrl: "https://www.humanthread.cn",
         poolTokenEnv: "HT_WORKER_POOL_TOKEN",
       },
       stateDir: "/var/lib/humanthread",

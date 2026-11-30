@@ -15,7 +15,7 @@ export function validPluginManifest() {
     publisher: {
       id: "humanthread",
       displayName: "HumanThread",
-      homepage: "http://localhost:3000",
+      homepage: "https://www.humanthread.cn",
     },
     compatibleHumanThreadVersions: {
       min: "0.1.0",

@@ -8,7 +8,7 @@ const PROCESS_EPOCH = "9".repeat(32);
 describe("Linux Worker platform API", () => {
   it("sends its own process generation with every heartbeat", async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true, result: {} }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = { poolId: "a".repeat(32), sessionToken: "htwps_session" };
 
     await api.heartbeat(session, {
@@ -17,7 +17,7 @@ describe("Linux Worker platform API", () => {
     } as never, { processEpoch: PROCESS_EPOCH });
 
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:3000/api/worker-pools/assignments/agent_run_1/heartbeat",
+      "https://www.humanthread.cn/api/worker-pools/assignments/agent_run_1/heartbeat",
       expect.objectContaining({
         body: expect.stringContaining(`"processEpoch":"${PROCESS_EPOCH}"`),
       }),
@@ -29,7 +29,7 @@ describe("Linux Worker platform API", () => {
       ok: true,
       result: { status: "running", loopRunId: "loop_run_1", loopNodeRunId: "node_run_1" },
     }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     if (!api.acknowledgeTuiPageCallback) throw new Error("page callback acknowledgement unavailable");
 
     await expect(api.acknowledgeTuiPageCallback(
@@ -43,7 +43,7 @@ describe("Linux Worker platform API", () => {
       },
     )).resolves.toEqual({ status: "running", loopRunId: "loop_run_1", loopNodeRunId: "node_run_1" });
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:3000/api/worker-pools/assignments/agent_run_1/tui-page-callbacks/acknowledge",
+      "https://www.humanthread.cn/api/worker-pools/assignments/agent_run_1/tui-page-callbacks/acknowledge",
       expect.objectContaining({
         headers: expect.objectContaining({ "x-worker-pool-session": "htwps_session" }),
         body: JSON.stringify({
@@ -64,7 +64,7 @@ describe("Linux Worker platform API", () => {
       }))
       .mockResolvedValueOnce(Response.json({ ok: true, result: { assignment: null } }));
     const api = createWorkerPlatformApi({
-      platformUrl: "http://localhost:3000/",
+      platformUrl: "https://www.humanthread.cn/",
       poolToken: "htwp_bootstrap_value",
       fetch,
     });
@@ -96,7 +96,7 @@ describe("Linux Worker platform API", () => {
     });
     await api.claim(session);
 
-    expect(fetch).toHaveBeenNthCalledWith(1, "http://localhost:3000/api/worker-pools/register", expect.objectContaining({
+    expect(fetch).toHaveBeenNthCalledWith(1, "https://www.humanthread.cn/api/worker-pools/register", expect.objectContaining({
       headers: expect.objectContaining({ "x-worker-pool-token": "htwp_bootstrap_value" }),
       body: JSON.stringify({
         instanceId: "worker-1",
@@ -115,7 +115,7 @@ describe("Linux Worker platform API", () => {
         processEpoch: PROCESS_EPOCH,
       }),
     }));
-    expect(fetch).toHaveBeenNthCalledWith(2, "http://localhost:3000/api/worker-pools/claim", expect.objectContaining({
+    expect(fetch).toHaveBeenNthCalledWith(2, "https://www.humanthread.cn/api/worker-pools/claim", expect.objectContaining({
       headers: expect.objectContaining({ "x-worker-pool-session": "htwps_session" }),
       body: JSON.stringify({ poolId: "a".repeat(32), acceptAssignments: true }),
     }));
@@ -128,7 +128,7 @@ describe("Linux Worker platform API", () => {
       status: 200,
       headers: { "content-type": "application/vnd.humanthread.plugin+zip" },
     }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
 
     await expect(api.downloadPluginPackage!(
       { poolId: "a".repeat(32), sessionToken: "htwps_session" },
@@ -136,7 +136,7 @@ describe("Linux Worker platform API", () => {
     )).resolves.toEqual(body);
 
     expect(fetch).toHaveBeenCalledWith(
-      `http://localhost:3000/api/worker-pools/assignments/agent_run_1/plugin-packages/${"c".repeat(32)}?poolId=${"a".repeat(32)}`,
+      `https://www.humanthread.cn/api/worker-pools/assignments/agent_run_1/plugin-packages/${"c".repeat(32)}?poolId=${"a".repeat(32)}`,
       expect.objectContaining({
         method: "GET",
         headers: { "x-worker-pool-session": "htwps_session" },
@@ -157,7 +157,7 @@ describe("Linux Worker platform API", () => {
       }), { status: 200, headers: { "content-type": "application/vnd.humanthread.plugin+zip" } }));
     });
     const api = createWorkerPlatformApi({
-      platformUrl: "http://localhost:3000",
+      platformUrl: "https://www.humanthread.cn",
       poolToken: "htwp_bootstrap_value",
       fetch: fetch as unknown as typeof globalThis.fetch,
       requestTimeoutMs: 50,
@@ -175,7 +175,7 @@ describe("Linux Worker platform API", () => {
       errorCode: "plugin_storage_unavailable",
       message: "Plugin package storage is temporarily unavailable",
     }, { status: 503 }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
 
     await expect(api.downloadPluginPackage!(
       { poolId: "a".repeat(32), sessionToken: "htwps_session" },
@@ -190,7 +190,7 @@ describe("Linux Worker platform API", () => {
       }))
       .mockResolvedValueOnce(Response.json({ ok: true, result: { assignment: { id: "c".repeat(32), kind: "worker_validation", sideEffect: false } } }))
       .mockResolvedValueOnce(Response.json({ ok: true, result: { completed: true, sideEffect: false } }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = await api.register({ instanceId: "worker-1", capabilities: {}, requestedConcurrency: 1, processEpoch: PROCESS_EPOCH });
     const claimed = await api.claim(session);
 
@@ -199,7 +199,7 @@ describe("Linux Worker platform API", () => {
     if (!api.acknowledgeValidationChallenge) throw new Error("validation acknowledgement unavailable");
     await api.acknowledgeValidationChallenge(session, claimed.assignment);
     expect(fetch).toHaveBeenNthCalledWith(3,
-      `http://localhost:3000/api/worker-pools/validation-challenges/${"c".repeat(32)}/acknowledge`,
+      `https://www.humanthread.cn/api/worker-pools/validation-challenges/${"c".repeat(32)}/acknowledge`,
       expect.objectContaining({
         headers: expect.objectContaining({ "x-worker-pool-session": "htwps_session" }),
         body: JSON.stringify({ poolId: "a".repeat(32) }),
@@ -236,7 +236,7 @@ describe("Linux Worker platform API", () => {
           },
         },
       }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = await api.register({ instanceId: "worker-1", capabilities: {}, requestedConcurrency: 1, processEpoch: PROCESS_EPOCH });
 
     await expect(api.claim(session)).resolves.toMatchObject({
@@ -289,7 +289,7 @@ describe("Linux Worker platform API", () => {
           },
         },
       }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = await api.register({ instanceId: "worker-1", capabilities: {}, requestedConcurrency: 1, processEpoch: PROCESS_EPOCH });
 
     const claimed = await api.claim(session);
@@ -330,7 +330,7 @@ describe("Linux Worker platform API", () => {
           },
         },
       }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = await api.register({ instanceId: "worker-1", capabilities: {}, requestedConcurrency: 1, processEpoch: PROCESS_EPOCH });
 
     await expect(api.claim(session)).resolves.toEqual({ assignment: null });
@@ -346,7 +346,7 @@ describe("Linux Worker platform API", () => {
       .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirstEvent = resolve; }))
       .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSecondEvent = resolve; }))
       .mockResolvedValueOnce(Response.json({ ok: true, result: { completed: true } }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = await api.register({ instanceId: "worker-1", capabilities: {}, requestedConcurrency: 1, processEpoch: PROCESS_EPOCH });
     const event = (eventType: string, sequence: number) => ({
       agentRunId: "agent_run_1", loopRunId: "loop_run_1", loopNodeRunId: "node_run_1", loopNodeAttemptId: "attempt_1",
@@ -381,7 +381,7 @@ describe("Linux Worker platform API", () => {
 
   it("preserves a persisted lifecycle sequence when replaying without a prior claim", async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true, result: { acceptedThroughSequence: 5 } }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = { poolId: "a".repeat(32), sessionToken: "htwps_session" };
     const event = (sequence: number) => ({
       agentRunId: "agent_run_1", loopRunId: "loop_run_1", loopNodeRunId: "node_run_1", loopNodeAttemptId: "attempt_1",
@@ -417,7 +417,7 @@ describe("Linux Worker platform API request deadlines", () => {
       });
     });
     const api = createWorkerPlatformApi({
-      platformUrl: "http://localhost:3000",
+      platformUrl: "https://www.humanthread.cn",
       poolToken: "htwp_bootstrap_value",
       fetch: fetch as unknown as typeof globalThis.fetch,
       requestTimeoutMs: 50,
@@ -433,7 +433,7 @@ describe("Linux Worker platform API request deadlines", () => {
       poolId: "a".repeat(32), sessionId: "b".repeat(32), sessionToken: "htwps_session", expiresAt: "2026-08-24T08:15:00.000Z",
     }));
     const api = createWorkerPlatformApi({
-      platformUrl: "http://localhost:3000",
+      platformUrl: "https://www.humanthread.cn",
       poolToken: "htwp_bootstrap_value",
       fetch,
     });
@@ -449,7 +449,7 @@ describe("Linux Worker platform API session liveness", () => {
         poolId: "a".repeat(32), sessionId: "b".repeat(32), sessionToken: "htwps_session", expiresAt: "2026-08-24T08:15:00.000Z",
       }))
       .mockResolvedValueOnce(Response.json({ ok: false, errorCode: "live_session_not_found" }, { status: 404 }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = await api.register({ instanceId: "worker-1", capabilities: {}, requestedConcurrency: 1, processEpoch: PROCESS_EPOCH });
 
     await expect(api.isSessionActive!(session, "d".repeat(32))).resolves.toBe(false);
@@ -461,7 +461,7 @@ describe("Linux Worker platform API session liveness", () => {
         poolId: "a".repeat(32), sessionId: "b".repeat(32), sessionToken: "htwps_session", expiresAt: "2026-08-24T08:15:00.000Z",
       }))
       .mockResolvedValueOnce(Response.json({ ok: true, result: { active: true } }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = await api.register({ instanceId: "worker-1", capabilities: {}, requestedConcurrency: 1, processEpoch: PROCESS_EPOCH });
 
     await expect(api.isSessionActive!(session, "d".repeat(32))).resolves.toBe(true);
@@ -480,7 +480,7 @@ describe("Linux Worker platform API session liveness", () => {
           expiresAt: "2026-10-14T11:00:00.000Z",
         },
       }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = await api.register({ instanceId: "worker-1", capabilities: {}, requestedConcurrency: 1, processEpoch: PROCESS_EPOCH });
 
     await expect(api.liveSessionExecutionTicket!(session, "d".repeat(32))).resolves.toEqual({
@@ -497,7 +497,7 @@ describe("Linux Worker platform API session liveness", () => {
         poolId: "a".repeat(32), sessionId: "b".repeat(32), sessionToken: "htwps_session", expiresAt: "2026-08-24T08:15:00.000Z",
       }))
       .mockResolvedValueOnce(Response.json({ ok: true, result: { authorization: "fresh", expiresAt: "2026-10-14T11:00:00.000Z" } }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = await api.register({ instanceId: "worker-1", capabilities: {}, requestedConcurrency: 1, processEpoch: PROCESS_EPOCH });
 
     await expect(api.liveSessionExecutionTicket!(session, "d".repeat(32))).rejects.toMatchObject({ code: "provider_protocol_error" });
@@ -511,7 +511,7 @@ describe("Linux Worker platform API session liveness", () => {
         poolId: "a".repeat(32), sessionId: "b".repeat(32), sessionToken: "htwps_session", expiresAt: "2026-08-24T08:15:00.000Z",
       }))
       .mockRejectedValueOnce(new Error("network down"));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = await api.register({ instanceId: "worker-1", capabilities: {}, requestedConcurrency: 1, processEpoch: PROCESS_EPOCH });
 
     await expect(api.isSessionActive!(session, "d".repeat(32))).resolves.toBe(true);
@@ -521,7 +521,7 @@ describe("Linux Worker platform API session liveness", () => {
     const fetch = vi.fn()
       .mockImplementationOnce(() => new Promise<Response>((_resolve, reject) => { rejectFirst = reject; }))
       .mockResolvedValueOnce(Response.json({ ok: true, result: { completed: true } }));
-    const api = createWorkerPlatformApi({ platformUrl: "http://localhost:3000", poolToken: "htwp_bootstrap_value", fetch });
+    const api = createWorkerPlatformApi({ platformUrl: "https://www.humanthread.cn", poolToken: "htwp_bootstrap_value", fetch });
     const session = { poolId: "a".repeat(32), sessionToken: "htwps_session" };
     const result = {
       agentRunId: "agent_run_1", loopRunId: "loop_run_1", loopNodeRunId: "node_run_1",

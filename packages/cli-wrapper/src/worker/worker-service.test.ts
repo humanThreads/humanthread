@@ -77,7 +77,7 @@ describe("resident Linux Worker service", () => {
       state: vi.fn().mockReturnValue("idle"),
     };
     const service = createWorkerService({
-      platformUrl: "http://localhost:3000",
+      platformUrl: "https://www.humanthread.cn",
       poolToken: "htwp_bootstrap_value",
       stateDirectory: "/state",
       pollIntervalMs: 1,
@@ -103,7 +103,7 @@ describe("resident Linux Worker service", () => {
     };
     const logs: Array<Record<string, unknown>> = [];
     const service = createWorkerService({
-      platformUrl: "http://localhost:3000",
+      platformUrl: "https://www.humanthread.cn",
       poolToken: "htwp_bootstrap_value",
       stateDirectory: "/state",
       pollIntervalMs: 1,
@@ -126,7 +126,7 @@ describe("resident Linux Worker service", () => {
       state: vi.fn().mockReturnValue("idle"),
     };
     const service = createWorkerService({
-      platformUrl: "http://localhost:3000",
+      platformUrl: "https://www.humanthread.cn",
       poolToken: "htwp_bootstrap_value",
       stateDirectory: "/state",
       healthPort: 0,
@@ -152,7 +152,7 @@ describe("resident Linux Worker service", () => {
       state: vi.fn().mockReturnValue("degraded"),
     };
     const service = createWorkerService({
-      platformUrl: "http://localhost:3000",
+      platformUrl: "https://www.humanthread.cn",
       poolToken: "htwp_bootstrap_value",
       stateDirectory: "/state",
       healthPort: 0,
@@ -176,7 +176,7 @@ describe("resident Linux Worker service", () => {
       state: vi.fn().mockReturnValue("registering"),
     };
     const service = createWorkerService({
-      platformUrl: "http://localhost:3000",
+      platformUrl: "https://www.humanthread.cn",
       poolToken: "htwp_bootstrap_value",
       stateDirectory: "/state",
       healthPort: 0,
@@ -198,7 +198,7 @@ describe("resident Linux Worker service", () => {
       state: vi.fn().mockReturnValue("idle"),
     };
     const service = createWorkerService({
-      platformUrl: "http://localhost:3000",
+      platformUrl: "https://www.humanthread.cn",
       poolToken: "htwp_bootstrap_value",
       stateDirectory: "/state",
       healthPort: 0,
@@ -210,7 +210,7 @@ describe("resident Linux Worker service", () => {
 
     expect(logs).toContainEqual(expect.objectContaining({ event: "worker.service.stopped", state: "idle" }));
     expect(JSON.stringify(logs)).not.toContain("htwp_bootstrap_value");
-    expect(JSON.stringify(logs)).not.toContain("http://localhost:3000");
+    expect(JSON.stringify(logs)).not.toContain("https://www.humanthread.cn");
   });
 
   it("registers the declared environment configuration version as non-sensitive Worker metadata", () => {

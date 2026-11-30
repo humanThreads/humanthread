@@ -126,7 +126,7 @@ export HT_WORKER_POOL_TOKEN='<pool token>'
 export HT_WORKER_POOL_NAME='<pool display name>'
 
 ht worker run \
-  --platform-url http://localhost:3000 \
+  --platform-url https://www.humanthread.cn \
   --pool-token-env HT_WORKER_POOL_TOKEN \
   --state-dir /var/lib/humanthread
 ```

@@ -29,7 +29,7 @@ spec:
         - name: worker
           image: internal.example.com/library/humanthread-disaster-worker:__TAG__
           env:
-            - { name: HT_PLATFORM_URL, value: http://localhost:3000 }
+            - { name: HT_PLATFORM_URL, value: https://www.humanthread.cn }
             - { name: HT_WORKER_POOL_NAME, value: disaster }
             - { name: HT_WORKER_INSTANCE_ID, value: disaster-01 }
             - { name: HT_MAX_CONCURRENT_RUNS, value: "2" }
