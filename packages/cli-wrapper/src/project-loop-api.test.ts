@@ -18,18 +18,18 @@ describe("createProjectLoopApi", () => {
         },
       }),
     });
-    const api = createProjectLoopApi({ baseUrl: "http://localhost:3000/", accessToken: "v1.access.signature" }, { fetch });
+    const api = createProjectLoopApi({ baseUrl: "https://humanthread.cn/", accessToken: "v1.access.signature" }, { fetch });
 
     await expect(api.readCatalog("project_1")).resolves.toMatchObject({ projectId: "project_1" });
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:3000/api/cli/projects/project_1/loop-catalog",
-      expect.objectContaining({ headers: { authorization: "Bearer v1.access.signature" } }),
+      "https://humanthread.cn/api/cli/projects/project_1/loop-catalog",
+      expect.objectContaining({ cache: "no-store", signal: expect.any(AbortSignal), headers: { authorization: "Bearer v1.access.signature" } }),
     );
   });
 
   it("rejects an invalid catalog before local writes", async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: vi.fn().mockResolvedValue({ ok: true, result: {} }) });
-    const api = createProjectLoopApi({ baseUrl: "http://localhost:3000", accessToken: "v1.access.signature" }, { fetch });
+    const api = createProjectLoopApi({ baseUrl: "https://humanthread.cn", accessToken: "v1.access.signature" }, { fetch });
     await expect(api.readCatalog("project_1")).rejects.toMatchObject({ code: "invalid_loop_catalog" });
   });
 });

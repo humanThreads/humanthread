@@ -126,14 +126,14 @@ export default async function SearchPage({
                 name="q"
                 defaultValue={query}
                 placeholder="搜索任务、项目、文档、成员"
-                className="h-11 rounded-md border border-[#d0d7de] bg-white px-3 text-sm outline-none placeholder:text-[#8c959f] focus:border-[#0969da]"
+                className="h-11 rounded-md border border-[#ccd5e1] bg-white px-3 text-sm outline-none placeholder:text-[#97a5b7] focus:border-[#0969da]"
               />
               <input type="hidden" name={PROJECT_SPACE_SEARCH_PARAM} value={selectedFilter.key} />
             </div>
             <div className="flex flex-wrap items-start gap-2">
               <button
                 type="submit"
-                className="h-11 rounded-md border border-[#1f883d] bg-[#1f883d] px-4 text-sm font-semibold text-white hover:bg-[#1a7f37]"
+                className="h-11 rounded-md border border-[#0969da] bg-[#0969da] px-4 text-sm font-semibold text-white hover:bg-[#0550ae]"
               >
                 搜索
               </button>
@@ -149,7 +149,7 @@ export default async function SearchPage({
                   className={
                     filter.key === selectedFilter.key
                       ? "rounded-md border border-[#0969da] bg-[#ddf4ff] px-3 py-1.5 text-xs font-semibold text-[#0969da]"
-                      : "rounded-md border border-[#d0d7de] bg-white px-3 py-1.5 text-xs font-semibold text-[#24292f] hover:bg-[#f3f4f6]"
+                      : "rounded-md border border-[#ccd5e1] bg-white px-3 py-1.5 text-xs font-semibold text-[#17233a] hover:bg-[#f3f4f6]"
                   }
                 >
                   {filter.label}
@@ -176,23 +176,23 @@ export default async function SearchPage({
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.95fr)]">
           <div className="grid content-start gap-5">
             <Panel title="项目">
-              <div className="divide-y divide-[#d8dee4]">
+              <div className="divide-y divide-[#dde4ee]">
                 {searchResults.projects.map((project) => (
                   <Link
                     key={project.id}
                     href={`/projects/${project.id}`}
-                    className="block p-4 hover:bg-[#f6f8fa]"
+                    className="block p-4 hover:bg-[#f2f5fa]"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="text-sm font-semibold text-[#0969da]">
                           {project.name}
                         </div>
-                        <div className="mt-1 text-xs text-[#57606a]">
+                        <div className="mt-1 text-xs text-[#5d6b83]">
                           {project.description ?? "暂无项目说明"}
                         </div>
                       </div>
-                      <div className="text-xs text-[#57606a]">
+                      <div className="text-xs text-[#5d6b83]">
                         {formatWorkbenchDateTime(project.updatedAt)}
                       </div>
                     </div>
@@ -205,25 +205,25 @@ export default async function SearchPage({
             </Panel>
 
             <Panel title="文档">
-              <div className="divide-y divide-[#d8dee4]">
+              <div className="divide-y divide-[#dde4ee]">
                 {searchResults.documents.map((document) => (
                   <Link
                     key={document.id}
                     href={`/projects/${document.projectId}/documents/${document.id}`}
-                    className="block p-4 hover:bg-[#f6f8fa]"
+                    className="block p-4 hover:bg-[#f2f5fa]"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="text-sm font-semibold text-[#0969da]">
                           {document.title}
                         </div>
-                        <div className="mt-1 text-xs text-[#57606a]">
+                        <div className="mt-1 text-xs text-[#5d6b83]">
                           {document.projectName} · {document.path}
                         </div>
                       </div>
                       <div className="grid justify-items-end gap-2">
                         <StatusPill>v{document.version}</StatusPill>
-                        <div className="text-xs text-[#57606a]">
+                        <div className="text-xs text-[#5d6b83]">
                           {formatWorkbenchDateTime(document.updatedAt)}
                         </div>
                       </div>
@@ -239,15 +239,15 @@ export default async function SearchPage({
 
           <div className="grid content-start gap-5">
             <Panel title="任务">
-              <div className="divide-y divide-[#d8dee4]">
+              <div className="divide-y divide-[#dde4ee]">
                 {searchResults.tasks.map((task) => (
-                  <Link key={task.id} href={task.href} className="block p-4 hover:bg-[#f6f8fa]">
+                  <Link key={task.id} href={task.href} className="block p-4 hover:bg-[#f2f5fa]">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="text-sm font-semibold text-[#0969da]">
                           {task.title}
                         </div>
-                        <div className="mt-1 text-xs text-[#57606a]">
+                        <div className="mt-1 text-xs text-[#5d6b83]">
                           {task.projectName} · {task.assigneeName ?? "未指派"}
                         </div>
                       </div>
@@ -262,15 +262,15 @@ export default async function SearchPage({
             </Panel>
 
             <Panel title="成员">
-              <div className="divide-y divide-[#d8dee4]">
+              <div className="divide-y divide-[#dde4ee]">
                 {searchResults.members.map((member) => (
                   <div key={member.id} className="p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <div className="text-sm font-semibold text-[#24292f]">
+                        <div className="text-sm font-semibold text-[#17233a]">
                           {member.name}
                         </div>
-                        <div className="mt-1 text-xs text-[#57606a]">
+                        <div className="mt-1 text-xs text-[#5d6b83]">
                           {member.email ?? "未绑定邮箱"}
                         </div>
                       </div>

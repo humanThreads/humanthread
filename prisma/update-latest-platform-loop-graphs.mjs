@@ -8,6 +8,55 @@ import {
 
 const CURRENT_PLATFORM_LOOPS = PLATFORM_LOOP_DEFINITIONS.filter((loop) => loop.latest !== false);
 
+export function planPendingPlatformLoopPublications(input) {
+  const definitionsById = new Map(input.definitions.map((definition) => [definition.id, definition]));
+  const errors = [];
+  const publications = [];
+
+  for (const loop of CURRENT_PLATFORM_LOOPS) {
+    const definition = definitionsById.get(loop.definitionId);
+    if (!definition || definition.latestPublishedVersionId === loop.versionId) continue;
+    const previousVersionId = definition.latestPublishedVersionId;
+    if (!previousVersionId || !(loop.previousLatestVersionIds ?? []).includes(previousVersionId)) {
+      errors.push(`Platform LoopDefinition ${loop.definitionId} cannot publish ${loop.versionId} from ${previousVersionId ?? "null"}`);
+      continue;
+    }
+    publications.push({ loop, previousVersionId });
+  }
+
+  return { errors, publications };
+}
+
+export async function applyPendingPlatformLoopPublications(tx, plan) {
+  if (plan.errors.length > 0) {
+    throw new Error(`Cannot publish pending platform Loops: ${plan.errors.join("; ")}`);
+  }
+  for (const { loop, previousVersionId } of plan.publications) {
+    const existing = await tx.loopVersion.findUnique({
+      where: { id: loop.versionId },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new Error(`Pending LoopVersion already exists: ${loop.versionId}`);
+    }
+    await tx.loopVersion.create({
+      data: {
+        id: loop.versionId,
+        loopDefinitionId: loop.definitionId,
+        ...buildPlatformLoopVersionWriteData(loop),
+        publishedAt: new Date(),
+      },
+    });
+    const definition = await tx.loopDefinition.updateMany({
+      where: { id: loop.definitionId, latestPublishedVersionId: previousVersionId },
+      data: { latestPublishedVersionId: loop.versionId, status: "published" },
+    });
+    if (definition.count !== 1) {
+      throw new Error(`Platform LoopDefinition changed during publication: ${loop.definitionId}`);
+    }
+  }
+}
+
 export function planLatestPlatformLoopGraphUpdates(input) {
   const definitionsById = new Map(input.definitions.map((definition) => [definition.id, definition]));
   const versionsById = new Map(input.versions.map((version) => [version.id, version]));
@@ -112,6 +161,13 @@ async function readLatestPlatformLoopRows(prisma) {
   return { definitions, versions };
 }
 
+async function readPlatformDefinitionRows(prisma) {
+  return prisma.loopDefinition.findMany({
+    where: { id: { in: CURRENT_PLATFORM_LOOPS.map((loop) => loop.definitionId) } },
+    select: { id: true, latestPublishedVersionId: true },
+  });
+}
+
 async function main() {
   await import("dotenv/config");
   const databaseUrl = process.env.DATABASE_URL?.trim();
@@ -121,25 +177,44 @@ async function main() {
     import("@prisma/adapter-mariadb"),
     import("@prisma/client"),
   ]);
-  const prisma = new PrismaClient({ adapter: new PrismaMariaDb(databaseUrl) });
-  const apply = process.argv.slice(2).includes("--apply");
-  try {
-    const plan = planLatestPlatformLoopGraphUpdates(await readLatestPlatformLoopRows(prisma));
-    console.log(JSON.stringify({
-      mode: apply ? "apply" : "dry-run",
-      candidates: CURRENT_PLATFORM_LOOPS.length,
-      updates: plan.updates.map((update) => ({
+    const prisma = new PrismaClient({ adapter: new PrismaMariaDb(databaseUrl) });
+    const apply = process.argv.slice(2).includes("--apply");
+    try {
+      const publicationPlan = planPendingPlatformLoopPublications({
+        definitions: await readPlatformDefinitionRows(prisma),
+      });
+      const plan = planLatestPlatformLoopGraphUpdates(await readLatestPlatformLoopRows(prisma));
+      const pendingPublicationErrors = new Set(
+        publicationPlan.publications.map(({ loop }) => (
+          `Platform LoopDefinition ${loop.definitionId} latest pointer is`
+        )),
+      );
+      const graphErrors = plan.errors.filter((error) => ![...pendingPublicationErrors].some((prefix) => error.startsWith(prefix)));
+      console.log(JSON.stringify({
+        mode: apply ? "apply" : "dry-run",
+        candidates: CURRENT_PLATFORM_LOOPS.length,
+        publications: publicationPlan.publications.map(({ loop, previousVersionId }) => ({
+          loopDefinitionId: loop.definitionId,
+          previousVersionId,
+          nextVersionId: loop.versionId,
+        })),
+        updates: plan.updates.map((update) => ({
         loopDefinitionId: update.loopDefinitionId,
         loopVersionId: update.loopVersionId,
         graphSchemaVersion: update.versionData.graphSchemaVersion,
       })),
-      errors: plan.errors,
-    }, null, 2));
-    if (plan.errors.length > 0) {
-      process.exitCode = 1;
-      return;
-    }
-    if (apply && plan.updates.length > 0) {
+        errors: [...publicationPlan.errors, ...graphErrors],
+      }, null, 2));
+      if (publicationPlan.errors.length > 0 || graphErrors.length > 0) {
+        process.exitCode = 1;
+        return;
+      }
+      if (apply && publicationPlan.publications.length > 0) {
+        await prisma.$transaction((tx) => applyPendingPlatformLoopPublications(tx, publicationPlan));
+        const refreshed = planLatestPlatformLoopGraphUpdates(await readLatestPlatformLoopRows(prisma));
+        if (refreshed.errors.length > 0) throw new Error(`Cannot verify published platform Loops: ${refreshed.errors.join("; ")}`);
+      }
+      if (apply && plan.updates.length > 0) {
       await prisma.$transaction((tx) => applyLatestPlatformLoopGraphUpdates(tx, plan));
     }
   } finally {

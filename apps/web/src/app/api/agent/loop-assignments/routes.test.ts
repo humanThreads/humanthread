@@ -111,7 +111,7 @@ describe("graph assignment mutation routes", () => {
       loopNodeRunId: "node_run_1",
       loopNodeAttemptId: "attempt_1",
       attemptNo: 1,
-      relativePath: "generated/reviews/TASK-1001-chapter-plan.html",
+      relativePath: "generated/reviews/JT100031-chapter-plan.html",
       content: "<!doctype html><html><body>review</body></html>",
     }), context);
 
@@ -125,7 +125,7 @@ describe("graph assignment mutation routes", () => {
       loopNodeRunId: "node_run_1",
       loopNodeAttemptId: "attempt_1",
       attemptNo: 1,
-      relativePath: "generated/reviews/TASK-1001-chapter-plan.html",
+      relativePath: "generated/reviews/JT100031-chapter-plan.html",
       content: "<!doctype html><html><body>review</body></html>",
     }));
   });

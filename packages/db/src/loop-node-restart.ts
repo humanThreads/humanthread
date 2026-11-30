@@ -8,6 +8,8 @@ import {
   type OrchestrationEventEnvelope,
 } from "@humanthread/shared";
 
+import { invalidateLoopRunAgentLeases } from "./agent-orchestration";
+import type { Prisma } from "@prisma/client";
 import { boundedPersistenceId } from "./bounded-id";
 import {
   executeIdempotentCommand,
@@ -21,19 +23,22 @@ type JsonRecord = Record<string, unknown>;
 
 /**
  * `waiting` is included deliberately: a run parked on human intervention has
- * no live executor, and its most common cause is a transient upstream failure
- * that exhausted the node's attempts. Forcing a brand-new run would repeat
- * every already-successful stage. Only `running` (a live lease) is excluded,
- * because restarting then would race the current executor.
+ * may retain obsolete executors after a transient upstream failure. Restart
+ * atomically fences them before opening a replacement. A `running` Run is
+ * accepted only by the orphan recovery check below.
  */
-const RESTARTABLE_RUN_STATUSES = new Set(["failed", "exhausted", "cancelled", "completed", "waiting"]);
+const RESTARTABLE_RUN_STATUSES = new Set(["failed", "exhausted", "cancelled", "completed", "waiting", "running"]);
 
 export interface LoopNodeRestartTx extends OrchestrationEventsTx {
+  agentRun: Pick<Prisma.TransactionClient["agentRun"], "findMany" | "updateMany">;
+  agentWorker: Pick<Prisma.TransactionClient["agentWorker"], "updateMany">;
+  loopNodeAttempt: { updateMany(args: { where: JsonRecord; data: JsonRecord }): Promise<{ count: number }> };
   loopRun: {
     findUnique(args: { where: { id: string }; select: JsonRecord }): Promise<JsonRecord | null>;
     updateMany(args: { where: JsonRecord; data: JsonRecord }): Promise<{ count: number }>;
   };
   loopNodeRun: {
+    updateMany(args: { where: JsonRecord; data: JsonRecord }): Promise<{ count: number }>;
     findFirst(args: {
       where: JsonRecord;
       orderBy: JsonRecord | JsonRecord[];
@@ -41,17 +46,31 @@ export interface LoopNodeRestartTx extends OrchestrationEventsTx {
     }): Promise<JsonRecord | null>;
     create(args: { data: JsonRecord }): Promise<unknown>;
   };
+  workflowInteraction: {
+    updateMany(args: { where: JsonRecord; data: JsonRecord }): Promise<{ count: number }>;
+  };
 }
 
 export interface LoopNodeRestartDb extends OrchestrationCommandDb<LoopNodeRestartTx> {}
 
 export interface RestartLoopRunFromNodeInput {
   loopRunId: string;
-  targetNodeKey: string;
+  /**
+   * Explicit recovery node. Omitted by `continueLoopRun`, which resolves the
+   * node that actually failed so the loop resumes where it stopped instead of
+   * replaying already successful stages.
+   */
+  targetNodeKey?: string;
   reason?: string;
   actorUserId: string;
   commandId: string;
   occurredAt: Date;
+  /**
+   * Starts a new optimization budget for this Run. Used by "continue" after a
+   * budget exhaustion so previously successful stages are kept while the loop
+   * gets a clean transition/repeat/attempt budget.
+   */
+  resetCounters?: boolean;
 }
 
 export interface RestartLoopRunFromNodeResult {
@@ -71,7 +90,6 @@ export async function restartLoopRunFromNode(
   dependencies: { db: LoopNodeRestartDb } = DEFAULTS,
 ): Promise<RestartLoopRunFromNodeResult> {
   assertText(input.loopRunId, "Loop Run id");
-  assertText(input.targetNodeKey, "Restart node key");
   assertText(input.actorUserId, "Restart actor user id");
   assertText(input.commandId, "Restart command id");
   if (Number.isNaN(input.occurredAt.getTime())) throw validationError("Restart time is invalid");
@@ -82,7 +100,7 @@ export async function restartLoopRunFromNode(
     commandId: input.commandId,
     correlationId: `loop:${input.loopRunId}`,
     actor: { type: "user", id: input.actorUserId },
-    payload: { action: "restart_from_node", nodeKey: input.targetNodeKey },
+    payload: { action: "restart_from_node", ...(input.targetNodeKey ? { nodeKey: input.targetNodeKey } : {}) },
     issuedAt: input.occurredAt,
   };
   return executeIdempotentCommand({
@@ -91,6 +109,7 @@ export async function restartLoopRunFromNode(
     db: dependencies.db,
     transactionOptions: { isolationLevel: "Serializable" },
     apply: async (tx) => {
+      const continueMode = input.targetNodeKey === undefined;
       const run = await tx.loopRun.findUnique({
         where: { id: input.loopRunId },
         select: {
@@ -108,12 +127,40 @@ export async function restartLoopRunFromNode(
       if (!run) throw validationError("Loop Run not found");
       const status = requiredText(run.status, "Loop Run status");
       if (!RESTARTABLE_RUN_STATUSES.has(status)) throw validationError("Loop Run is not restartable");
+      const resetCounters = input.resetCounters === true;
       const graph = rootGraphFromRun(run);
-      const node = graph.nodes.find((candidate) => candidate.key === input.targetNodeKey
-        || candidate.nodeId === input.targetNodeKey);
-      if (!node) throw validationError("Restart node does not exist in the Loop graph");
-      if (node.type === "start" || node.type === "end") throw validationError("Loop boundary node cannot be restarted");
-      const targetNodeKey = node.key;
+      const requestedNodeKey = input.targetNodeKey?.trim() || null;
+      const resolvedNodeKey = requestedNodeKey === null
+        ? await latestFailedNodeKey(tx, input.loopRunId, graph)
+        : null;
+      if (requestedNodeKey === null && resolvedNodeKey === null) throw validationError("Loop Run has no failed node to continue from");
+      if (status === "running") {
+        // A live Worker holds the node lease in the normal running case, and
+        // restarting it would race the executor. `lease_recovery` means the
+        // lease was already lost while the node waits for a late result, so
+        // the Run is orphaned and must be recoverable.
+        const latestNodeRun = await tx.loopNodeRun.findFirst({
+          where: { loopRunId: input.loopRunId },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { nodeKey: true, status: true, waitingReason: true },
+        });
+        // A failed activation has no live executor. `ready + lease_recovery`
+        // covers a late result that has not arrived yet; `failed` covers the
+        // recovery scan that already marked the result technical. Both are
+        // safe to continue because neither owns the node lease any longer.
+        const orphaned = latestNodeRun?.nodeKey === resolvedNodeKey
+          && (
+            latestNodeRun.status === "failed"
+            || (latestNodeRun.status === "ready" && latestNodeRun.waitingReason === "lease_recovery")
+          );
+        if (!orphaned) throw validationError("Loop Run is still actively executing");
+      }
+      const node = requestedNodeKey === null ? null : graph.nodes.find((candidate) => candidate.key === requestedNodeKey
+        || candidate.nodeId === requestedNodeKey);
+      if (requestedNodeKey !== null && !node) throw validationError("Restart node does not exist in the Loop graph");
+      if (node && (node.type === "start" || node.type === "end")) throw validationError("Loop boundary node cannot be restarted");
+      if (requestedNodeKey === null && resolvedNodeKey === null) throw validationError("Loop Run has no failed node to continue from");
+      const targetNodeKey = node?.key ?? resolvedNodeKey!;
       const previous = await tx.loopNodeRun.findFirst({
         where: { loopRunId: input.loopRunId, nodeKey: targetNodeKey },
         orderBy: [{ activationNo: "desc" }, { id: "desc" }],
@@ -142,6 +189,20 @@ export async function restartLoopRunFromNode(
         ?? previous?.inputSnapshot
         ?? run.inputSnapshot;
       const nodeRunId = boundedPersistenceId("loop-node", [input.loopRunId, targetNodeKey, String(activationNo)], 96);
+      // Supersession is one transaction with the new activation: no queued or
+      // live execution from the old route may survive and acquire its scope.
+      await invalidateLoopRunAgentLeases({
+        tx: tx as unknown as Parameters<typeof invalidateLoopRunAgentLeases>[0]["tx"],
+        loopRunId: input.loopRunId, reason: "superseded", now: input.occurredAt,
+      });
+      await tx.loopNodeAttempt.updateMany({
+        where: { loopNodeRun: { loopRunId: input.loopRunId }, status: { in: ["pending", "queued", "running", "waiting_tui_interaction", "waiting_approval"] } },
+        data: { status: "cancelled", claimExpiresAt: input.occurredAt, finishedAt: input.occurredAt, version: { increment: 1 } },
+      });
+      await tx.loopNodeRun.updateMany({
+        where: { loopRunId: input.loopRunId, status: { in: ["pending", "ready", "running", "waiting_input", "waiting_approval", "waiting_tui_interaction", "waiting_intervention"] } },
+        data: { status: "cancelled", waitingReason: "execution_superseded", finishedAt: input.occurredAt, version: { increment: 1 } },
+      });
       await tx.loopNodeRun.create({
         data: {
           id: nodeRunId,
@@ -157,6 +218,18 @@ export async function restartLoopRunFromNode(
       });
       const runVersion = requiredInteger(run.version, "Loop Run version");
       const projectionVersion = requiredInteger(run.projectionVersion, "Loop Run projection version");
+      if (status === "waiting") {
+        /*
+         * A waiting Run may still have an open runtime intervention. The
+         * continued activation supersedes it, so close the stale interaction
+         * in the same transaction or the page keeps presenting an action that
+         * can no longer affect the Run.
+         */
+        await tx.workflowInteraction.updateMany({
+          where: { loopRunId: input.loopRunId, status: "open" },
+          data: { status: "cancelled", version: { increment: 1 }, closedAt: input.occurredAt },
+        });
+      }
       const updated = await tx.loopRun.updateMany({
         where: {
           id: input.loopRunId,
@@ -169,6 +242,13 @@ export async function restartLoopRunFromNode(
           statusReason: null,
           stopReason: null,
           finishedAt: null,
+          ...(resetCounters
+            ? {
+                transitionCount: 0,
+                repeatCount: 0,
+                usageAggregate: { transitions: 0, repeats: 0, edgeTraversals: {} },
+              }
+            : {}),
           version: { increment: 1 },
           projectionVersion: { increment: 1 },
         },
@@ -185,8 +265,13 @@ export async function restartLoopRunFromNode(
         result,
         events: [
           createEventEnvelope({
-            id: boundedPersistenceId("event", ["loop.run.node_restarted", input.loopRunId, input.commandId], 128),
-            eventType: "loop.run.node_restarted",
+            /*
+             * "Continue" is a Run-level operation so the projection can reset
+             * counters; an explicit node restart stays the narrower legacy
+             * event. Both still open exactly one new NodeRun activation.
+             */
+            id: boundedPersistenceId("event", [continueMode ? "loop.run.resumed" : "loop.run.node_restarted", input.loopRunId, input.commandId], 128),
+            eventType: continueMode ? "loop.run.resumed" : "loop.run.node_restarted",
             aggregate: { type: "run", id: input.loopRunId, version: runVersion + 1 },
             sequence: runVersion + 1,
             correlationId: command.correlationId,
@@ -200,6 +285,7 @@ export async function restartLoopRunFromNode(
               activationNo,
               previousStatus: status,
               attemptCountReset: true,
+              ...(resetCounters ? { countersReset: true } : {}),
               ...(reason ? { reason } : {}),
             },
           }),
@@ -224,6 +310,54 @@ export async function restartLoopRunFromNode(
       };
     },
   });
+}
+
+/**
+ * Continues a terminal Run at the node that actually failed. Counter budgets
+ * are reset so an exhausted optimization loop can make progress again, while
+ * every already successful stage stays completed. This never creates a new
+ * task Run: the same LoopRun and its history are kept.
+ */
+export async function continueLoopRun(
+  input: Omit<RestartLoopRunFromNodeInput, "targetNodeKey" | "resetCounters">,
+  dependencies: { db: LoopNodeRestartDb } = DEFAULTS,
+): Promise<RestartLoopRunFromNodeResult> {
+  return restartLoopRunFromNode({ ...input, resetCounters: true }, dependencies);
+}
+
+/**
+ * The failed node is the most recently activated non-boundary NodeRun whose
+ * activation ended in failure, including a failure that only surfaced as the
+ * downstream feedback route. The graph lookup lets a NodeRun key be resolved
+ * back to its stable authoring key.
+ */
+async function latestFailedNodeKey(
+  tx: LoopNodeRestartTx,
+  loopRunId: string,
+  graph: ReturnType<typeof normalizeGraph>,
+): Promise<string | null> {
+  // Creation order is authoritative across nodes. activationNo is scoped to
+  // a node, so a historical node can have a larger number than the actual
+  // stop point and must not win this lookup.
+  const latest = await tx.loopNodeRun.findFirst({
+    where: { loopRunId },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { nodeKey: true },
+  });
+  if (!latest || typeof latest.nodeKey !== "string") return null;
+  return resolvableNodeKey(graph, latest.nodeKey);
+}
+
+/**
+ * Maps a persisted NodeRun key back to the authoring key and rejects boundary
+ * nodes, which can never be a continuation target.
+ */
+function resolvableNodeKey(
+  graph: ReturnType<typeof normalizeGraph>,
+  nodeKey: string,
+): string | null {
+  const node = graph.nodes.find((candidate) => candidate.key === nodeKey || candidate.nodeId === nodeKey);
+  return node && node.type !== "start" && node.type !== "end" ? node.key : null;
 }
 
 function rootGraphFromRun(run: JsonRecord): {

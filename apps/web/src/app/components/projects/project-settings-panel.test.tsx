@@ -51,9 +51,83 @@ describe("ProjectSettingsPanel", () => {
 
   it("renders only environment metadata in the environment settings domain", () => {
     renderPanel({ section: "environment" });
-    expect(screen.getByText("环境配置")).toBeTruthy();
+    expect(screen.getByText("环境与凭证")).toBeTruthy();
     expect(screen.queryByLabelText("项目简称")).toBeNull();
     expect(screen.queryByText("开发模式")).toBeNull();
+  });
+
+  it("opens the bound local gateway from the environment page", () => {
+    const href = "/companies/company_1/gateway-groups/launch?groupId=group_1&projectId=project_1";
+    const { container } = renderPanel({ section: "environment", gatewayManageHref: href });
+
+    expect(screen.getByRole("link", { name: "打开执行网关维护凭证与模型站点" }).getAttribute("href")).toBe(href);
+    expect(screen.getByText(/凭证值、上游模型密钥和模型站点仅在本执行网关保存/u)).toBeTruthy();
+    expect(container.querySelector('input[value="fixture-secret"]')).toBeNull();
+  });
+
+  it("keeps credential declarations read-only once the project is bound to a gateway", () => {
+    renderPanel({
+      section: "environment",
+      gatewayManageHref: "/companies/company_1/gateway-groups/launch?groupId=group_1&projectId=project_1",
+      environmentConfiguration: {
+        schemaVersion: 1,
+        entries: [{
+          id: "0123456789abcdef0123456789abcdef",
+          name: "HT_GIT_TOKEN",
+          purpose: "仓库凭据",
+          executionTargets: ["worker"],
+          sourceType: "humanthread",
+          reference: "HT_GIT_TOKEN",
+          status: "configured",
+          revision: 1,
+        }],
+      },
+    });
+
+    expect(screen.getByText(/凭证需求声明已由本地执行网关承载/u)).toBeTruthy();
+    expect(screen.queryByText("新增环境配置")).toBeNull();
+    expect(screen.queryByRole("button", { name: /编辑 HT_GIT_TOKEN/u })).toBeNull();
+    expect(screen.queryByRole("button", { name: /删除 HT_GIT_TOKEN/u })).toBeNull();
+  });
+
+  it("labels gateway-managed declarations as pending local verification instead of configured", () => {
+    const { container } = renderPanel({
+      section: "environment",
+      environmentConfiguration: {
+        schemaVersion: 1,
+        entries: [{
+          id: "0123456789abcdef0123456789abcdef",
+          name: "HT_GIT_TOKEN",
+          purpose: "仓库凭据",
+          executionTargets: ["worker"],
+          sourceType: "humanthread",
+          reference: "HT_GIT_TOKEN",
+          status: "configured",
+          revision: 1,
+        }],
+      },
+      environmentConfigurationVersion: 1,
+    });
+
+    expect(screen.getByText("已声明 · 待网关核验")).toBeTruthy();
+    expect(container.textContent).not.toContain("HT_GIT_TOKEN已配置");
+  });
+
+  it("links the project repository credential handoff to the selected local gateway", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockImplementation((input) => Promise.resolve(String(input).endsWith("/repository-configuration")
+      ? new Response(JSON.stringify({ ok: true, result: { version: 3, repositoryUrl: null, branchPolicy: null, configuration: null, credentials: [] } }), { status: 200 })
+      : new Response(JSON.stringify({ ok: true, result: { templates: [], agentProfiles: [], configuration: null, secrets: [] } }), { status: 200 })));
+    renderPanel({ section: "environment", gatewayManageHref: "/companies/company_1/gateway-groups/launch?groupId=group_1&projectId=project_1" });
+
+    await user.click(screen.getByText("项目仓库与凭证"));
+    await user.click(await screen.findByRole("button", { name: "下一步" }));
+    const repositoryUrl = await screen.findByLabelText("Git 仓库地址");
+    await user.type(repositoryUrl, "https://github.com/acme/repo.git");
+    await user.click(await screen.findByRole("button", { name: "下一步" }));
+    expect((await screen.findAllByRole("link", { name: /打开执行网关录入凭证/u }))[0]?.getAttribute("href")).toBe(
+      "/companies/company_1/gateway-groups/launch?groupId=group_1&projectId=project_1",
+    );
   });
 
   it("展示统一环境配置并保存执行端与缺失状态", async () => {
@@ -79,6 +153,222 @@ describe("ProjectSettingsPanel", () => {
     expect(screen.getByText("MCP_ENDPOINT")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "编辑 MCP_ENDPOINT" }));
     expect((screen.getByLabelText("环境变量名") as HTMLInputElement).value).toBe("MCP_ENDPOINT");
+  });
+
+  it("shows only MCP secret references and directs credential values to the execution gateway", async () => {
+    vi.mocked(fetch).mockImplementation((input) => {
+      if (String(input).endsWith("/mcp-configuration")) {
+        return Promise.resolve(new Response(JSON.stringify({
+          ok: true,
+          result: {
+            configuration: {
+              schemaVersion: 1,
+              servers: [{
+                id: "a".repeat(32),
+                name: "lens",
+                enabled: true,
+                transport: "streamable_http",
+                url: "http://lens.internal/mcp",
+                authMode: "bearer",
+                bearerTokenRef: "HT_MCP_LENS_TOKEN",
+                headers: [],
+                startupTimeoutSec: 30,
+                toolTimeoutSec: 300,
+                enabledTools: [],
+                disabledTools: [],
+              }],
+            },
+            secrets: [{ name: "HT_MCP_LENS_TOKEN", status: "configured" }],
+            configurationInvalid: false,
+          },
+        }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { templates: [], agentProfiles: [] } }), { status: 200 }));
+    });
+    renderPanel({ section: "environment" });
+
+    expect(await screen.findByText("lens")).toBeTruthy();
+    expect(screen.getAllByText("HT_MCP_LENS_TOKEN").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("凭据值由本地执行网关托管").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("streamable HTTP").length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText("HT_MCP_LENS_TOKEN 托管凭证")).toBeNull();
+    expect(screen.queryByDisplayValue("mcp-secret-value")).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.every(([url]) => !String(url).endsWith("/environment-secrets"))).toBe(true);
+  });
+
+  it("adds a remote MCP server with bearer credentials and saves it independently from environment fields", async () => {
+    const user = userEvent.setup();
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      requests.push({ url: String(input), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (String(input).endsWith("/mcp-configuration") && init?.method === "PATCH") {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { version: 4, configuration: { schemaVersion: 1, servers: [] } } }), { status: 200 }));
+      }
+      if (String(input).endsWith("/mcp-configuration")) {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { configuration: null, secrets: [], configurationInvalid: false } }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { templates: [], agentProfiles: [] } }), { status: 200 }));
+    });
+    renderPanel({ section: "environment" });
+
+    await user.type(screen.getByLabelText("MCP 服务名"), "lens");
+    await user.type(screen.getByLabelText("MCP 地址"), "http://lens.internal/mcp");
+    await user.selectOptions(screen.getByLabelText("MCP 鉴权方式"), "bearer");
+    await user.type(screen.getByLabelText("Bearer 凭证名"), "HT_MCP_LENS_TOKEN");
+    await user.click(screen.getByRole("button", { name: "添加到 MCP 服务" }));
+    expect(screen.getByText("lens")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "保存 MCP 配置" }));
+
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    const save = requests.find((request) => request.url.endsWith("/mcp-configuration") && request.method === "PATCH");
+    expect(save?.body).toMatchObject({
+      expectedVersion: 3,
+      configuration: {
+        schemaVersion: 1,
+        servers: [expect.objectContaining({
+          name: "lens",
+          transport: "streamable_http",
+          authMode: "bearer",
+          bearerTokenRef: "HT_MCP_LENS_TOKEN",
+        })],
+      },
+    });
+  });
+
+  it("adds a stdio MCP server with command arguments and environment secret references", async () => {
+    const user = userEvent.setup();
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      requests.push({ url: String(input), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (String(input).endsWith("/mcp-configuration") && init?.method === "PATCH") {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { version: 4 } }), { status: 200 }));
+      }
+      if (String(input).endsWith("/mcp-configuration")) {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { configuration: null, secrets: [], configurationInvalid: false } }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { templates: [], agentProfiles: [] } }), { status: 200 }));
+    });
+    renderPanel({ section: "environment" });
+
+    await user.type(screen.getByLabelText("MCP 服务名"), "local-tools");
+    await user.selectOptions(screen.getByLabelText("MCP 传输方式"), "stdio");
+    await user.type(screen.getByLabelText("MCP 命令"), "/usr/local/bin/lens-mcp");
+    await user.type(screen.getByLabelText("MCP 参数"), "--stdio{enter}--workspace");
+    await user.type(screen.getByLabelText("stdio 环境变量"), "HT_MCP_LOCAL_TOKEN");
+    await user.type(screen.getByLabelText("启用工具"), "search, read");
+    await user.click(screen.getByRole("button", { name: "添加到 MCP 服务" }));
+    await user.click(screen.getByRole("button", { name: "保存 MCP 配置" }));
+
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    const save = requests.find((request) => request.url.endsWith("/mcp-configuration") && request.method === "PATCH");
+    expect(save?.body).toMatchObject({
+      configuration: {
+        servers: [expect.objectContaining({
+          name: "local-tools",
+          transport: "stdio",
+          command: "/usr/local/bin/lens-mcp",
+          args: ["--stdio", "--workspace"],
+          envRefs: ["HT_MCP_LOCAL_TOKEN"],
+          enabledTools: ["search", "read"],
+        })],
+      },
+    });
+  });
+
+  it("adds a remote MCP server with a custom header credential", async () => {
+    const user = userEvent.setup();
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      requests.push({ url: String(input), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (String(input).endsWith("/mcp-configuration") && init?.method === "PATCH") {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { version: 4 } }), { status: 200 }));
+      }
+      if (String(input).endsWith("/mcp-configuration")) {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { configuration: null, secrets: [], configurationInvalid: false } }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { templates: [], agentProfiles: [] } }), { status: 200 }));
+    });
+    renderPanel({ section: "environment" });
+
+    await user.type(screen.getByLabelText("MCP 服务名"), "tenant-tools");
+    await user.type(screen.getByLabelText("MCP 地址"), "https://mcp.internal/tenant");
+    await user.selectOptions(screen.getByLabelText("MCP 鉴权方式"), "header");
+    await user.type(screen.getByLabelText("Header 名称"), "X-Tenant");
+    await user.type(screen.getByLabelText("Header 凭证名"), "HT_MCP_TENANT");
+    await user.click(screen.getByRole("button", { name: "添加到 MCP 服务" }));
+    await user.click(screen.getByRole("button", { name: "保存 MCP 配置" }));
+
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    const save = requests.find((request) => request.url.endsWith("/mcp-configuration") && request.method === "PATCH");
+    expect(save?.body).toMatchObject({
+      configuration: {
+        servers: [expect.objectContaining({
+          name: "tenant-tools",
+          transport: "streamable_http",
+          authMode: "header",
+          headers: [{ name: "X-Tenant", secretRef: "HT_MCP_TENANT" }],
+        })],
+      },
+    });
+  });
+
+  it("preserves every custom header when editing an existing MCP server", async () => {
+    const user = userEvent.setup();
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      requests.push({ url: String(input), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (String(input).endsWith("/mcp-configuration") && init?.method === "PATCH") {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { version: 4 } }), { status: 200 }));
+      }
+      if (String(input).endsWith("/mcp-configuration")) {
+        return Promise.resolve(new Response(JSON.stringify({
+          ok: true,
+          result: {
+            configuration: {
+              schemaVersion: 1,
+              servers: [{
+                id: "b".repeat(32),
+                name: "lens",
+                enabled: true,
+                transport: "streamable_http",
+                url: "https://lens.internal/mcp",
+                authMode: "header",
+                headers: [
+                  { name: "X-Tenant", secretRef: "HT_MCP_TENANT" },
+                  { name: "X-Project", secretRef: "HT_MCP_PROJECT" },
+                ],
+                startupTimeoutSec: 30,
+                toolTimeoutSec: 300,
+                enabledTools: [],
+                disabledTools: [],
+              }],
+            },
+            secrets: [],
+            configurationInvalid: false,
+          },
+        }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { templates: [], agentProfiles: [] } }), { status: 200 }));
+    });
+    renderPanel({ section: "environment" });
+
+    await user.click(await screen.findByRole("button", { name: "编辑 lens" }));
+    await user.click(screen.getByRole("button", { name: "添加到 MCP 服务" }));
+    await user.click(screen.getByRole("button", { name: "保存 MCP 配置" }));
+
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    const save = requests.find((request) => request.url.endsWith("/mcp-configuration") && request.method === "PATCH");
+    expect(save?.body).toMatchObject({
+      configuration: {
+        servers: [expect.objectContaining({
+          name: "lens",
+          headers: [
+            { name: "X-Tenant", secretRef: "HT_MCP_TENANT" },
+            { name: "X-Project", secretRef: "HT_MCP_PROJECT" },
+          ],
+        })],
+      },
+    });
   });
 
   it("saves the code and refreshes the Project hub", async () => {
@@ -155,7 +445,7 @@ describe("ProjectSettingsPanel", () => {
 
   it("keeps a game development template with colons in its key selected for upgrade", async () => {
     const user = userEvent.setup();
-    const gameTemplateKey = "space_space:company:company_1";
+    const gameTemplateKey = "space_space:company:company_20260525154213_2dc7ba4b_3517ab1475d4e7111f4afe6e";
     vi.mocked(fetch).mockImplementation((input) => Promise.resolve(String(input).includes("/api/development-templates")
       ? new Response(JSON.stringify({ ok: true, result: {
         templates: [

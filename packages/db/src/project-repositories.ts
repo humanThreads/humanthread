@@ -55,11 +55,12 @@ interface ProjectRepositoryDb {
 export interface ProjectRepositoryDependencies {
   db: ProjectRepositoryDb;
   encryptionKey: string;
+  /** Older keys kept for reading credentials written before a key migration. */
+  fallbackEncryptionKeys?: readonly string[];
   assertCanReadProject: typeof assertCanReadProject;
   assertCanWriteProject: typeof assertCanWriteProject;
   createId: (parts: readonly string[]) => string;
   now: Date;
-  privateHostAllowlist: string[];
 }
 
 const DEFAULT_DEPENDENCIES: ProjectRepositoryDependencies = {
@@ -67,11 +68,14 @@ const DEFAULT_DEPENDENCIES: ProjectRepositoryDependencies = {
     $transaction: async (callback) => callback(await import("./prisma").then(({ prisma }) => prisma as unknown as ProjectRepositoryTx)),
   },
   encryptionKey: process.env.HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY ?? process.env.HUMANTHREAD_WORKER_MODEL_SITE_ENCRYPTION_KEY ?? "",
+  fallbackEncryptionKeys: [
+    process.env.HUMANTHREAD_WORKER_MODEL_SITE_ENCRYPTION_KEY ?? "",
+    process.env.HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY ?? "",
+  ].filter((candidate, index, all) => candidate !== "" && all.indexOf(candidate) === index).slice(1),
   assertCanReadProject,
   assertCanWriteProject,
   createId: (parts) => createHash("md5").update(parts.join("\0")).digest("hex"),
   now: new Date(),
-  privateHostAllowlist: parsePrivateHostAllowlist(process.env.HUMANTHREAD_PRIVATE_GIT_HOST_ALLOWLIST),
 };
 
 function projectRepositoryError(code: string, message: string): Error & { code: string } {
@@ -86,15 +90,12 @@ function secretDependencies(resolved: ProjectRepositoryDependencies): Partial<Pr
   return {
     db: resolved.db as unknown as ProjectEnvironmentSecretDependencies["db"],
     encryptionKey: resolved.encryptionKey,
+    fallbackEncryptionKeys: resolved.fallbackEncryptionKeys ?? [],
     assertCanReadProject: resolved.assertCanReadProject,
     assertCanWriteProject: resolved.assertCanWriteProject,
     createId: resolved.createId,
     now: resolved.now,
   };
-}
-
-function parsePrivateHostAllowlist(value: string | undefined): string[] {
-  return [...new Set((value ?? "").split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean))];
 }
 
 function parseBranchPolicy(value: unknown): { allowedBranches: string[] } {
@@ -120,7 +121,6 @@ function assertProviderConfiguration(input: {
   authMode: ProjectRepositoryAuthMode;
   privateBaseUrl: string | null;
   repositoryUrl: string;
-  privateHostAllowlist?: string[];
 }): { repositoryUrl: string; privateBaseUrl: string | null } {
   const repositoryUrl = normalizeProjectRepositoryUrl(input.repositoryUrl);
   if (input.provider === "github" && input.authMode === "account_password") {
@@ -130,11 +130,13 @@ function assertProviderConfiguration(input: {
     ? normalizePrivateRepositoryBaseUrl(input.privateBaseUrl ?? "")
     : null;
   if (input.provider === "private") {
+    // 保存一个仓库地址不需要平台先能访问它：用户的私仓常常在内网，而平台可能
+    // 部署在公网。出站白名单只约束「校验执行器能不能拉」，不再是保存的前置条件；
+    // 真正的拉取由 Worker 完成，失败会作为普通任务错误暴露。
     const host = repositoryHost(repositoryUrl);
     const baseHost = repositoryHost(`${privateBaseUrl}/placeholder`);
-    const allowlist = input.privateHostAllowlist ?? [];
-    if (host !== baseHost || !allowlist.includes(host)) {
-      throw projectRepositoryError("private_host_not_allowed", "私仓地址未加入出站白名单");
+    if (host !== baseHost) {
+      throw projectRepositoryError("private_host_not_allowed", "私仓地址必须与私仓根地址同源");
     }
   }
   return { repositoryUrl, privateBaseUrl };
@@ -191,7 +193,6 @@ export async function saveProjectRepositoryConfiguration(input: {
     authMode,
     privateBaseUrl: input.privateBaseUrl ?? null,
     repositoryUrl: input.repositoryUrl,
-    privateHostAllowlist: resolved.privateHostAllowlist,
   });
   const configuration = projectRepositoryConfigurationSchema.parse({
     schemaVersion: 1,

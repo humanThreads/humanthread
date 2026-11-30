@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import packageManifest from "../../../package.json";
 import {
   assertCanReadKnowledgeBatch,
   assertCanReadProject,
@@ -84,6 +85,7 @@ import {
   requestRuntimeIntervention,
 } from "../orchestration/workflow-interaction-commands";
 import { dispatchMcpTaskTool } from "./task-tools";
+import { startTaskLoop } from "../orchestration/loop-trigger-commands";
 import { dispatchMcpProjectFieldTool } from "./project-field-tools";
 import { dispatchMcpProjectTool } from "./project-tools";
 import { dispatchMcpTaskSettingsTool } from "./task-settings-tools";
@@ -142,6 +144,7 @@ interface HumanThreadMcpDependencies {
   changeUserTaskStatus: typeof changeUserTaskStatus;
   rejectUserTask: typeof rejectUserTask;
   dispatchUserTaskToAgent: typeof dispatchUserTaskToAgent;
+  startTaskLoop: typeof startTaskLoop;
   submitTaskAcceptanceEvidence: typeof submitTaskAcceptanceEvidence;
   assignTaskBranch: typeof assignTaskBranch;
   getProjectListItems: typeof getProjectListItems;
@@ -218,6 +221,7 @@ const DEFAULT_DEPENDENCIES: HumanThreadMcpDependencies = {
   changeUserTaskStatus,
   rejectUserTask,
   dispatchUserTaskToAgent,
+  startTaskLoop,
   submitTaskAcceptanceEvidence,
   assignTaskBranch,
   getProjectListItems,
@@ -308,7 +312,9 @@ export function createHumanThreadMcpServer(input: {
   const dependencies = { ...DEFAULT_DEPENDENCIES, ...input.dependencies };
   const server = new McpServer({
     name: "humanthread",
-    version: "0.1.2",
+    // Read from the package manifest so the version advertised to MCP clients
+    // cannot drift from the released Web package.
+    version: packageManifest.version,
   });
 
   server.registerTool(
@@ -845,11 +851,15 @@ export function createHumanThreadMcpServer(input: {
   };
 
   server.registerTool("open_workflow_interaction", {
-    description: "Open or recover a requirement conversation for the active Loop node. A new conversation pauses execution; an existing confirmed conversation returns its messages and decision for checkpoint continuation.",
+    description: "Open or recover a requirement conversation for the active Loop node. Attach generated/reviews HTML using reviewPages (relativePath and full content) so humans can review it in the conversation. A new conversation pauses execution; an existing confirmed conversation returns its messages and decision for checkpoint continuation.",
     inputSchema: {
       commandId: z.string().min(1),
       loopNodeAttemptId: z.string().min(1),
       ...interactionMessageSchema,
+      reviewPages: z.array(z.object({
+        relativePath: z.string().min(1).max(512),
+        content: z.string().min(1).max(4 * 1024 * 1024),
+      }).strict()).max(4).optional(),
     },
   }, async (arguments_) => toolResult(await dispatchMcpWorkflowInteractionTool({
     tool: "open_workflow_interaction",
@@ -857,6 +867,7 @@ export function createHumanThreadMcpServer(input: {
     arguments: {
       commandId: arguments_.commandId,
       loopNodeAttemptId: arguments_.loopNodeAttemptId,
+      ...(arguments_.reviewPages === undefined ? {} : { reviewPages: arguments_.reviewPages }),
       body: arguments_.body,
       ...(arguments_.answers !== undefined ? { answers: arguments_.answers } : {}),
       ...(arguments_.attachmentIds !== undefined ? { attachmentIds: arguments_.attachmentIds } : {}),
@@ -893,6 +904,7 @@ export function createHumanThreadMcpServer(input: {
       loopNodeAttemptId: z.string().min(1),
       reason: z.string().trim().min(1).max(20_000),
       evidence: z.unknown().optional(),
+      suggestedRoute: z.string().trim().regex(/^[A-Za-z0-9_-]{1,96}$/u).optional(),
     },
   }, async (arguments_) => toolResult(await dispatchMcpWorkflowInteractionTool({
     tool: "request_workflow_intervention",
@@ -902,6 +914,7 @@ export function createHumanThreadMcpServer(input: {
       loopNodeAttemptId: arguments_.loopNodeAttemptId,
       reason: arguments_.reason,
       ...(arguments_.evidence === undefined ? {} : { evidence: arguments_.evidence }),
+      ...(arguments_.suggestedRoute === undefined ? {} : { suggestedRoute: arguments_.suggestedRoute }),
     },
   }, interactionDependencies)));
 
@@ -961,6 +974,7 @@ export function createHumanThreadMcpServer(input: {
     dispatchUserTaskToAgent: dependencies.dispatchUserTaskToAgent,
     submitTaskAcceptanceEvidence: dependencies.submitTaskAcceptanceEvidence,
     assignTaskBranch: dependencies.assignTaskBranch,
+    startTaskLoop: dependencies.startTaskLoop,
   };
 
   const projectFieldDependencies = {
@@ -1457,6 +1471,32 @@ export function createHumanThreadMcpServer(input: {
     },
   }, async (arguments_) => toolResult(await dispatchMcpTaskTool({
     tool: "dispatch_task_to_agent", actorUserId: input.actorUserId, arguments: arguments_,
+  }, taskDependencies)));
+
+  server.registerTool("start_task_loop", {
+    description: "Start a Task's configured Project task-development Loop. Requires an explicit ready executionTarget; bindingId selects one enabled Loop from the Task's saved Loop group. Reuse commandId only for retries of the same start. This creates a Loop run but does not complete the business Task.",
+    inputSchema: {
+      commandId: mcpIdSchema,
+      taskId: mcpIdSchema,
+      bindingId: mcpIdSchema.optional(),
+      executionTarget: z.discriminatedUnion("type", [
+        z.object({ type: z.literal("local_agent"), agentProfileId: mcpIdSchema }).strict(),
+        z.object({ type: z.literal("linux_worker_pool"), workerPoolId: mcpDigestSchema }).strict(),
+      ]),
+      autoAdoptRecommendation: z.boolean().optional(),
+    },
+  }, async (arguments_) => toolResult(await dispatchMcpTaskTool({
+    tool: "start_task_loop",
+    actorUserId: input.actorUserId,
+    arguments: {
+      commandId: arguments_.commandId,
+      taskId: arguments_.taskId,
+      executionTarget: arguments_.executionTarget,
+      ...(arguments_.bindingId === undefined ? {} : { bindingId: arguments_.bindingId }),
+      ...(arguments_.autoAdoptRecommendation === undefined
+        ? {}
+        : { autoAdoptRecommendation: arguments_.autoAdoptRecommendation }),
+    },
   }, taskDependencies)));
 
   if (process.env.HUMANTHREAD_DEVELOPMENT_MODES === "true") {

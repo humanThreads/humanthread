@@ -60,7 +60,7 @@ vi.mock("next/headers", () => ({
     get: vi.fn().mockReturnValue(undefined),
     set: cookieSet,
   }),
-  headers: vi.fn().mockResolvedValue(new Headers({ host: "localhost:3000" })),
+  headers: vi.fn().mockResolvedValue(new Headers({ host: "www.humanthread.cn" })),
 }));
 
 vi.mock("../../lib/workbench/workbench-actions", () => ({
@@ -152,17 +152,17 @@ vi.mock("../../lib/workbench/workbench-context", () => ({
 
 vi.mock("../../lib/workbench/workbench-login-session", () => ({
   createWorkbenchLoginSession: vi.fn().mockResolvedValue({
-    email: "alice@example.com",
+    email: "caoty@luckydcms.com",
     webSessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   }),
 }));
 
 vi.mock("../../lib/workbench/workbench-registration", () => ({
   registerWorkbenchUser: vi.fn().mockResolvedValue({
-    userId: "user_1",
+    userId: "user_20260520102000_alice",
     email: "alice@example.com",
     name: "Alice",
-    personalProjectId: "project_user_1_personal",
+    personalProjectId: "project_user_20260520102000_alice_personal",
   }),
 }));
 
@@ -413,7 +413,7 @@ describe("workbench server actions", () => {
   it("reports a local_opened event from the workbench and revalidates the dashboard page", async () => {
     const formData = new FormData();
     formData.set("taskId", "workflow_1:run_cli");
-    formData.set("projectPath", "/Users/alice/IdeaProjects/humanThread");
+    formData.set("projectPath", "/Users/caoty/IdeaProjects/humanThread");
     formData.set("command", "codex");
 
     await openWorkbenchLocalAction(formData);
@@ -431,7 +431,7 @@ describe("workbench server actions", () => {
         platform: "web",
       },
       payload: {
-        cwd: "/Users/alice/IdeaProjects/humanThread",
+        cwd: "/Users/caoty/IdeaProjects/humanThread",
         command: "codex",
         source: "web_workbench",
       },
@@ -457,14 +457,14 @@ describe("workbench server actions", () => {
 
   it("stores a signed session cookie and clears legacy login cookies", async () => {
     const formData = new FormData();
-    formData.set("email", "  alice@example.com  ");
+    formData.set("email", "  Caoty@LuckyDCMS.com  ");
     formData.set("password", " correct-password ");
     formData.set("redirectTo", "/projects");
 
     await loginWorkbenchAction(formData);
 
     expect(createWorkbenchLoginSession).toHaveBeenCalledWith({
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
       password: "correct-password",
       cookieStore: expect.objectContaining({
         set: expect.any(Function),
@@ -477,7 +477,7 @@ describe("workbench server actions", () => {
 
   it("normalizes unsafe login redirects back to the dashboard", async () => {
     const formData = new FormData();
-    formData.set("email", "alice@example.com");
+    formData.set("email", "caoty@luckydcms.com");
     formData.set("password", "correct-password");
     formData.set("redirectTo", "https://evil.example");
 
@@ -515,12 +515,12 @@ describe("workbench server actions", () => {
       new Error("Password is required"),
     );
     const formData = new FormData();
-    formData.set("email", "alice@example.com");
+    formData.set("email", "caoty@luckydcms.com");
 
     await loginWorkbenchAction(formData);
 
     expect(createWorkbenchLoginSession).toHaveBeenCalledWith({
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
       password: "",
       cookieStore: expect.objectContaining({
         set: expect.any(Function),
@@ -543,7 +543,7 @@ describe("workbench server actions", () => {
       new Error("Workbench login credentials are invalid"),
     );
     const formData = new FormData();
-    formData.set("email", "alice@example.com");
+    formData.set("email", "caoty@luckydcms.com");
     formData.set("password", "wrong-password");
     formData.set("redirectTo", "/projects");
 

@@ -13,10 +13,10 @@ vi.mock("../../../../lib/workbench/workbench-registration", () => ({
     expiresAt: new Date("2026-05-20T10:30:00.000Z"),
   }),
   registerWorkbenchUser: vi.fn().mockResolvedValue({
-    userId: "user_1",
+    userId: "user_20260520102000_alice",
     email: "alice@example.com",
     name: "Alice",
-    personalProjectId: "project_user_1_personal",
+    personalProjectId: "project_user_20260520102000_alice_personal",
   }),
 }));
 
@@ -66,8 +66,8 @@ describe("POST /api/workbench/register", () => {
       ok: true,
       email: "alice@example.com",
       name: "Alice",
-      userId: "user_1",
-      personalProjectId: "project_user_1_personal",
+      userId: "user_20260520102000_alice",
+      personalProjectId: "project_user_20260520102000_alice_personal",
     });
   });
 

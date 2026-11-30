@@ -1,0 +1,161 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: humanthread-dev-agent-01-state
+  namespace: etl
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: humanthread-dev-agent-02-state
+  namespace: etl
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ht-agnet-01
+  namespace: etl
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ht-agnet-01 }
+  template:
+    metadata:
+      labels: { app: ht-agnet-01 }
+    spec:
+      imagePullSecrets:
+        - name: harbor-registry
+      containers:
+        - name: worker
+          image: internal.example.com/library/humanthread-dev-worker@sha256:ea8224cef109e04e6d0eedd0a5648abfa2b37a8f2486102acbc0a0c146616adb
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: HT_PLATFORM_URL, value: http://localhost:3000 }
+            - { name: HT_WORKER_POOL_NAME, value: ht-agnet }
+            - { name: HT_WORKER_INSTANCE_ID, value: ht-agnet-01 }
+            - { name: HT_WORKER_RUNTIME, value: kubernetes }
+            - { name: HT_WORKER_TASK_GROUP_NAME, value: ht-agnet }
+            - { name: HT_MAX_CONCURRENT_RUNS, value: "1" }
+            - { name: HT_WORKER_CAPABILITIES, value: '{"workspace":true,"files":true,"commands":true}' }
+            - { name: HT_WORKER_RESOURCES, value: '{"cpu":4,"memoryMb":16384,"gpu":0,"diskMb":102400}' }
+            - { name: HT_WORKER_NETWORK_POLICIES, value: '[]' }
+            - { name: HT_WORKER_ASSET_KINDS, value: '["text","image","video","node"]' }
+            - { name: HT_WORKER_SECRET_SCOPES, value: '["project"]' }
+            - { name: HT_WORKER_HEALTH_PORT, value: "8080" }
+            - { name: NPM_CONFIG_REGISTRY, value: http://internal.example.com:8081/repository/npm-public/ }
+            - { name: COREPACK_NPM_REGISTRY, value: http://internal.example.com:8081/repository/npm-public/ }
+            - { name: PNPM_HOME, value: /var/lib/humanthread/pnpm }
+            - { name: npm_config_cache, value: /var/lib/humanthread/npm }
+            - { name: XDG_CACHE_HOME, value: /var/lib/humanthread/cache }
+            - name: HT_WORKER_POOL_TOKEN
+              valueFrom: { secretKeyRef: { name: humanthread-dev-agent-runtime, key: HT_WORKER_POOL_TOKEN } }
+            - name: HT_GIT_USERNAME
+              valueFrom: { secretKeyRef: { name: humanthread-dev-agent-runtime, key: HT_GIT_USERNAME } }
+            - name: HT_GIT_TOKEN
+              valueFrom: { secretKeyRef: { name: humanthread-dev-agent-runtime, key: HT_GIT_TOKEN } }
+          ports:
+            - { name: health, containerPort: 8080, protocol: TCP }
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: health }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          volumeMounts:
+            - { name: worker-state, mountPath: /var/lib/humanthread }
+            - { name: worker-tmp, mountPath: /tmp }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001 }
+          resources:
+            requests: { cpu: "2", memory: 8Gi }
+            limits: { cpu: "4", memory: 16Gi }
+      volumes:
+        - name: worker-state
+          persistentVolumeClaim: { claimName: humanthread-dev-agent-01-state }
+        - name: worker-tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ht-agnet-02
+  namespace: etl
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ht-agnet-02 }
+  template:
+    metadata:
+      labels: { app: ht-agnet-02 }
+    spec:
+      imagePullSecrets:
+        - name: harbor-registry
+      containers:
+        - name: worker
+          image: internal.example.com/library/humanthread-dev-worker@sha256:ea8224cef109e04e6d0eedd0a5648abfa2b37a8f2486102acbc0a0c146616adb
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: HT_PLATFORM_URL, value: http://localhost:3000 }
+            - { name: HT_WORKER_POOL_NAME, value: ht-agnet }
+            - { name: HT_WORKER_INSTANCE_ID, value: ht-agnet-02 }
+            - { name: HT_WORKER_RUNTIME, value: kubernetes }
+            - { name: HT_WORKER_TASK_GROUP_NAME, value: ht-agnet }
+            - { name: HT_MAX_CONCURRENT_RUNS, value: "1" }
+            - { name: HT_WORKER_CAPABILITIES, value: '{"workspace":true,"files":true,"commands":true}' }
+            - { name: HT_WORKER_RESOURCES, value: '{"cpu":4,"memoryMb":16384,"gpu":0,"diskMb":102400}' }
+            - { name: HT_WORKER_NETWORK_POLICIES, value: '[]' }
+            - { name: HT_WORKER_ASSET_KINDS, value: '["text","image","video","node"]' }
+            - { name: HT_WORKER_SECRET_SCOPES, value: '["project"]' }
+            - { name: HT_WORKER_HEALTH_PORT, value: "8080" }
+            - { name: NPM_CONFIG_REGISTRY, value: http://internal.example.com:8081/repository/npm-public/ }
+            - { name: COREPACK_NPM_REGISTRY, value: http://internal.example.com:8081/repository/npm-public/ }
+            - { name: PNPM_HOME, value: /var/lib/humanthread/pnpm }
+            - { name: npm_config_cache, value: /var/lib/humanthread/npm }
+            - { name: XDG_CACHE_HOME, value: /var/lib/humanthread/cache }
+            - name: HT_WORKER_POOL_TOKEN
+              valueFrom: { secretKeyRef: { name: humanthread-dev-agent-runtime, key: HT_WORKER_POOL_TOKEN } }
+            - name: HT_GIT_USERNAME
+              valueFrom: { secretKeyRef: { name: humanthread-dev-agent-runtime, key: HT_GIT_USERNAME } }
+            - name: HT_GIT_TOKEN
+              valueFrom: { secretKeyRef: { name: humanthread-dev-agent-runtime, key: HT_GIT_TOKEN } }
+          ports:
+            - { name: health, containerPort: 8080, protocol: TCP }
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: health }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          volumeMounts:
+            - { name: worker-state, mountPath: /var/lib/humanthread }
+            - { name: worker-tmp, mountPath: /tmp }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001 }
+          resources:
+            requests: { cpu: "2", memory: 8Gi }
+            limits: { cpu: "4", memory: 16Gi }
+      volumes:
+        - name: worker-state
+          persistentVolumeClaim: { claimName: humanthread-dev-agent-02-state }
+        - name: worker-tmp
+          emptyDir: {}

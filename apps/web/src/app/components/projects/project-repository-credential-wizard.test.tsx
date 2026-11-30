@@ -51,7 +51,38 @@ describe("ProjectRepositoryCredentialWizard", () => {
     expect(screen.getByText(/GitHub 不支持 Git HTTPS 账户密码/u)).toBeTruthy();
   });
 
-  it("saves credentials, queues verification, and polls the persisted result without receiving the secret back", async () => {
+  it("saves a private repository without sending Git credentials to the platform", async () => {
+    // 私仓在内网、平台在公网时，任何"先验证再保存"的设计都会让用户永远配置不上。
+    // 保存只写地址与凭证；能不能拉由内网 Worker 决定。
+    const user = userEvent.setup();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        ok: true,
+        result: { projectId: "project_1", version: 3, repositoryUrl: null, branchPolicy: null, configuration: null, credentials: [] },
+      }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true, result: { projectId: "project_1", version: 4 } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const secret = ["internal", "git", "token"].join("-");
+
+    render(<ProjectRepositoryCredentialWizard projectId="project_1" version={3} canEdit />);
+
+    await screen.findByRole("button", { name: "下一步" });
+    await user.click(screen.getByRole("button", { name: "私仓" }));
+    await user.type(screen.getByLabelText("私仓 HTTPS 根地址"), "https://git.internal.example");
+    await user.click(screen.getByRole("button", { name: "下一步" }));
+    await user.type(screen.getByLabelText("Git 仓库地址"), "https://git.internal.example/acme/repo.git");
+    await user.click(screen.getByRole("button", { name: "下一步" }));
+    await user.click(screen.getByRole("button", { name: "下一步" }));
+    await user.click(screen.getByRole("button", { name: "保存仓库配置" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("repository-verification"))).toBe(false);
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("repository-credentials"))).toBe(false);
+    expect(fetchMock.mock.calls.some((call) => String(call[1]?.body ?? "").includes("fixture-secret"))).toBe(false);
+    expect((await screen.findByRole("status")).textContent).toMatch(/在本地执行网关的凭证中心录入/u);
+  });
+
+  it("saves repository metadata, queues verification, and never sends Git credentials to the platform", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({
@@ -59,7 +90,6 @@ describe("ProjectRepositoryCredentialWizard", () => {
         result: { projectId: "project_1", version: 3, repositoryUrl: null, branchPolicy: null, configuration: null, credentials: [] },
       }))
       .mockResolvedValueOnce(jsonResponse({ ok: true, result: { projectId: "project_1", version: 4 } }))
-      .mockResolvedValueOnce(jsonResponse({ ok: true, result: { credentialNames: ["HT_GIT_TOKEN", "HT_GIT_USERNAME"] } }, 201))
       .mockResolvedValueOnce(jsonResponse({ ok: true, accepted: true, result: { projectId: "project_1", version: 5, status: "pending_verification" } }, 202))
       .mockResolvedValueOnce(jsonResponse({
         ok: true,
@@ -90,17 +120,14 @@ describe("ProjectRepositoryCredentialWizard", () => {
     await user.click(screen.getByRole("button", { name: "下一步" }));
     await user.type(screen.getByLabelText("Git 仓库地址"), "https://github.com/acme/repo.git");
     await user.click(screen.getByRole("button", { name: "下一步" }));
-    await user.type(screen.getByLabelText("Git 凭证"), secret);
     await user.click(screen.getByRole("button", { name: "下一步" }));
-    await user.click(screen.getByRole("button", { name: "保存并校验" }));
+    await user.click(screen.getByRole("button", { name: "保存并请求平台校验" }));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
     expect(await screen.findByText("已校验")).toBeTruthy();
     expect(screen.queryByText(secret)).toBeNull();
-    expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/projects/project_1/repository-credentials", expect.objectContaining({
-      body: JSON.stringify({ authMode: "project_token", username: "", secret }),
-    }));
-    expect(fetchMock).toHaveBeenNthCalledWith(4, "/api/projects/project_1/repository-verification", expect.objectContaining({
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("repository-credentials"))).toBe(false);
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/projects/project_1/repository-verification", expect.objectContaining({
       method: "POST",
     }));
   });

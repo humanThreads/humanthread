@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dynamic, TEAM_PAGE_SECTION_TITLES } from "./page";
+import { dynamic, TEAM_PAGE_SECTION_TITLES, teamHref } from "./page";
 import { getWorkbenchCompanyFilters } from "../../lib/workbench/workbench-companies";
 import { getWorkbenchOverview } from "../../lib/workbench/workbench-overview";
 import { PROJECT_SPACE_SEARCH_PARAM } from "../../lib/workbench/workbench-space-filters";
@@ -24,7 +24,7 @@ describe("Team collaboration page", () => {
       WORKBENCH_NAV_ITEMS.find((item) => item.key === "team"),
     ).toMatchObject({
       href: "/team",
-      label: "团队协作",
+      label: "智能团队",
       key: "team",
     });
   });
@@ -45,5 +45,12 @@ describe("Team collaboration page", () => {
       href: "/tasks",
       label: "任务中心",
     });
+  });
+
+  it("keeps search, workload scope and project scope in team links", () => {
+    expect(teamHref({})).toBe("/team?view=members");
+    expect(teamHref({ query: "caotingyi", scope: "busy", project: "project_1" })).toBe("/team?view=members&q=caotingyi&scope=busy&project=project_1");
+    expect(teamHref({ scope: "all", project: null, member: "user_1" })).toBe("/team?view=members&member=user_1");
+    expect(teamHref({ query: "a b", project: "project_1", member: "user_1" })).toBe("/team?view=members&q=a+b&project=project_1&member=user_1");
   });
 });

@@ -1,9 +1,9 @@
 # Project-specific Worker image template.
 # Build this image from an immutable standard Worker image published in the
-# container registry. Keep project source code and all runtime secrets
+# internal Harbor registry. Keep project source code and all runtime secrets
 # out of the image.
 # Override this immutable example tag for every release.
-ARG STANDARD_IMAGE=ghcr.io/humanthreads/humanthread-linux-worker:20260825104157-fcb632d1
+ARG STANDARD_IMAGE=internal.example.com/library/humanthread-linux-worker:20260825104157-fcb632d1
 FROM ${STANDARD_IMAGE}
 
 USER root

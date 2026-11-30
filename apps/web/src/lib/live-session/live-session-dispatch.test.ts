@@ -52,7 +52,7 @@ describe("live session dispatch", () => {
     expect(dispatch).toMatchObject({
       sessionId,
       authorization: "lst1.attempt.execution",
-      relayUrl: expect.stringContaining(`ws://localhost:3000/live-session/execution?sessionId=${sessionId}`),
+      relayUrl: expect.stringContaining(`wss://www.humanthread.cn/live-session/execution?sessionId=${sessionId}`),
       initialCols: 120,
       initialRows: 36,
     });
@@ -80,7 +80,7 @@ describe("live session dispatch", () => {
       now,
     });
 
-    expect(dispatch.relayUrl).toContain("ws://localhost:3000/live-session/execution");
+    expect(dispatch.relayUrl).toContain("wss://www.humanthread.cn/live-session/execution");
     expect(verifyLiveSessionTicket({
       ticket: dispatch.authorization,
       now,
@@ -271,6 +271,7 @@ describe("live session dispatch", () => {
       businessRunId: null,
       status: "starting",
       modelSiteId: "b".repeat(32),
+      provider: "deepseek",
       model: "picked-model",
       reasoningEffort: "medium",
       expiresAt: new Date("2026-09-24T10:30:00.000Z"),
@@ -285,6 +286,7 @@ describe("live session dispatch", () => {
     });
 
     expect(dispatch?.modelSelection).toEqual({
+      provider: "deepseek",
       siteId: "b".repeat(32),
       model: "picked-model",
       reasoningEffort: "medium",

@@ -21,6 +21,9 @@ vi.mock("@/lib/tasks/task-commands", () => ({
 vi.mock("@/lib/tasks/task-acceptance-evidence", () => ({
   submitTaskAcceptanceEvidence: vi.fn(),
 }));
+vi.mock("@/lib/orchestration/group-conversation-service", () => ({
+  ensureTaskConversationForStart: vi.fn(),
+}));
 
 describe("POST /api/tasks/:taskId/commands/:command", () => {
   beforeEach(() => vi.clearAllMocks());

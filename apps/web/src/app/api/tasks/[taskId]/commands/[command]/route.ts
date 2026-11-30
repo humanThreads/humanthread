@@ -19,6 +19,7 @@ import {
   createDesktopCorsPreflightResponse,
 } from "../../../../../../lib/desktop/desktop-cors";
 import { resolveWorkbenchApiActor } from "@/lib/workbench/workbench-api-session";
+import { ensureTaskConversationForStart } from "@/lib/orchestration/group-conversation-service";
 
 const METHODS = ["OPTIONS", "POST"] as const;
 const commandSchema = taskCommandMetadataSchema.extend({
@@ -132,6 +133,10 @@ export async function POST(
         request,
         METHODS,
       );
+    }
+    if (command === "start") {
+      // 任务启动后没有关联群聊时自动建一个，后续消息和任务共用同一会话。
+      try { await ensureTaskConversationForStart({ taskId, actorUserId: actor.userId }); } catch { /* 会话创建失败不阻断任务启动 */ }
     }
     return applyDesktopCors(NextResponse.json({ ok: true, result }), request, METHODS);
   } catch (error) {

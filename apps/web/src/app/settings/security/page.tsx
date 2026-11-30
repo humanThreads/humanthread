@@ -28,8 +28,7 @@ export default async function SecuritySettingsPage() {
   return (
     <WorkbenchShell
       activeKey="settings"
-      title="安全设置"
-      subtitle="管理当前个人账号的密码与 Web 登录设备。"
+      title="设置"
       loginEmail={session.account?.email ?? session.loginEmail}
       spaceLabel={selectedSpace.label}
       selectedSpaceKey={selectedSpace.key}
@@ -37,7 +36,7 @@ export default async function SecuritySettingsPage() {
       {...getWorkbenchShellLoginProps(session)}
     >
       <SettingsLayout activeKey="security" context={context}>
-        <div className="mx-auto max-w-3xl">
+        <>
           <SettingsSection title="修改密码" description="保存后，下次登录需要使用新密码。">
             <PasswordForm />
           </SettingsSection>
@@ -47,7 +46,7 @@ export default async function SecuritySettingsPage() {
               sessions={sessions}
             />
           </SettingsSection>
-        </div>
+        </>
       </SettingsLayout>
     </WorkbenchShell>
   );

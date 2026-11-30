@@ -12,7 +12,12 @@ import {
   loopAuthoringGraphSchema,
   validateLoopGraph,
 } from "@humanthread/orchestration-core";
-import { projectLoopGroupConfigSchema, type ProjectLoopGroupConfig } from "@humanthread/shared";
+import {
+  projectLoopGroupConfigSchema,
+  projectResourcePolicySchema,
+  type ProjectLoopGroupConfig,
+  type ProjectResourcePolicy,
+} from "@humanthread/shared";
 import { buildProjectLoopGroupConfig } from "@humanthread/shared";
 
 interface DefinitionSummary {
@@ -107,6 +112,7 @@ const defaultDependencies: LoopProductReadModelDependencies = {
       workerPoolId: true,
       workerRepositoryUrl: true,
       workerBranchPolicy: true,
+      resourcePolicy: true,
       workerImageRepository: true,
       workerImageTag: true,
       workerImageDigest: true,
@@ -289,17 +295,16 @@ export async function readProjectLoopSettings(
     }
   }
   const agentProfiles = profiles.filter((profile) => profile.status === "active");
-  const providerReadiness = (["codex", "claude"] as const).map((provider) => {
+  const providerReadiness = (["codex", "deepseek", "claude"] as const).map((provider) => {
     const readyRuntimeCount = runtimes.filter((runtime) => runtime.provider === provider && runtime.status === "ready").length;
-    const adapterRegistered = provider === "codex";
+    const adapterRegistered = true;
+    const providerLabel = provider === "codex" ? "Codex" : provider === "deepseek" ? "DeepSeek" : "Claude";
     return {
       provider,
       adapterRegistered,
       readyRuntimeCount,
       available: adapterRegistered && readyRuntimeCount > 0,
-      reason: !adapterRegistered
-        ? "尚未注册 Claude 执行适配器"
-        : readyRuntimeCount === 0 ? "当前用户没有就绪的 Codex 运行时" : null,
+      reason: readyRuntimeCount === 0 ? `当前用户没有就绪的 ${providerLabel} 运行时` : null,
     };
   });
   const projectRecord = isRecord(project) ? project : {};
@@ -364,6 +369,7 @@ function parseProjectWorkerResource(project: Record<string, unknown>): {
   poolId: string;
   repositoryUrl: string;
   branchPolicy: { allowedBranches: string[] };
+  resourcePolicy?: ProjectResourcePolicy;
   image?: { repository: string; tag: string; digest: string; resolvedAt?: string };
   imageVersionId?: string;
 } | null {
@@ -374,10 +380,14 @@ function parseProjectWorkerResource(project: Record<string, unknown>): {
     ? policy.allowedBranches.filter((value): value is string => typeof value === "string" && value.length > 0 && value.length <= 191)
     : [];
   if (allowedBranches.length === 0) return null;
+  const parsedResourcePolicy = project.resourcePolicy === undefined || project.resourcePolicy === null
+    ? null
+    : projectResourcePolicySchema.safeParse(project.resourcePolicy);
   return {
     poolId: project.workerPoolId,
     repositoryUrl: project.workerRepositoryUrl,
     branchPolicy: { allowedBranches: [...new Set(allowedBranches)] },
+    ...(parsedResourcePolicy?.success ? { resourcePolicy: parsedResourcePolicy.data } : {}),
     ...(typeof project.workerImageRepository === "string" && typeof project.workerImageTag === "string" && typeof project.workerImageDigest === "string" && /^sha256:[a-f0-9]{64}$/u.test(project.workerImageDigest)
       ? { image: { repository: project.workerImageRepository, tag: project.workerImageTag, digest: project.workerImageDigest, ...(project.workerImageResolvedAt instanceof Date ? { resolvedAt: project.workerImageResolvedAt.toISOString() } : {}) } }
       : {}),

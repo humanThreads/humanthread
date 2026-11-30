@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { StatusPill, WorkbenchButton } from "../../components/workbench-ui";
+
 
 export type WorkerImageCatalogSource = {
   id: string;
@@ -53,7 +53,7 @@ export function WorkerImageCatalogForm({
   function submitVersion() {
     startTransition(async () => {
       const result = await action({ kind: "version", sourceId, tag, digest });
-      setMessage(result.ok ? "镜像版本已新增，可以继续管理或在项目中选择。" : result.formError ?? "新增镜像版本失败。" );
+      setMessage(result.ok ? "镜像版本已新增，可由公司执行网关选择使用。" : result.formError ?? "新增镜像版本失败。" );
       if (result.ok) {
         setTag("");
         setDigest("");
@@ -73,47 +73,35 @@ export function WorkerImageCatalogForm({
     });
   }
 
-  return <div className="grid gap-5 xl:max-w-5xl">
-    <div className="grid gap-3 rounded-md border border-[#d0d7de] p-4">
-      <h3 className="text-sm font-semibold text-[#24292f]">新增镜像来源</h3>
-      <label className="grid gap-1 text-sm font-semibold">来源名称<input aria-label="来源名称" value={name} onChange={(event) => setName(event.currentTarget.value)} className="h-9 rounded border px-2 font-normal" /></label>
-      <label className="grid gap-1 text-sm font-semibold">镜像仓库<input aria-label="镜像仓库" value={repository} onChange={(event) => setRepository(event.currentTarget.value)} maxLength={767} placeholder="registry.example.com/library/worker" className="h-9 rounded border px-2 font-mono text-xs font-normal" /></label>
-      <WorkbenchButton type="button" size="small" disabled={pending || !name.trim() || !repository.trim()} onClick={submitSource}>新增镜像来源</WorkbenchButton>
+  return <div className="dashboard-settings-form">
+    <label className="dashboard-field"><span>来源名称</span><input aria-label="来源名称" value={name} onChange={(event) => setName(event.currentTarget.value)} /></label>
+    <label className="dashboard-field"><span>镜像仓库</span><input aria-label="镜像仓库" value={repository} onChange={(event) => setRepository(event.currentTarget.value)} maxLength={767} placeholder="registry.example.com/library/worker" /></label>
+    <div className="dashboard-decision-actions"><button type="button" className="dashboard-secondary-button" disabled={pending || !name.trim() || !repository.trim()} onClick={submitSource}>新增镜像来源</button></div>
+    <label className="dashboard-field"><span>镜像来源</span><select aria-label="镜像来源" value={sourceId} onChange={(event) => setSourceId(event.currentTarget.value)}><option value="">选择镜像来源</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.name} · {source.repository}</option>)}</select></label>
+    <label className="dashboard-field"><span>镜像 Tag</span><input aria-label="镜像 Tag" value={tag} onChange={(event) => setTag(event.currentTarget.value)} placeholder="20260917-build" /></label>
+    <label className="dashboard-field"><span>镜像 Digest</span><input aria-label="镜像 Digest" value={digest} onChange={(event) => setDigest(event.currentTarget.value)} placeholder="sha256:..." /></label>
+    <div className="dashboard-decision-actions">
+      <button type="button" className="dashboard-secondary-button" disabled={pending || !sourceId || !tag.trim() || !digest.trim()} onClick={submitVersion}>新增镜像版本</button>
+      {message ? <span role="status" className="dashboard-footnote">{message}</span> : null}
     </div>
-    <div className="grid gap-3 rounded-md border border-[#d0d7de] p-4">
-      <h3 className="text-sm font-semibold text-[#24292f]">新增不可变镜像版本</h3>
-      <label className="grid gap-1 text-sm font-semibold">镜像来源<select aria-label="镜像来源" value={sourceId} onChange={(event) => setSourceId(event.currentTarget.value)} className="h-9 rounded border bg-white px-2 font-normal"><option value="">选择镜像来源</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.name} · {source.repository}</option>)}</select></label>
-      <label className="grid gap-1 text-sm font-semibold">镜像 Tag<input aria-label="镜像 Tag" value={tag} onChange={(event) => setTag(event.currentTarget.value)} placeholder="20260917-build" className="h-9 rounded border px-2 font-mono text-xs font-normal" /></label>
-      <label className="grid gap-1 text-sm font-semibold">镜像 Digest<input aria-label="镜像 Digest" value={digest} onChange={(event) => setDigest(event.currentTarget.value)} placeholder="sha256:..." className="h-9 rounded border px-2 font-mono text-xs font-normal" /></label>
-      <WorkbenchButton type="button" size="small" disabled={pending || !sourceId || !tag.trim() || !digest.trim()} onClick={submitVersion}>新增镜像版本</WorkbenchButton>
+    <label className="dashboard-field dashboard-field--wide"><span>筛选镜像来源</span><select aria-label="筛选镜像来源" value={managementSourceId} onChange={(event) => setManagementSourceId(event.currentTarget.value)}><option value="">全部来源</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.name} · {source.repository}</option>)}</select></label>
+    <div className="dashboard-settings-table" role="table" aria-label="镜像版本列表">
+      <div className="dashboard-settings-table__head" role="row"><span role="columnheader">来源</span><span role="columnheader">Tag</span><span role="columnheader">Digest</span><span role="columnheader">状态</span><span role="columnheader"><span className="dashboard-visually-hidden">操作</span></span></div>
+      {versionRows.length === 0 ? (
+        <div className="dashboard-settings-table__row" role="row"><span role="cell">当前筛选下暂无镜像版本。</span></div>
+      ) : versionRows.map(({ source, version }) => {
+        const status = versionStatuses[version.id] ?? (version.status === "disabled" ? "disabled" : "active");
+        return (
+          <div key={`${source.id}:${version.id}`} className="dashboard-settings-table__row" role="row">
+            <span role="cell"><strong>{source.name}</strong><small>{source.repository}</small></span>
+            <span role="cell">{version.tag}</span>
+            <span role="cell"><code>{version.digest.slice(0, 19)}…</code></span>
+            <span role="cell"><span className={`dashboard-status ${status === "active" ? "dashboard-status--positive" : "dashboard-status--neutral"}`}>{status === "active" ? "已启用" : "已禁用"}</span></span>
+            <span role="cell"><button type="button" className="dashboard-secondary-button" disabled={pending} onClick={() => toggleVersion(version.id, status)}>{status === "active" ? "禁用" : "启用"}</button></span>
+          </div>
+        );
+      })}
     </div>
-    <div className="grid gap-3 rounded-md border border-[#d0d7de] p-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-[#24292f]">镜像版本管理</h3>
-          <p className="mt-1 text-xs leading-5 text-[#57606a]">禁用后不会再出现在项目的新部署选择中；已经运行的 Worker 不受影响。</p>
-        </div>
-        <label className="grid min-w-64 gap-1 text-sm font-semibold">筛选镜像来源<select aria-label="筛选镜像来源" value={managementSourceId} onChange={(event) => setManagementSourceId(event.currentTarget.value)} className="h-9 rounded border bg-white px-2 font-normal"><option value="">全部来源</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.name} · {source.repository}</option>)}</select></label>
-      </div>
-      <div className="overflow-x-auto border-y border-[#d8dee4]">
-        <table aria-label="镜像版本列表" className="w-full min-w-[760px] border-collapse text-left text-xs">
-          <thead className="bg-[#f6f8fa] text-[#57606a]"><tr><th className="px-3 py-2 font-semibold">来源</th><th className="px-3 py-2 font-semibold">Tag</th><th className="px-3 py-2 font-semibold">Digest</th><th className="px-3 py-2 font-semibold">状态</th><th className="px-3 py-2 text-right font-semibold">操作</th></tr></thead>
-          <tbody className="divide-y divide-[#d8dee4]">
-            {versionRows.length === 0 ? <tr><td colSpan={5} className="px-3 py-6 text-center text-[#57606a]">当前筛选下暂无镜像版本。</td></tr> : versionRows.map(({ source, version }) => {
-              const status = versionStatuses[version.id] ?? (version.status === "disabled" ? "disabled" : "active");
-              return <tr key={`${source.id}:${version.id}`}>
-                <td className="px-3 py-2 align-top"><strong className="block text-[#24292f]">{source.name}</strong><span className="mt-0.5 block break-all text-[#57606a]">{source.repository}</span>{source.status === "disabled" ? <StatusPill tone="warning">来源已禁用</StatusPill> : null}</td>
-                <td className="px-3 py-2 align-top font-mono text-[#24292f]">{version.tag}</td>
-                <td className="max-w-md px-3 py-2 align-top font-mono text-[#57606a]"><span className="block break-all">{version.digest}</span></td>
-                <td className="px-3 py-2 align-top"><StatusPill tone={status === "active" ? "success" : "default"}>{status === "active" ? "已启用" : "已禁用"}</StatusPill></td>
-                <td className="px-3 py-2 text-right align-top"><WorkbenchButton type="button" size="small" variant="secondary" disabled={pending} onClick={() => toggleVersion(version.id, status)}>{status === "active" ? "禁用" : "启用"}</WorkbenchButton></td>
-              </tr>;
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <p className="text-xs leading-5 text-[#57606a]">项目只能从已启用目录选择镜像版本；部署命令始终使用 Digest，不会使用可变 Tag。</p>
-    {message ? <p role="status" className="text-sm text-[#57606a]">{message}</p> : null}
+    <p className="dashboard-footnote">公司执行网关只能使用已启用的镜像版本；部署命令始终使用 Digest，不会使用可变 Tag。</p>
   </div>;
 }

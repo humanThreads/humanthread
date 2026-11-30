@@ -1,7 +1,9 @@
 import type { OrchestrationCommand } from "@humanthread/shared";
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  TUI_PAGE_ATTEMPT_KEY_SENTINEL,
   appendWorkflowInteractionMessage,
   closeWorkflowInteraction,
   createWorkflowInteraction,
@@ -104,7 +106,8 @@ function createFixture(overrides: {
         loopNodeRunId: "loop_node_run_1",
         attempt: 1,
         status: "running",
-        workerId: "local-worker:device_1",
+        workerId: "local-worker:device_1" as string | null,
+        linuxWorkerPoolSessionId: null as string | null,
         leaseGeneration: 3,
         loopNodeAttempt: {
           id: "loop_attempt_1",
@@ -186,6 +189,28 @@ function createInput(activationNo: number) {
 }
 
 describe("workflow interaction persistence", () => {
+  it("binds the interaction identity to an Attempt without breaking non-page identity", () => {
+    // 页面交互必须按 Attempt 分开，非页面交互继续用哨兵值占位：唯一约束里
+    // 多出来的 attemptKey 对非页面交互恒为同一常量，既有唯一性语义不变。
+    const schema = readFileSync(new URL("../../../prisma/schema.prisma", import.meta.url), "utf8");
+    const model = schema.match(/model WorkflowInteraction \{[\s\S]*?\n\}/u)?.[0] ?? "";
+
+    expect(model).toMatch(/attemptKey\s+String\s+@default\("0{32}"\)\s+@db\.Char\(32\)/u);
+    expect(model).toMatch(/@@unique\(\[loopNodeRunId, activationNo, attemptKey, kind\]\)/u);
+    expect(model).not.toMatch(/@@unique\(\[loopNodeRunId, activationNo, kind\]\)/u);
+  });
+
+  it("stamps the sentinel attempt key on interactions that are not page-bound", async () => {
+    const fixture = createFixture();
+
+    await createWorkflowInteraction(createInput(1), { db: fixture.db });
+
+    expect(fixture.tx.workflowInteraction.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ attemptKey: TUI_PAGE_ATTEMPT_KEY_SENTINEL }),
+      include: expect.any(Object),
+    });
+  });
+
   it("isolates repeated node activations in the persisted identity", async () => {
     const fixture = createFixture();
 
@@ -515,6 +540,36 @@ describe("workflow interaction persistence", () => {
       where: { id: "loop_run_1", status: "running", version: 7, projectionVersion: 11 },
       data: { status: "waiting", version: { increment: 1 }, projectionVersion: { increment: 1 } },
     });
+  });
+
+  it("pauses a Linux pool assignment without releasing legacy Worker capacity", async () => {
+    const fixture = createFixture();
+    const current = await fixture.tx.agentRun.findUnique();
+    fixture.tx.agentRun.findUnique.mockResolvedValue({
+      ...current, workerId: null, linuxWorkerPoolSessionId: "pool_session_1",
+    });
+    await expect(pauseNodeForRequirementInput({
+      agentRunId: "agent_run_1", nodeRunId: "loop_node_run_1", nodeRunVersion: 5,
+      loopRunId: "loop_run_1", loopRunStatus: "running", loopRunVersion: 7,
+      loopRunProjectionVersion: 11, occurredAt: now,
+    }, fixture.tx)).resolves.toMatchObject({ nodeVersion: 6, loopRunVersion: 8 });
+    expect(fixture.tx.agentWorker.updateMany).not.toHaveBeenCalled();
+    expect(fixture.tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ linuxWorkerPoolSessionId: "pool_session_1", workerId: null }),
+      data: expect.objectContaining({ status: "cancelled", leaseGeneration: 4 }),
+    }));
+  });
+
+  it("rejects a requirement pause when neither executor owns the assignment", async () => {
+    const fixture = createFixture();
+    const current = await fixture.tx.agentRun.findUnique();
+    fixture.tx.agentRun.findUnique.mockResolvedValue({ ...current, workerId: null, linuxWorkerPoolSessionId: null });
+    await expect(pauseNodeForRequirementInput({
+      agentRunId: "agent_run_1", nodeRunId: "loop_node_run_1", nodeRunVersion: 5,
+      loopRunId: "loop_run_1", loopRunStatus: "running", loopRunVersion: 7,
+      loopRunProjectionVersion: 11, occurredAt: now,
+    }, fixture.tx)).rejects.toMatchObject({ code: "version_conflict" });
+    expect(fixture.tx.loopNodeAttempt.updateMany).not.toHaveBeenCalled();
   });
 
   it("projects persistence rows into additive interaction views", async () => {

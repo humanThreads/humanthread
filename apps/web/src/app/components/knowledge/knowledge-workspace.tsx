@@ -4,7 +4,7 @@ import { BookOpen, Clock3, GitBranch, Search, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
-import { EmptyState, StatusPill, WorkbenchButton } from "../workbench-ui";
+import { EmptyState, StatusPill } from "../workbench-ui";
 
 export const KNOWLEDGE_WORKSPACE_TABS = ["query", "progress", "review", "architecture"] as const;
 export type KnowledgeWorkspaceTab = (typeof KNOWLEDGE_WORKSPACE_TABS)[number];
@@ -96,104 +96,92 @@ export function KnowledgeWorkspace({
     }
   }
 
+  function selectTab(tab: KnowledgeWorkspaceTab, focus = false) {
+    setActiveTab(tab);
+    if (focus) document.getElementById(`knowledge-tab-${tab}`)?.focus();
+  }
+
+  function onTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") return;
+    event.preventDefault();
+    const nextIndex = event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? KNOWLEDGE_WORKSPACE_TABS.length - 1
+        : event.key === "ArrowLeft"
+          ? (index - 1 + KNOWLEDGE_WORKSPACE_TABS.length) % KNOWLEDGE_WORKSPACE_TABS.length
+          : (index + 1) % KNOWLEDGE_WORKSPACE_TABS.length;
+    const nextTab = KNOWLEDGE_WORKSPACE_TABS[nextIndex];
+    if (nextTab) selectTab(nextTab, true);
+  }
+
   return (
-    <div className="mx-auto grid w-full max-w-7xl gap-4">
-      <div role="tablist" aria-label="知识库视图" className="flex flex-wrap gap-1 border-b border-[#d0d7de]">
-        {KNOWLEDGE_WORKSPACE_TABS.map((tab) => {
+    <section className="dashboard-view-panel dashboard-knowledge-workspace" data-knowledge-workspace="">
+      <nav className="dashboard-detail-tabs" role="tablist" aria-label="知识库视图">
+        {KNOWLEDGE_WORKSPACE_TABS.map((tab, index) => {
           const Icon = TAB_ICONS[tab];
           const active = activeTab === tab;
-          return (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setActiveTab(tab)}
-              className={active
-                ? "inline-flex min-h-10 items-center gap-2 border-b-2 border-[#0969da] px-3 text-sm font-semibold text-[#0969da]"
-                : "inline-flex min-h-10 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium text-[#57606a] hover:text-[#24292f]"}
-            >
-              <Icon aria-hidden="true" className="size-4" />{TAB_LABELS[tab]}
-            </button>
-          );
+          return <button key={tab} id={`knowledge-tab-${tab}`} type="button" role="tab" aria-selected={active} aria-controls={`knowledge-panel-${tab}`} tabIndex={active ? 0 : -1} className={active ? "is-active" : undefined} onClick={() => selectTab(tab)} onKeyDown={(event) => onTabKeyDown(event, index)}>
+            <Icon size={14} aria-hidden="true" />{TAB_LABELS[tab]}
+          </button>;
         })}
-      </div>
+      </nav>
 
       {activeTab === "query" ? (
-        <section className="grid gap-4 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.2fr)]">
-          <form className="grid content-start gap-3 rounded-lg border border-[#d0d7de] bg-white p-4" onSubmit={(event) => { event.preventDefault(); void runSearch(); }}>
-            <label className="text-xs font-semibold text-[#24292f]" htmlFor="knowledge-query">知识查询</label>
-            <div className="flex gap-2">
-              <input
-                id="knowledge-query"
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
-                placeholder="搜索规则、决策、接口或项目经验"
-                className="min-h-9 min-w-0 flex-1 rounded-md border border-[#d0d7de] px-3 text-sm outline-none focus:border-[#0969da]"
-              />
-              <WorkbenchButton type="submit" size="small" variant="primary" disabled={state === "loading" || !query.trim()}>
-                {state === "loading" ? "查询中" : "查询"}
-              </WorkbenchButton>
+        <section className="dashboard-detail-section" id="knowledge-panel-query" role="tabpanel" aria-labelledby="knowledge-tab-query">
+          <header><div><strong>知识查询</strong><small>默认仅查询当前项目；空间共享知识需要在项目策略中订阅</small></div></header>
+          <div className="dashboard-detail-split">
+            <form className="dashboard-settings-form dashboard-settings-form--narrow" onSubmit={(event) => { event.preventDefault(); void runSearch(); }}>
+              <label className="dashboard-field dashboard-field--wide">
+                <span>问题或关键词</span>
+                <input id="knowledge-query" type="search" value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="搜索规则、决策、接口或项目经验" />
+              </label>
+              <div className="dashboard-decision-actions">
+                <button type="submit" className="dashboard-primary-button" disabled={state === "loading" || !query.trim()}>{state === "loading" ? "查询中" : "查询"}</button>
+              </div>
+              {message ? <p role="alert" className="dashboard-footnote">{message}</p> : null}
+            </form>
+            <div className="dashboard-detail-list" aria-live="polite">
+              {results.length === 0 ? <EmptyState title="尚未选择知识结果" description="输入问题或关键词后，这里会显示条目摘要、来源、关系和关联文档。" /> : results.map((item) => (
+                <article key={`${item.entryId ?? item.stableKey ?? item.contentDigest}:${item.chunkIndex}`}>
+                  <header><strong>{item.title ?? item.stableKey ?? "知识片段"}</strong><span>{item.entryType ? <StatusPill tone="blue">{item.entryType}</StatusPill> : null}<small>匹配度 {(item.score * 100).toFixed(0)}%</small></span></header>
+                  {item.headingPath.length > 0 ? <small>{item.headingPath.join(" / ")}</small> : null}
+                  <p>{item.content ?? "无摘要"}</p>
+                  <footer>
+                    {item.entryId && item.version !== null ? <Link href={`/projects/${encodeURIComponent(projectId)}/knowledge/entries/${encodeURIComponent(item.entryId)}?version=${item.version}`}>打开知识条目 v{item.version}</Link> : <span />}
+                    <span className="dashboard-chip-row">{item.tags.map((tag) => <em key={tag}>{tag}</em>)}</span>
+                  </footer>
+                </article>
+              ))}
             </div>
-            <p className="text-xs leading-5 text-[#57606a]">默认仅查询当前项目；空间共享知识需要在项目策略中订阅。</p>
-            {message ? <p role="alert" className="text-xs text-[#cf222e]">{message}</p> : null}
-          </form>
-          <div className="grid content-start gap-3">
-            {results.length === 0 ? (
-              <EmptyState title="尚未选择知识结果" description="输入问题或关键词后，这里会显示条目摘要、来源、关系和关联文档。" />
-            ) : results.map((item) => (
-              <article key={`${item.entryId ?? item.stableKey ?? item.contentDigest}:${item.chunkIndex}`} className="rounded-lg border border-[#d0d7de] bg-white p-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="mr-auto text-sm font-semibold text-[#24292f]">{item.title ?? item.stableKey ?? "知识片段"}</h3>
-                  {item.entryType ? <StatusPill tone="blue">{item.entryType}</StatusPill> : null}
-                  <span className="text-xs text-[#57606a]">匹配度 {(item.score * 100).toFixed(0)}%</span>
-                </div>
-                {item.headingPath.length > 0 ? <p className="mt-1 text-xs text-[#57606a]">{item.headingPath.join(" / ")}</p> : null}
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[#24292f]">{item.content ?? "无摘要"}</p>
-                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#d8dee4] pt-3">
-                  {item.entryId && item.version !== null ? (
-                    <Link href={`/projects/${encodeURIComponent(projectId)}/knowledge/entries/${encodeURIComponent(item.entryId)}?version=${item.version}`} className="text-xs font-semibold text-[#0969da] hover:underline">
-                      打开知识条目 v{item.version}
-                    </Link>
-                  ) : null}
-                  {item.tags.map((tag) => <span key={tag} className="rounded-full bg-[#f6f8fa] px-2 py-0.5 text-[11px] text-[#57606a]">{tag}</span>)}
-                </div>
-              </article>
-            ))}
           </div>
         </section>
       ) : null}
 
       {activeTab === "progress" ? (
-        <section className="grid gap-3">
-          {progress.length === 0 ? <EmptyState title="暂无入库批次" description="候选提交到平台后，这里会显示校验、分块、向量化和索引进度。" /> : progress.map((item) => (
-            <article key={item.id} className="rounded-lg border border-[#d0d7de] bg-white p-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <strong className="mr-auto text-sm text-[#24292f]">批次 {item.id.slice(0, 8)}</strong>
-                <StatusPill tone={item.status === "searchable" ? "success" : item.status === "failed" ? "danger" : item.status === "review_required" ? "warning" : "blue"}>{item.stage}</StatusPill>
-                <span className="text-xs text-[#57606a]">{item.progress}%</span>
-              </div>
-              <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#f6f8fa]"><div className="h-full bg-[#0969da]" style={{ width: `${Math.max(0, Math.min(100, item.progress))}%` }} /></div>
-              <p className="mt-2 text-xs text-[#57606a]">已处理 {item.processedChunks} / {item.totalChunks} 个分块{item.failureMessage ? ` · ${item.failureMessage}` : ""}</p>
-            </article>
-          ))}
+        <section className="dashboard-detail-section" id="knowledge-panel-progress" role="tabpanel" aria-labelledby="knowledge-tab-progress">
+          <header><div><strong>入库进度</strong><small>{progress.length} 个批次</small></div></header>
+          {progress.length === 0 ? <EmptyState title="暂无入库批次" description="候选提交到平台后，这里会显示校验、分块、向量化和索引进度。" /> : <div className="dashboard-detail-list">
+            {progress.map((item) => <article key={item.id}>
+              <header><strong>批次 {item.id.slice(0, 8)}</strong><span><StatusPill tone={item.status === "searchable" ? "success" : item.status === "failed" ? "danger" : item.status === "review_required" ? "warning" : "blue"}>{item.stage}</StatusPill><small>{item.progress}%</small></span></header>
+              <span className="dashboard-progress"><i style={{ width: `${Math.max(0, Math.min(100, item.progress))}%` }} /></span>
+              <small>已处理 {item.processedChunks} / {item.totalChunks} 个分块{item.failureMessage ? ` · ${item.failureMessage}` : ""}</small>
+            </article>)}
+          </div>}
         </section>
       ) : null}
 
-      {activeTab === "review" ? reviewPanel : null}
+      {activeTab === "review" ? <section className="dashboard-detail-section" id="knowledge-panel-review" role="tabpanel" aria-labelledby="knowledge-tab-review"><header><div><strong>知识审核</strong><small>候选批次与自动发布策略</small></div></header>{reviewPanel}</section> : null}
 
       {activeTab === "architecture" ? (
-        <section className="grid gap-3">
-          {architectureViews.length === 0 ? <EmptyState title="暂无架构视图" description="知识 Worker 发布架构 Bundle 后，这里会显示可进入的整体关系和节点视图。" /> : architectureViews.map((view) => (
-            <Link key={view.id} href={`/projects/${encodeURIComponent(projectId)}/knowledge/architecture/${encodeURIComponent(view.id)}`} className="flex items-center gap-3 rounded-lg border border-[#d0d7de] bg-white p-4 hover:border-[#0969da]">
-              <BookOpen aria-hidden="true" className="size-4 text-[#0969da]" />
-              <span className="min-w-0 flex-1"><strong className="block truncate text-sm text-[#24292f]">{view.title}</strong><span className="mt-1 block text-xs text-[#57606a]">{view.stableKey} · v{view.latestVersion}</span></span>
-            </Link>
-          ))}
+        <section className="dashboard-detail-section" id="knowledge-panel-architecture" role="tabpanel" aria-labelledby="knowledge-tab-architecture">
+          <header><div><strong>架构视图</strong><small>{architectureViews.length} 个可浏览视图</small></div></header>
+          {architectureViews.length === 0 ? <EmptyState title="暂无架构视图" description="知识 Worker 发布架构 Bundle 后，这里会显示可进入的整体关系和节点视图。" /> : <div className="dashboard-detail-list">
+            {architectureViews.map((view) => <Link key={view.id} href={`/projects/${encodeURIComponent(projectId)}/knowledge/architecture/${encodeURIComponent(view.id)}`}><BookOpen aria-hidden="true" /><span><strong>{view.title}</strong><small>{view.stableKey} · v{view.latestVersion}</small></span><span className="dashboard-status dashboard-status--blue">打开</span></Link>)}
+          </div>}
         </section>
       ) : null}
-    </div>
+    </section>
   );
 }
 

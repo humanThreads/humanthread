@@ -5,7 +5,6 @@ import {
   issueWorkbenchMcpCredentialAction,
   type IssueWorkbenchMcpCredentialState,
 } from "../../workbench/actions";
-import { Callout, WorkbenchButton } from "../../components/workbench-ui";
 
 const INITIAL_STATE: IssueWorkbenchMcpCredentialState = {
   ok: false,
@@ -18,27 +17,27 @@ export function McpCredentialForm() {
   );
 
   return (
-    <form action={action} className="grid gap-3">
-      <label className="grid gap-2 text-sm font-semibold text-[#24292f]">
-        凭据名称
+    <form action={action} className="dashboard-settings-form dashboard-settings-form--narrow">
+      <label className="dashboard-field dashboard-field--wide">
+        <span>凭据名称</span>
         <input
           name="name"
           placeholder="Codex"
-          className="rounded-md border border-[#d0d7de] bg-white px-3 py-2 text-sm font-normal outline-none focus:border-[#0969da]"
         />
       </label>
-      <WorkbenchButton type="submit" variant="primary" disabled={isPending}>
-        {isPending ? "生成中" : "生成凭据"}
-      </WorkbenchButton>
+      <div className="dashboard-decision-actions">
+        <button type="submit" className="dashboard-primary-button" disabled={isPending}>
+          {isPending ? "生成中" : "生成凭据"}
+        </button>
+      </div>
       {state.ok && state.token ? (
-        <Callout title="Token 只显示一次">
-          <code className="break-all font-mono">{state.token}</code>
-        </Callout>
+        <div className="dashboard-settings-secret">
+          <code>{state.token}</code>
+          <small>Token 只显示一次</small>
+        </div>
       ) : null}
       {!state.ok && state.error ? (
-        <div className="rounded-md border border-[#f1aeb5] bg-[#fff5f5] p-3 text-sm text-[#cf222e]">
-          {state.error}
-        </div>
+        <p role="alert" className="dashboard-footnote">{state.error}</p>
       ) : null}
     </form>
   );

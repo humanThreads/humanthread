@@ -5,6 +5,7 @@ import {
   assertCanReadSpace,
   assertCanWriteSpace,
   assertValidSpaceOwner,
+  type SpaceAccess,
   type SpaceRow,
 } from "./spaces";
 import { effectiveDocumentPermission, permissionRank, type DocumentPermission } from "./document-permissions";
@@ -76,6 +77,117 @@ type DocumentAccessDependencies = {
   assertCanReadProject: typeof assertCanReadProject;
   assertCanWriteProject: typeof assertCanWriteProject;
 };
+
+type BulkDocumentAccessDb = {
+  project: {
+    findMany(input: unknown): Promise<Array<{ id: string }>>;
+  };
+  documentPermission?: {
+    findMany(input: unknown): Promise<Array<{
+      permission: string;
+      documentDigest: string | null;
+      directoryDigest: string | null;
+    }>>;
+  };
+  documentDirectory?: {
+    findMany(input: unknown): Promise<Array<{ id: string; parentId: string | null }>>;
+  };
+};
+
+/** Resolves read access for many documents at once.
+ *
+ * `assertCanReadDocument` costs three or more queries per document (target
+ * lookup, project/space role, grant lookup, plus one query per ancestor
+ * directory). A space with a few hundred documents therefore issued roughly a
+ * thousand queries every time the document tree rendered. This helper keeps the
+ * same rule — a document is readable when the containing project/space is
+ * readable, or when the user holds any non-revoked grant on the document or one
+ * of its ancestor folders — but resolves it with four queries total.
+ */
+export async function listReadableDocumentIds(input: {
+  userId: string;
+  spaceId: string;
+  documents: ReadonlyArray<{ id: string; projectId: string | null; directoryId?: string | null }>;
+  /** Values the caller already loaded for this space. Supplying them removes
+      three redundant queries when the tree has just fetched the same rows. */
+  spaceAccess?: SpaceAccess | null;
+  readableProjectIds?: readonly string[];
+  directories?: ReadonlyArray<{ id: string; parentId: string | null }>;
+  db?: BulkDocumentAccessDb;
+  dependencies?: Partial<DocumentAccessDependencies>;
+}): Promise<Set<string>> {
+  if (input.documents.length === 0) return new Set();
+
+  const dependencies = {
+    assertCanReadSpace,
+    ...input.dependencies,
+  };
+  const db = input.db ?? (prisma as unknown as BulkDocumentAccessDb);
+  const userDigest = createMd5(input.userId);
+  const spaceDigest = createMd5(input.spaceId);
+
+  const needsDirectories = input.directories === undefined
+    && input.documents.some((document) => document.directoryId);
+  const [spaceAccess, readableProjects, grants, directories] = await Promise.all([
+    input.spaceAccess !== undefined
+      ? Promise.resolve(input.spaceAccess)
+      : dependencies.assertCanReadSpace({ userId: input.userId, spaceId: input.spaceId })
+        .catch(() => null),
+    input.readableProjectIds !== undefined
+      ? Promise.resolve(input.readableProjectIds.map((id) => ({ id })))
+      : db.project.findMany({
+          where: {
+            AND: [{ spaceId: input.spaceId }, buildAccessibleProjectWhere({ userId: input.userId })],
+          },
+          select: { id: true },
+        }),
+    db.documentPermission?.findMany({
+      where: { spaceDigest, userDigest, revokedAt: null },
+      select: { permission: true, documentDigest: true, directoryDigest: true },
+    }) ?? Promise.resolve([]),
+    needsDirectories
+      ? db.documentDirectory?.findMany({
+          where: { spaceId: input.spaceId },
+          select: { id: true, parentId: true },
+        }) ?? Promise.resolve([])
+      : Promise.resolve(input.directories ?? []),
+  ]);
+
+  const readableProjectIds = new Set(readableProjects.map((project) => project.id));
+  const parentByDirectoryId = new Map(directories.map((directory) => [directory.id, directory.parentId]));
+  const grantedDigests = new Set<string>();
+  for (const grant of grants) {
+    if (!isPermissionValue(grant.permission)) continue;
+    if (grant.documentDigest) grantedDigests.add(grant.documentDigest);
+    if (grant.directoryDigest) grantedDigests.add(grant.directoryDigest);
+  }
+
+  const readable = new Set<string>();
+  for (const document of input.documents) {
+    const baseAccess = document.projectId
+      ? readableProjectIds.has(document.projectId)
+      : Boolean(spaceAccess);
+    if (baseAccess) {
+      readable.add(document.id);
+      continue;
+    }
+    if (grantedDigests.size === 0) continue;
+    if (grantedDigests.has(createMd5(document.id))) {
+      readable.add(document.id);
+      continue;
+    }
+    let directoryId = document.directoryId ?? null;
+    while (directoryId) {
+      if (grantedDigests.has(createMd5(directoryId))) {
+        readable.add(document.id);
+        break;
+      }
+      directoryId = parentByDirectoryId.get(directoryId) ?? null;
+    }
+  }
+
+  return readable;
+}
 
 export function buildAccessibleProjectWhere(input: {
   userId: string;
@@ -424,6 +536,68 @@ export async function assertCanReadProject(input: {
   throw new Error("Project access denied");
 }
 
+type BulkProjectAccessDb = {
+  project: { findMany(input: unknown): Promise<ProjectRow[]> };
+  projectMember: { findMany(input: unknown): Promise<Array<RoleRow & { projectId: string }>> };
+  companyMember: { findMany(input: unknown): Promise<Array<RoleRow & { companyId: string }>> };
+};
+
+/** 三次集合查询后复用原鉴权规则；循环内仅访问内存，不产生逐项目数据库查询。 */
+export async function listWritableProjectAccess(input: {
+  userId: string;
+  projectIds: readonly string[];
+  db?: BulkProjectAccessDb;
+}): Promise<Map<string, ProjectAccess>> {
+  const result = new Map<string, ProjectAccess>();
+  const projectIds = [...new Set(input.projectIds)];
+  if (projectIds.length === 0) return result;
+  const db = input.db ?? (prisma as unknown as BulkProjectAccessDb);
+  const projects = await db.project.findMany({
+    where: { id: { in: projectIds } },
+    select: {
+      id: true, visibility: true, spaceId: true, ownerType: true,
+      companyId: true, ownerUserId: true,
+      space: { select: { id: true, type: true, ownerUserId: true, companyId: true, name: true, status: true } },
+    },
+  });
+  const companyIds = [...new Set(projects.flatMap((project) =>
+    [project.companyId, project.space?.companyId].filter((id): id is string => Boolean(id))))];
+  const [projectMemberships, companyMemberships] = await Promise.all([
+    db.projectMember.findMany({
+      where: { projectId: { in: projectIds }, userId: input.userId, status: "active" },
+      select: { projectId: true, role: true, status: true },
+    }),
+    db.companyMember.findMany({
+      where: { companyId: { in: companyIds }, userId: input.userId, status: "active" },
+      select: { companyId: true, role: true, status: true },
+    }),
+  ]);
+  const projectById = new Map(projects.map((project) => [project.id, project]));
+  const projectMemberById = new Map(projectMemberships.map((member) => [member.projectId, member]));
+  const companyMemberById = new Map(companyMemberships.map((member) => [member.companyId, member]));
+  // 适配现有单项目鉴权的数据接口，避免复制并逐渐偏离个人/公司/旧项目权限语义。
+  const cachedDb: AccessControlDb = {
+    project: {
+      findUnique: async (query) => projectById.get((query as { where: { id: string } }).where.id) ?? null,
+      findMany: async () => projects,
+    },
+    projectMember: { findFirst: async (query) => projectMemberById.get((query as { where: { projectId: string } }).where.projectId) ?? null },
+    companyMember: { findFirst: async (query) => companyMemberById.get((query as { where: { companyId: string } }).where.companyId) ?? null },
+  };
+  const deniedMessages = new Set([
+    "Project not found", "Invalid project space", "Invalid space ownership",
+    "Project access denied", "Project write access denied",
+  ]);
+  for (const projectId of projectIds) {
+    try {
+      result.set(projectId, await assertCanWriteProject({ userId: input.userId, projectId, db: cachedDb }));
+    } catch (error) {
+      if (!(error instanceof Error) || !deniedMessages.has(error.message)) throw error;
+    }
+  }
+  return result;
+}
+
 export async function assertCanWriteProject(input: {
   userId: string;
   projectId: string;
@@ -525,7 +699,6 @@ export async function assertCanReadDocument(input: {
   if (!access && !grant.hasGrant) throw new Error("Document access denied");
   if (!access) return { documentId: document.id, role: grant.permission === "read" ? "viewer" : "maintainer" };
 
-  const permission = await applyDocumentGrant({ userId: input.userId, document, base: access.role === "viewer" ? "read" : "edit", db });
   return { documentId: document.id, role: access.role };
 }
 

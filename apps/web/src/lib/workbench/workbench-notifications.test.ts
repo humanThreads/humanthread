@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildWorkbenchNotificationFeed, projectLoopNotification, projectTaskActivityNotifications } from "./workbench-notifications";
+import {
+  buildWorkbenchNotificationFeed,
+  markAccessibleLoopNotificationIntentsRead,
+  projectLoopNotification,
+  projectTaskActivityNotifications,
+} from "./workbench-notifications";
 
 describe("workbench notifications feed", () => {
   it("merges current task, timeline events, and document updates", () => {
@@ -113,6 +118,69 @@ describe("TaskActivity notification projection", () => {
       recipientUserId: "user_follower", activities: [activity], followerUpdatesEnabled: false,
       canReadTask: vi.fn().mockResolvedValue(true),
     })).resolves.toEqual([]);
+  });
+});
+
+describe("marking accessible Loop notifications read", () => {
+  function loopNotification(id: string, channels: string[]) {
+    return {
+      id,
+      projectId: "project_1",
+      loopRunId: "run_1",
+      loopNodeRunId: null,
+      recipientUserId: "user_1",
+      level: "critical" as const,
+      title: "Loop 需要人工介入",
+      description: "等待确认",
+      eventFamily: "loop.intervention.required",
+      channels,
+      approvalId: null,
+      templateData: {},
+      readAt: null,
+      createdAt: new Date("2026-07-31T08:00:00.000Z"),
+    };
+  }
+
+  it("marks only the in-app notifications the feed can show", async () => {
+    const markLoopNotificationIntentsRead = vi.fn().mockResolvedValue({ count: 1 });
+    const listLoopNotificationIntents = vi.fn().mockResolvedValue([
+      loopNotification("loop-notification:in_app", ["in_app", "desktop"]),
+      loopNotification("loop-notification:desktop_only", ["desktop"]),
+    ]);
+
+    await expect(markAccessibleLoopNotificationIntentsRead({
+      userId: "user_1",
+      dependencies: {
+        db: { project: { findMany: vi.fn().mockResolvedValue([{ id: "project_1" }]) } } as never,
+        listLoopNotificationIntents: listLoopNotificationIntents as never,
+        markLoopNotificationIntentsRead: markLoopNotificationIntentsRead as never,
+      },
+    })).resolves.toBe(1);
+
+    // Desktop-only intents never reach the in-app badge, so marking them read
+    // would consume notifications the user never saw.
+    expect(markLoopNotificationIntentsRead).toHaveBeenCalledWith({
+      recipientUserId: "user_1",
+      notificationIds: ["loop-notification:in_app"],
+    });
+  });
+
+  it("does not call the database when nothing is in scope", async () => {
+    const markLoopNotificationIntentsRead = vi.fn().mockResolvedValue({ count: 0 });
+
+    await markAccessibleLoopNotificationIntentsRead({
+      userId: "user_1",
+      dependencies: {
+        db: { project: { findMany: vi.fn().mockResolvedValue([]) } } as never,
+        listLoopNotificationIntents: vi.fn().mockResolvedValue([]) as never,
+        markLoopNotificationIntentsRead: markLoopNotificationIntentsRead as never,
+      },
+    });
+
+    expect(markLoopNotificationIntentsRead).toHaveBeenCalledWith({
+      recipientUserId: "user_1",
+      notificationIds: [],
+    });
   });
 });
 

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "calendarId",
+    "startTimestamp",
+    "endTimestamp"
+  ],
+  "properties": {
+    "calendarId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "startTimestamp": {
+      "type": "string",
+      "pattern": "^\\d{1,12}$"
+    },
+    "endTimestamp": {
+      "type": "string",
+      "pattern": "^\\d{1,12}$"
+    },
+    "pageSize": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    }
+  },
+  "additionalProperties": false
+}

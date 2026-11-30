@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { resolveRunGraphSnapshot, resolveRunGraphSnapshotV2, snapshotDigest } from "@humanthread/orchestration-core";
 import { runGraphSnapshotSchema } from "@humanthread/shared";
 import type { LoopGraph, LoopGraphV2, RunGraphSnapshot } from "@humanthread/shared";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -13,22 +13,29 @@ import {
   claimPlatformLoopAttempt,
   completeLoopNode,
   createGraphLoopRun,
+  expireTuiPageInteraction,
   parsePublishedLoopVersionGraph,
   readLoopRunProjection,
   recoverOrphanedGraphNode,
   requestRuntimeIntervention,
+  openTuiPageInteraction,
+  acknowledgeTuiPageInteractionCallback,
   reserveEffectExecution,
   resumeParentAfterChildLoop,
   resumeLoopCallback,
   resumeLoopNodeAfterConfiguration,
   resumeWaitingLoopNode,
   resolveEffectExecution,
+  supersedeWorkerProcessRuns,
   waitForLoopNodeConfiguration,
   waitPlatformLoopAttempt,
+  waitWorkerPluginAttempt,
+  resumeDueWorkerPluginWait,
   buildChecklistFailureUpdates,
   buildChecklistSuccessFinalizationUpdates,
 } from "./loop-runtime";
 import * as loopRuntime from "./loop-runtime";
+import { TUI_PAGE_ATTEMPT_KEY_SENTINEL } from "./workflow-interactions";
 import { createPrismaClient } from "./prisma";
 
 const now = new Date("2026-07-29T08:00:00.000Z");
@@ -192,6 +199,487 @@ const nonGatePassGraph = {
 } satisfies LoopGraph;
 
 describe("graph loop runtime repositories", () => {
+  it("keeps the worker, attempt, and run in place while waiting for a TUI page interaction", async () => {
+    const fixture = createFixture({
+      attemptExecutorType: "local",
+      attemptAgentRunId: "agent_run_1",
+      nodeRunStatus: "running",
+      agentRunStatus: "running",
+      linuxWorkerPoolSessionId: "session_1",
+      agentRunLeaseExpiresAt: new Date("2026-07-29T08:01:00.000Z"),
+    });
+
+    await expect(openTuiPageInteraction({
+      agentRunId: "agent_run_1",
+      poolSessionId: "session_1",
+      commandId: "command_open_1",
+      interactionId: "interaction_1",
+      occurredAt: now,
+    }, fixture.dependencies)).resolves.toMatchObject({
+      status: "waiting_tui_interaction",
+      loopRunId: "loop_run_1",
+      loopNodeRunId: "node_run_1",
+    });
+
+    expect(fixture.tx.loopNodeAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "attempt_1", status: "running" }),
+      data: expect.objectContaining({ status: "waiting_tui_interaction" }),
+    }));
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: "waiting_tui_interaction",
+        waitingReason: "tui_page_interaction:interaction_1",
+      }),
+    }));
+    expect(fixture.tx.loopRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: "waiting",
+        statusReason: "tui_page_interaction:interaction_1",
+      }),
+    }));
+    expect(fixture.tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "waiting_tui_interaction" }),
+    }));
+    // The waiting event must be keyed by the interaction, not only by the
+    // Agent-supplied command id: a second Run reusing the same command id
+    // otherwise fails on the global idempotency key and never reaches the wait.
+    expect(fixture.tx.orchestrationEvent.createMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.arrayContaining([
+        expect.objectContaining({ commandId: "tui-page-open:interaction_1" }),
+      ]),
+    }));
+  });
+
+  it("resumes the same attempt after the TUI confirms the page callback", async () => {
+    const fixture = createFixture({
+      attemptExecutorType: "local",
+      attemptAgentRunId: "agent_run_1",
+      nodeRunStatus: "waiting_tui_interaction",
+      attemptStatus: "waiting_tui_interaction",
+      agentRunStatus: "waiting_tui_interaction",
+      linuxWorkerPoolSessionId: "session_1",
+      agentRunLeaseExpiresAt: new Date("2026-07-29T08:01:00.000Z"),
+      runStatus: "waiting",
+    });
+
+    await expect(acknowledgeTuiPageInteractionCallback({
+      interactionId: "interaction_1",
+      submissionId: "submission_1",
+      agentRunId: "agent_run_1",
+      leaseGeneration: 2,
+      occurredAt: now,
+    }, fixture.dependencies)).resolves.toMatchObject({
+      status: "running",
+      loopRunId: "loop_run_1",
+      loopNodeRunId: "node_run_1",
+    });
+
+    expect(fixture.tx.loopNodeAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "attempt_1", status: "waiting_tui_interaction" }),
+      data: expect.objectContaining({ status: "running" }),
+    }));
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "running", waitingReason: null }),
+    }));
+    // The page interaction only becomes `submitted` on this acknowledgement;
+    // an unconfirmed human submission must stay open and deliverable.
+    expect(fixture.tx.workflowInteraction.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "interaction_1", status: "open" }),
+      data: expect.objectContaining({
+        status: "submitted",
+        policySnapshot: expect.objectContaining({ submissionStatus: "submitted" }),
+      }),
+    }));
+    const closedInteraction = fixture.tx.workflowInteraction.updateMany.mock.calls
+      .map(([call]) => call as { data: { policySnapshot: Record<string, unknown> } })
+      .find((call) => call.data.policySnapshot.submissionStatus === "submitted");
+    expect(closedInteraction?.data.policySnapshot).not.toHaveProperty("submissionPayload");
+  });
+
+  it("repeats an open for the same waiting page without replacing the Attempt or lease", async () => {
+    const fixture = createFixture({
+      attemptExecutorType: "local", attemptAgentRunId: "agent_run_1", nodeRunStatus: "waiting_tui_interaction",
+      attemptStatus: "waiting_tui_interaction", agentRunStatus: "waiting_tui_interaction", linuxWorkerPoolSessionId: "session_1",
+      agentRunLeaseExpiresAt: new Date("2026-07-29T08:01:00.000Z"), runStatus: "waiting",
+      nodeRunWaitingReason: "tui_page_interaction:interaction_1",
+    });
+    await expect(openTuiPageInteraction({agentRunId: "agent_run_1", poolSessionId: "session_1", commandId: "command_retry", interactionId: "interaction_1", occurredAt: now}, fixture.dependencies))
+      .resolves.toMatchObject({status: "waiting_tui_interaction"});
+    expect(fixture.tx.loopNodeAttempt.updateMany).not.toHaveBeenCalled();
+    expect(fixture.tx.agentRun.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("retains the authenticated answer handoff when an acknowledgement response is lost", async () => {
+    const fixture=createFixture({attemptExecutorType:"local",attemptAgentRunId:"agent_run_1",nodeRunStatus:"waiting_tui_interaction",attemptStatus:"waiting_tui_interaction",agentRunStatus:"waiting_tui_interaction",linuxWorkerPoolSessionId:"session_1",agentRunLeaseExpiresAt:new Date("2026-07-29T08:01:00.000Z"),runStatus:"waiting",interactionPolicySnapshot:{submissionId:"submission_1",submissionStatus:"pending_delivery",submissionPayload:{answers:{decision:["confirm"]},body:"确认"},submissionActorUserId:"human_1",submittedAt:"2026-07-29T07:59:00.000Z",submissionDigest:"a".repeat(64)}});
+    await acknowledgeTuiPageInteractionCallback({agentRunId:"agent_run_1",interactionId:"interaction_1",submissionId:"submission_1",leaseGeneration:2,occurredAt:now},fixture.dependencies);
+    const closed=fixture.tx.workflowInteraction.updateMany.mock.calls[0]![0].data.policySnapshot;
+    expect(closed.resumedHandoff).toMatchObject({submissionId:"submission_1",answers:{decision:["confirm"]},body:"确认"});
+    expect(closed.submissionActorUserId).toBe("human_1");
+  });
+
+  it("does not let a callback from a previous round close an unanswered revised page", async () => {
+    const fixture=createFixture({attemptExecutorType:"local",attemptAgentRunId:"agent_run_1",nodeRunStatus:"waiting_tui_interaction",attemptStatus:"waiting_tui_interaction",agentRunStatus:"waiting_tui_interaction",linuxWorkerPoolSessionId:"session_1",agentRunLeaseExpiresAt:new Date("2026-07-29T08:01:00.000Z"),runStatus:"waiting",interactionPolicySnapshot:{commandId:"new-round",submissionStatus:"open"}});
+    await expect(acknowledgeTuiPageInteractionCallback({agentRunId:"agent_run_1",interactionId:"interaction_1",submissionId:"old-submission",leaseGeneration:2,occurredAt:now},fixture.dependencies)).rejects.toMatchObject({code:"stale_lease"});
+  });
+
+  it("does not create a retry or a second attempt while the page interaction is waiting", async () => {
+    const fixture = createFixture({
+      attemptExecutorType: "local",
+      attemptAgentRunId: "agent_run_1",
+      nodeRunStatus: "waiting_tui_interaction",
+      attemptStatus: "waiting_tui_interaction",
+      agentRunStatus: "waiting_tui_interaction",
+      linuxWorkerPoolSessionId: "session_1",
+      agentRunLeaseExpiresAt: new Date("2026-07-29T08:01:00.000Z"),
+      runStatus: "waiting",
+    });
+
+    await expect(openTuiPageInteraction({
+      agentRunId: "agent_run_1",
+      poolSessionId: "session_1",
+      commandId: "command_open_again",
+      interactionId: "interaction_other",
+      occurredAt: now,
+    }, fixture.dependencies)).rejects.toMatchObject({ code: "stale_lease" });
+    await expect(acknowledgeTuiPageInteractionCallback({
+      interactionId: "interaction_1",
+      submissionId: "submission_1",
+      agentRunId: "agent_run_1",
+      leaseGeneration: 2,
+      occurredAt: now,
+    }, fixture.dependencies)).resolves.toMatchObject({ status: "running" });
+
+    expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
+    expect(fixture.tx.loopNodeAttempt.count).not.toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: "retry_scheduled" }),
+    }));
+  });
+
+  describe("worker process supersession", () => {
+    const previousEpoch = "a".repeat(32);
+    const currentEpoch = "b".repeat(32);
+    const pageBody = "page body must never reach the platform event log";
+
+    const waitingPageFixture = (input: {
+      workerPoolSessionState?: { id: string; processEpoch: string | null } | null;
+      inFlightRuns?: Array<{
+        id: string;
+        loopRunId: string | null;
+        loopNodeRunId: string | null;
+        status: string;
+      }>;
+      interactionPolicySnapshot?: Record<string, unknown>;
+      agentRunExitReason?: string | null;
+    } = {}) => createFixture({
+      attemptExecutorType: "local",
+      attemptAgentRunId: "agent_run_1",
+      attemptStatus: "waiting_tui_interaction",
+      nodeRunStatus: "waiting_tui_interaction",
+      nodeRunWaitingReason: "tui_page_interaction:interaction_1",
+      agentRunStatus: "waiting_tui_interaction",
+      linuxWorkerPoolSessionId: "session_1",
+      agentRunLeaseExpiresAt: new Date("2026-07-29T08:01:00.000Z"),
+      runStatus: "waiting",
+      runStatusReason: "tui_page_interaction:interaction_1",
+      interactionPolicySnapshot: { submissionStatus: "open" },
+      ...input,
+    });
+
+    it("expiring a page interaction releases the run without a new attempt id", async () => {
+      const fixture = waitingPageFixture();
+
+      await expect(expireTuiPageInteraction({
+        interactionId: "interaction_1",
+        reason: "worker_process_replaced",
+        occurredAt: now,
+      }, fixture.dependencies)).resolves.toEqual({
+        expired: true,
+        loopRunId: "loop_run_1",
+        loopNodeRunId: "node_run_1",
+      });
+
+      expect(fixture.tx.workflowInteraction.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          id: "interaction_1",
+          kind: "tui_page_interaction",
+          status: "open",
+        }),
+        data: expect.objectContaining({
+          status: "expired",
+          closedAt: now,
+          policySnapshot: expect.objectContaining({
+            submissionStatus: "open",
+            expiryReason: "worker_process_replaced",
+          }),
+        }),
+      }));
+      expect(fixture.events()).toContainEqual(expect.objectContaining({
+        eventType: "loop.node.tui_page_interaction.expired",
+        commandId: "tui-page-expire:interaction_1",
+        aggregateId: "node_run_1",
+      }));
+
+      // 等待的进程没了就不再有人能确认页面回调：等待态必须回到可调度状态，
+      // 由既有 ready 扫描重建 Attempt，而不是停在 waiting 等一个死进程。
+      await expect(recoverOrphanedGraphNode({
+        loopRunId: "loop_run_1",
+        agentRunId: "agent_run_1",
+        occurredAt: now,
+        correlationId: "loop:loop_run_1",
+        actor: { type: "system", id: "loop-recovery" },
+      }, fixture.dependencies)).resolves.toEqual({ recovered: true, nodeRunId: "node_run_1" });
+
+      expect(fixture.snapshot()).toMatchObject({
+        attemptStatus: "failed",
+        nodeRunStatus: "ready",
+        loopRunStatus: "running",
+      });
+      expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
+      expect(fixture.events().map((event) => event.eventType))
+        .not.toContain("loop.node.retry_scheduled");
+    });
+
+    it("records an abandoned attempt as such instead of a lease expiry", async () => {
+      const fixture = waitingPageFixture({ agentRunExitReason: "worker_attempt_abandoned" });
+
+      await expect(recoverOrphanedGraphNode({
+        loopRunId: "loop_run_1",
+        agentRunId: "agent_run_1",
+        occurredAt: now,
+        correlationId: "loop:loop_run_1",
+        actor: { type: "system", id: "loop-recovery" },
+      }, fixture.dependencies)).resolves.toEqual({ recovered: true, nodeRunId: "node_run_1" });
+
+      // 进程还活着却放弃了这次 Attempt：错误码要能让人一眼看出区别，
+      // 而不是被记成普通的租约过期。
+      expect(fixture.tx.loopNodeAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          error: expect.objectContaining({ code: "worker_attempt_abandoned" }),
+        }),
+      }));
+    });
+
+    it("expires the page interaction even when the retry budget is exhausted", async () => {
+      const fixture = waitingPageFixture({ subloopAttemptCount: 3 });
+
+      await expect(recoverOrphanedGraphNode({
+        loopRunId: "loop_run_1",
+        agentRunId: "agent_run_1",
+        occurredAt: now,
+        correlationId: "loop:loop_run_1",
+        actor: { type: "system", id: "loop-recovery" },
+      }, fixture.dependencies)).resolves.toEqual({ recovered: true, nodeRunId: "node_run_1" });
+
+      // 预算耗尽时 Run 直接 failed，但交互仍必须进终态：否则页面永远停在
+      // 「离线」，人的提交也会无人领取。
+      expect(fixture.tx.loopRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: "failed" }),
+      }));
+      expect(fixture.tx.workflowInteraction.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: "interaction_1", status: "open" }),
+        data: expect.objectContaining({
+          status: "expired",
+          policySnapshot: expect.objectContaining({ expiryReason: "worker_process_gone" }),
+        }),
+      }));
+      expect(fixture.events().map((event) => event.eventType))
+        .toContain("loop.node.tui_page_interaction.expired");
+    });
+
+    it("recovering an orphaned run accepts a tui page wait", async () => {
+      const fixture = waitingPageFixture();
+
+      await expect(recoverOrphanedGraphNode({
+        loopRunId: "loop_run_1",
+        agentRunId: "agent_run_1",
+        occurredAt: now,
+        correlationId: "loop:loop_run_1",
+        actor: { type: "system", id: "loop-recovery" },
+      }, fixture.dependencies)).resolves.toEqual({ recovered: true, nodeRunId: "node_run_1" });
+
+      expect(fixture.tx.loopNodeAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          id: "attempt_1",
+          status: { in: ["running", "waiting_tui_interaction"] },
+        }),
+        data: expect.objectContaining({ status: "failed" }),
+      }));
+      expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ status: { in: ["running", "waiting_tui_interaction"] } }),
+        data: expect.objectContaining({ status: "ready", waitingReason: "lease_recovery" }),
+      }));
+      expect(fixture.tx.loopRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: "loop_run_1", status: "waiting" }),
+        data: expect.objectContaining({ status: "running", statusReason: null }),
+      }));
+      // 能走到恢复的等待态一定已经失去进程：交互必须收敛为终态，否则页面会
+      // 继续渲染一个不再存在的 Worker 页面。
+      expect(fixture.tx.workflowInteraction.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          status: "expired",
+          policySnapshot: expect.objectContaining({ expiryReason: "worker_process_gone" }),
+        }),
+      }));
+    });
+
+    it("superseding a process generation expires its waiting interactions", async () => {
+      const fixture = waitingPageFixture({
+        workerPoolSessionState: { id: "session_1", processEpoch: currentEpoch },
+        inFlightRuns: [{
+          id: "agent_run_1",
+          loopRunId: "loop_run_1",
+          loopNodeRunId: "node_run_1",
+          status: "waiting_tui_interaction",
+        }],
+      });
+
+      await expect(supersedeWorkerProcessRuns({
+        workerPoolId: "pool_1",
+        instanceId: "worker-1",
+        previousProcessEpoch: previousEpoch,
+        occurredAt: now,
+      }, fixture.dependencies)).resolves.toEqual({ superseded: 1 });
+
+      expect(fixture.tx.workflowInteraction.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: "interaction_1", status: "open" }),
+        data: expect.objectContaining({
+          status: "expired",
+          policySnapshot: expect.objectContaining({ expiryReason: "worker_process_replaced" }),
+        }),
+      }));
+      expect(fixture.tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          id: "agent_run_1",
+          linuxWorkerPoolSessionId: "session_1",
+          workerProcessEpoch: previousEpoch,
+        }),
+        data: expect.objectContaining({
+          status: "orphaned",
+          exitReason: "worker_process_replaced",
+        }),
+      }));
+      expect(fixture.tx.outboxMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: "recover:agent_run_1" },
+        create: expect.objectContaining({
+          topic: "run.recover",
+          aggregateId: "loop_run_1",
+          payload: expect.objectContaining({ loopRunId: "loop_run_1", runId: "agent_run_1" }),
+        }),
+      }));
+      expect(fixture.snapshot()).toMatchObject({ agentRunStatus: "orphaned" });
+    });
+
+    it("records the process replacement without the page text", async () => {
+      const fixture = waitingPageFixture({
+        workerPoolSessionState: { id: "session_1", processEpoch: currentEpoch },
+        inFlightRuns: [{
+          id: "agent_run_1",
+          loopRunId: "loop_run_1",
+          loopNodeRunId: "node_run_1",
+          status: "waiting_tui_interaction",
+        }],
+        interactionPolicySnapshot: {
+          submissionStatus: "pending_delivery",
+          submissionId: "submission_1",
+          submissionPayload: { answers: {}, body: pageBody },
+        },
+      });
+
+      await expect(supersedeWorkerProcessRuns({
+        workerPoolId: "pool_1",
+        instanceId: "worker-1",
+        previousProcessEpoch: previousEpoch,
+        occurredAt: now,
+      }, fixture.dependencies)).resolves.toEqual({ superseded: 1 });
+
+      const supersededEvents = fixture.events()
+        .filter((event) => event.eventType === "worker.process.superseded");
+      expect(supersededEvents).toHaveLength(1);
+      expect(supersededEvents[0]?.payload).toEqual({
+        sessionId: "session_1",
+        workerPoolId: "pool_1",
+        instanceId: "worker-1",
+        previousProcessEpoch: previousEpoch,
+        processEpoch: currentEpoch,
+        supersededRunCount: 1,
+      });
+      expect(JSON.stringify(fixture.events().map((event) => event.payload))).not.toContain(pageBody);
+      // 页面正文不进事件流；人的答案只落在一次性交接记录里（不留在交互行上）。
+      const handedOff = fixture.tx.workflowInteraction.updateMany.mock.calls
+        .map(([call]) => call as { data: { status: string; policySnapshot: Record<string, unknown> } })
+        .find((call) => call.data.status === "submitted");
+      expect(handedOff?.data.policySnapshot).not.toHaveProperty("submissionPayload");
+      expect(handedOff?.data.policySnapshot).toMatchObject({
+        resumedHandoff: expect.objectContaining({ body: pageBody, submissionId: "submission_1" }),
+      });
+    });
+
+    it("hands a submitted answer to the next attempt instead of asking again", async () => {
+      const fixture = waitingPageFixture({
+        interactionPolicySnapshot: {
+          submissionStatus: "pending_delivery",
+          submissionId: "submission_1",
+          submissionPayload: { answers: { decision: ["approve"] }, body: "approved" },
+          submittedAt: "2026-07-29T07:59:00.000Z",
+        },
+      });
+
+      await expect(expireTuiPageInteraction({
+        interactionId: "interaction_1",
+        reason: "worker_process_replaced",
+        occurredAt: now,
+      }, fixture.dependencies)).resolves.toMatchObject({ expired: true });
+
+      const closed = fixture.tx.workflowInteraction.updateMany.mock.calls
+        .map(([call]) => call as { data: Record<string, unknown> })
+        .find((call) => call.data.status === "submitted");
+      // 人已经回答过：终态是 submitted 而不是 expired，答案转成一次性交接记录，
+      // 由新 Attempt 直接继承，不再第二次问同一个问题。
+      expect(closed?.data).toMatchObject({
+        status: "submitted",
+        closedAt: now,
+        policySnapshot: expect.objectContaining({
+          submissionStatus: "submitted",
+          acknowledgedBy: "recovery",
+          resumedHandoff: {
+            submissionId: "submission_1",
+            answers: { decision: ["approve"] },
+            body: "approved",
+            submittedAt: "2026-07-29T07:59:00.000Z",
+            supersededAttemptKey: "3".repeat(32),
+            consumedByAttemptKey: null,
+          },
+        }),
+      });
+      // 交接完成后平台不再留着答案正文。
+      expect(closed?.data.policySnapshot).not.toHaveProperty("submissionPayload");
+    });
+
+    it("keeps a second expiry idempotent so supersession and recovery can both converge", async () => {
+      const fixture = waitingPageFixture();
+
+      await expect(expireTuiPageInteraction({
+        interactionId: "interaction_1",
+        reason: "worker_process_replaced",
+        occurredAt: now,
+      }, fixture.dependencies)).resolves.toMatchObject({ expired: true });
+
+      await expect(expireTuiPageInteraction({
+        interactionId: "interaction_1",
+        reason: "worker_process_gone",
+        occurredAt: now,
+      }, fixture.dependencies)).resolves.toEqual({
+        expired: false,
+        loopRunId: "loop_run_1",
+        loopNodeRunId: "node_run_1",
+      });
+
+      expect(fixture.events()
+        .filter((event) => event.eventType === "loop.node.tui_page_interaction.expired"))
+        .toHaveLength(1);
+    });
+  });
+
   it("stores Loop execution phase snapshots and attempt-bound live sessions", () => {
     const schema = readFileSync(new URL("../../../prisma/schema.prisma", import.meta.url), "utf8");
     const liveSessionSchema = schema.match(/model LiveSession \{[\s\S]*?\n\}/u)?.[0] ?? "";
@@ -244,7 +732,7 @@ describe("graph loop runtime repositories", () => {
           loopNodeRun: {
             id: "node_run_1",
             loopRunId: "loop_run_1",
-            nodeKey: "implement",
+            nodeKey: "next",
             activationNo: 1,
             attemptCount: 1,
             status: "waiting_intervention",
@@ -263,7 +751,7 @@ describe("graph loop runtime repositories", () => {
         }),
         updateMany: vi.fn(),
       },
-      loopNodeRun: { updateMany: vi.fn() },
+      loopNodeRun: { findFirst: vi.fn().mockResolvedValue({ activationNo: 1 }), updateMany: vi.fn() },
       loopRun: { updateMany: vi.fn() },
       workflowInteraction: {
         findUnique: vi.fn().mockResolvedValue({ id: "interaction_1", status: "open", version: 2 }),
@@ -297,6 +785,28 @@ describe("graph loop runtime repositories", () => {
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
   });
 
+  it("rejects intervention from an older activation even when its persisted statuses are still running", async () => {
+    const mutate = vi.fn().mockResolvedValue({ count: 1 });
+    const tx = {
+      commandReceipt: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn(), update: vi.fn() },
+      loopNodeAttempt: {
+        findUnique: vi.fn().mockResolvedValue({ id: "attempt_old", attempt: 1, status: "running", version: 1,
+          loopNodeRun: { id: "node_old", loopRunId: "run_1", nodeKey: "plan", activationNo: 2,
+            attemptCount: 1, status: "running", version: 1,
+            loopRun: { id: "run_1", projectId: "project_1", status: "running", version: 9, projectionVersion: 9 } } }),
+        updateMany: mutate,
+      },
+      loopNodeRun: { findFirst: vi.fn().mockResolvedValue({ id: "node_current", activationNo: 7 }), updateMany: mutate },
+      loopRun: { updateMany: mutate },
+      workflowInteraction: { findUnique: vi.fn().mockResolvedValue(null) },
+    };
+    const error = await requestRuntimeIntervention({ loopNodeAttemptId: "attempt_old", actor: { type: "agent", id: "old" },
+      commandId: "old_intervention", reason: "旧执行不应暂停当前章节", occurredAt: now,
+    }, { db: { $transaction: async (fn: (tx: unknown) => unknown) => fn(tx) } as never }).catch((error: unknown) => error);
+    expect(mutate).not.toHaveBeenCalled();
+    expect(error).toMatchObject({ code: "stale_lease" });
+  });
+
   it("fences the active Attempt and opens one runtime intervention atomically", async () => {
     let createdInteraction = false;
     let messageSequence = 0;
@@ -314,9 +824,10 @@ describe("graph loop runtime repositories", () => {
           version: 1,
           loopNodeRunId: "node_run_1",
           loopNodeRun: {
+        findFirst: vi.fn().mockResolvedValue({ activationNo: 1 }),
             id: "node_run_1",
             loopRunId: "loop_run_1",
-            nodeKey: "implement",
+            nodeKey: "next",
             activationNo: 1,
             attemptCount: 1,
             status: "running",
@@ -336,6 +847,7 @@ describe("graph loop runtime repositories", () => {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       loopNodeRun: {
+        findFirst: vi.fn().mockResolvedValue({ activationNo: 1 }),
         findUnique: vi.fn().mockResolvedValue({
           id: "node_run_1",
           loopRunId: "loop_run_1",
@@ -348,7 +860,7 @@ describe("graph loop runtime repositories", () => {
       loopRun: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       workflowInteraction: {
         findUnique: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
-          if ("loopNodeRunId_activationNo_kind" in where) return null;
+          if ("loopNodeRunId_activationNo_attemptKey_kind" in where) return null;
           if (!createdInteraction) return null;
           return {
             id: "workflow-interaction:node_run_1:1:runtime_intervention",
@@ -422,8 +934,156 @@ describe("graph loop runtime repositories", () => {
       }),
     }));
     expect(tx.workflowInteractionMessage.create).toHaveBeenCalledTimes(1);
+    // 人工介入不是页面交互：查找沿用哨兵 attemptKey，一个激活次数仍然只有
+    // 一条同类交互，重复请求命中同一条记录而不是新建。
+    expect(tx.workflowInteraction.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        loopNodeRunId_activationNo_attemptKey_kind: expect.objectContaining({
+          loopNodeRunId: "node_run_1",
+          activationNo: 1,
+          attemptKey: TUI_PAGE_ATTEMPT_KEY_SENTINEL,
+          kind: "runtime_intervention",
+        }),
+      }),
+    }));
     expect(tx.commandReceipt.update).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: "completed" }),
+    }));
+  });
+
+  it.each(["implement", "Implement"])("routes an Agent-suggested upstream node by key or unique label (%s)", async (suggestedRoute) => {
+    let createdInteraction = false;
+    let interactionVersion = 1;
+    let interactionMessageSequence = 0;
+    const tx = {
+      commandReceipt: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({}),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      loopNodeAttempt: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "attempt_1",
+          attempt: 1,
+          status: "running",
+          version: 1,
+          loopNodeRunId: "node_run_1",
+          loopNodeRun: {
+            id: "node_run_1",
+            loopRunId: "loop_run_1",
+            nodeKey: "next",
+            activationNo: 1,
+            attemptCount: 1,
+            inputSnapshot: { task: "implement" },
+            status: "running",
+            version: 4,
+            loopRun: {
+              id: "loop_run_1",
+              projectId: "project_1",
+              taskId: "task_1",
+              engineKind: "graph_v1",
+              loopVersionId: "loop_version_1",
+              status: "running",
+              statusReason: null,
+              version: 7,
+              projectionVersion: 3,
+              transitionCount: 1,
+              repeatCount: 0,
+              usageAggregate: { transitions: 1, repeats: 0, edgeTraversals: { "start-implement": 1 } },
+              budgetSnapshot: { maxRepeatCount: 2, maxTransitions: 32 },
+              runGraphSnapshot: null,
+              loopVersion: {
+                id: "loop_version_1",
+                graph: runtimeGraph,
+                maxRepeatCount: 2,
+                platformMaxTransitions: 32,
+              },
+              task: { assigneeUserId: "user_1", createdById: "user_2" },
+            },
+          },
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      loopNodeRun: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "node_run_1",
+          loopRunId: "loop_run_1",
+          activationNo: 1,
+          status: "running",
+          loopRun: { id: "loop_run_1", projectId: "project_1", taskId: "task_1", status: "running" },
+        }),
+        findFirst: vi.fn().mockResolvedValue({ activationNo: 1, inputSnapshot: { task: "implement" } }),
+        create: vi.fn().mockResolvedValue({}),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      loopRun: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      workflowInteraction: {
+        findUnique: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+          if ("loopNodeRunId_activationNo_attemptKey_kind" in where) return null;
+          if (!createdInteraction) return null;
+          return {
+            id: "interaction_auto_1",
+            status: "open" as const,
+            version: interactionVersion,
+            messageSequence: Math.max(1, interactionMessageSequence),
+            policySnapshot: {},
+          };
+        }),
+        create: vi.fn(async () => {
+          createdInteraction = true;
+          return {};
+        }),
+        updateMany: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          if (data.messageSequence) interactionMessageSequence += 1;
+          if (data.version) interactionVersion += 1;
+          return { count: 1 };
+        }),
+      },
+      workflowInteractionMessage: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({}),
+      },
+      workflowInteractionDecision: { create: vi.fn().mockResolvedValue({}) },
+      workflowSpeakerConfirmation: { findUnique: vi.fn().mockResolvedValue(null) },
+      workflowInteractionAttachment: { updateMany: vi.fn() },
+      workflowInteractionMention: { createMany: vi.fn() },
+      notificationIntent: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      orchestrationAggregateSequence: { upsert: vi.fn().mockResolvedValue({ sequence: 1 }) },
+      orchestrationEvent: { createMany: vi.fn().mockResolvedValue({ count: 2 }) },
+      outboxMessage: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    };
+    const db = { $transaction: vi.fn(async (callback: (value: typeof tx) => Promise<unknown>) => callback(tx)) };
+
+    await expect(requestRuntimeIntervention({
+      loopNodeAttemptId: "attempt_1",
+      actor: { type: "agent", id: "worker:pool_1", runId: "agent_run_1" },
+      commandId: "cmd_auto_route_1",
+      reason: "审计为 REVISE，必须回到 implement",
+      suggestedRoute,
+      occurredAt: now,
+    }, { db: db as never })).resolves.toMatchObject({
+      status: "routed",
+      version: 2,
+      recovered: false,
+    });
+
+    expect(tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "blocked", waitingReason: "automation:routed" }),
+    }));
+    expect(tx.loopNodeRun.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ nodeKey: "implement", status: "ready" }),
+    }));
+    expect(tx.loopRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "running", transitionCount: 2 }),
+    }));
+    expect(tx.workflowInteractionDecision.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ decision: "confirmed", selectedEdgeId: "decision:implement" }),
+    }));
+    expect(tx.loopNodeRun.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "waiting_intervention" }),
     }));
   });
 
@@ -589,6 +1249,199 @@ describe("graph loop runtime repositories", () => {
     }));
   });
 
+  it("persists one encrypted plugin wait and releases its Worker lease atomically", async () => {
+    const fixture = createFixture({
+      attemptExecutorType: "local",
+      attemptAgentRunId: "agent_run_1",
+      linuxWorkerPoolSessionId: "b".repeat(32),
+      nodeRunStatus: "running",
+      serverNow: now,
+      agentRunStatus: "running",
+    });
+    const wakeAt = new Date("2026-07-29T08:05:00.000Z");
+
+    process.env.HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY = "77".repeat(32);
+    try {
+      await expect(waitWorkerPluginAttempt({
+      loopRunId: "loop_run_1",
+      nodeRunId: "node_run_1",
+      nodeRunVersion: 4,
+      attemptId: "attempt_1",
+      attemptNo: 1,
+      attemptVersion: 1,
+      agentRunId: "agent_run_1",
+      linuxWorkerPoolSessionId: "b".repeat(32),
+      leaseGeneration: 2,
+      resumeToken: "resume_token_1234567890",
+      reason: "human_review_required",
+      wakeAt,
+      state: { step: 3 },
+      occurredAt: now,
+      correlationId: "loop:loop_run_1",
+      actor: { type: "worker", id: `linux-worker:${"b".repeat(32)}` },
+      }, fixture.dependencies)).resolves.toBeUndefined();
+    } finally {
+      delete process.env.HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY;
+    }
+
+    expect(fixture.tx.loopNodeAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: "waiting",
+        checkpoint: expect.objectContaining({
+          waitingReason: "plugin_wait",
+          wakeAt: wakeAt.toISOString(),
+          reason: "human_review_required",
+          state: { step: 3 },
+          resumeTokenEncrypted: expect.any(String),
+          resumeTokenHash: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        }),
+      }),
+    }));
+    expect(fixture.tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: "waiting",
+        linuxWorkerPoolSessionId: null,
+        leaseExpiresAt: null,
+      }),
+    }));
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "waiting_input", waitingReason: "plugin_wait" }),
+    }));
+    const persisted = JSON.stringify(fixture.tx.loopNodeAttempt.updateMany.mock.calls);
+    expect(persisted).not.toContain("resume_token_1234567890");
+  });
+
+  it("re-arms one due plugin wait without completing its node", async () => {
+    process.env.HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY = "77".repeat(32);
+    const fixture = createFixture({
+      attemptExecutorType: "local",
+      attemptAgentRunId: "agent_run_1",
+      attemptStatus: "waiting",
+      attemptCheckpoint: {
+        waitingReason: "plugin_wait",
+        wakeAt: "2026-07-29T07:59:00.000Z",
+        reason: "human_review_required",
+        state: { step: 3 },
+        resumeTokenEncrypted: (await import("./worker-pools")).encryptWorkerSecret(
+          "resume_token_1234567890",
+          process.env.HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY,
+          "HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY",
+        ),
+        resumeTokenHash: createHash("sha256").update("resume_token_1234567890").digest("hex"),
+      },
+      nodeRunStatus: "waiting_input",
+      nodeRunWaitingReason: "plugin_wait",
+      runStatus: "waiting",
+      runStatusReason: "plugin_wait",
+      agentRunStatus: "waiting",
+      agentRunLeaseExpiresAt: null,
+      linuxWorkerPoolSessionId: null,
+      serverNow: now,
+    });
+    const input = {
+      loopRunId: "loop_run_1",
+      nodeRunId: "node_run_1",
+      nodeRunVersion: 4,
+      attemptId: "attempt_1",
+      attemptNo: 1,
+      attemptVersion: 1,
+      commandId: "plugin-wait:attempt_1:2026-07-29T07:59:00.000Z",
+      occurredAt: now,
+      correlationId: "loop:loop_run_1",
+      actor: { type: "system" as const, id: "plugin-wait-resumer" },
+    };
+
+    try {
+      await expect(resumeDueWorkerPluginWait(input, fixture.dependencies)).resolves.toEqual({
+        resumed: true,
+        duplicate: false,
+      });
+      await expect(resumeDueWorkerPluginWait(input, fixture.dependencies)).resolves.toEqual({
+        resumed: false,
+        duplicate: true,
+      });
+    } finally {
+      delete process.env.HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY;
+    }
+
+    expect(fixture.snapshot()).toMatchObject({
+      agentRunStatus: "queued",
+      attemptStatus: "running",
+      nodeRunStatus: "running",
+      loopRunStatus: "running",
+    });
+    expect(fixture.tx.loopNodeAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: "waiting", version: 1 }),
+      data: expect.objectContaining({
+        status: "running",
+        checkpoint: expect.objectContaining({
+          pluginWaitResume: expect.objectContaining({
+            wakeAt: "2026-07-29T07:59:00.000Z",
+            reason: "human_review_required",
+            state: { step: 3 },
+          }),
+        }),
+      }),
+    }));
+    expect(fixture.tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        status: "waiting",
+        linuxWorkerPoolSessionId: null,
+        leaseExpiresAt: null,
+      }),
+      data: expect.objectContaining({
+        status: "queued",
+        leaseGeneration: { increment: 1 },
+      }),
+    }));
+    expect(fixture.snapshot().orchestrationEventCount).toBe(1);
+  });
+
+  it("refuses to re-arm a plugin wait whose encrypted ticket does not match its digest", async () => {
+    const fixture = createFixture({
+      attemptExecutorType: "local",
+      attemptAgentRunId: "agent_run_1",
+      attemptStatus: "waiting",
+      attemptCheckpoint: {
+        waitingReason: "plugin_wait",
+        wakeAt: "2026-07-29T07:59:00.000Z",
+        reason: "human_review_required",
+        state: { step: 3 },
+        resumeTokenEncrypted: "not-a-valid-ciphertext",
+        resumeTokenHash: "a".repeat(64),
+      },
+      nodeRunStatus: "waiting_input",
+      nodeRunWaitingReason: "plugin_wait",
+      runStatus: "waiting",
+      runStatusReason: "plugin_wait",
+      agentRunStatus: "waiting",
+      agentRunLeaseExpiresAt: null,
+      linuxWorkerPoolSessionId: null,
+      serverNow: now,
+    });
+
+    process.env.HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY = "77".repeat(32);
+    try {
+      await expect(resumeDueWorkerPluginWait({
+        loopRunId: "loop_run_1",
+        nodeRunId: "node_run_1",
+        nodeRunVersion: 4,
+        attemptId: "attempt_1",
+        attemptNo: 1,
+        attemptVersion: 1,
+        commandId: "plugin-wait:tampered",
+        occurredAt: now,
+        correlationId: "loop:loop_run_1",
+        actor: { type: "system", id: "plugin-wait-resumer" },
+      }, fixture.dependencies)).rejects.toMatchObject({ code: "validation_failed" });
+    } finally {
+      delete process.env.HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY;
+    }
+
+    expect(fixture.tx.loopNodeAttempt.updateMany).not.toHaveBeenCalled();
+    expect(fixture.tx.agentRun.updateMany).not.toHaveBeenCalled();
+  });
+
   it("persists a child-loop wait without callback credentials", async () => {
     const fixture = createFixture({
       attemptExecutorType: "platform",
@@ -679,8 +1532,8 @@ describe("graph loop runtime repositories", () => {
       mimeType: "text/html",
       byteSize: BigInt(4096),
       metadata: {
-        fileName: "TASK-1001-chapter-plan.html",
-        relativePath: "generated/reviews/TASK-1001-chapter-plan.html",
+        fileName: "JT100031-chapter-plan.html",
+        relativePath: "generated/reviews/JT100031-chapter-plan.html",
         checksum: "c".repeat(64),
         source: "agent_review",
       },
@@ -705,7 +1558,7 @@ describe("graph loop runtime repositories", () => {
           childStatus: "completed",
           reviewArtifacts: [{
             artifactId: artifact.id,
-            fileName: "TASK-1001-chapter-plan.html",
+            fileName: "JT100031-chapter-plan.html",
             mimeType: "text/html",
             byteSize: 4096,
             checksum: "c".repeat(64),
@@ -1200,6 +2053,55 @@ describe("graph loop runtime repositories", () => {
     expect(fixture.tx.orchestrationEvent.createMany.mock.calls[0]?.[0].data).toHaveLength(2);
     expect(fixture.tx.outboxMessage.createMany).toHaveBeenCalledOnce();
     expect(fixture.tx.outboxMessage.createMany.mock.calls[0]?.[0].data).toHaveLength(2);
+  });
+
+  it("fences automatic continuation against a changed source or newer Task Run", async () => {
+    const fixture = createFixture();
+    Object.assign(fixture.tx, { $queryRaw: vi.fn().mockResolvedValue([{ id: "task_1" }]) });
+    const source = {
+      id: "source_run", projectId: "project_1", taskId: "task_1", bindingId: "binding_1",
+      loopVersionId: "loop_version_1", status: "completed", version: 8,
+      startedAt: new Date("2026-07-28T08:00:00Z"), createdAt: new Date("2026-07-28T08:00:00Z"), parentLoopRunId: null,
+      inputSnapshot: { taskId: "task_1" }, executionSnapshot: {}, policySnapshot: {}, grantSnapshot: {}, runGraphSnapshot: null,
+      budgetSnapshot: { maxTransitions: 4, maxRepeatCount: 1 },
+      bindingSnapshot: { ...createRunInput().bindingSnapshot, parameterOverrides: { runContinuation: { sourceNodeKey: "deliver", maxRuns: 5 } } },
+      nodes: [{ id: "delivered_node", nodeKey: "deliver", status: "succeeded", activationNo: 1,
+        structuredOutput: { continuation: { state: "continue", deliveredCursor: "a", cursor: "b", completedItems: 1, totalItems: 3 } } }],
+    };
+    fixture.tx.loopRun.findUnique.mockResolvedValue(source as never);
+    const findSuperseding = vi.fn().mockResolvedValue(null);
+    Object.assign(fixture.tx.loopRun, { findFirst: vi.fn().mockImplementation((args: { orderBy?: unknown }) => args.orderBy ? Promise.resolve(null) : findSuperseding()) });
+    Object.assign(fixture.tx, { task: { findUnique: vi.fn().mockResolvedValue({ id: "task_1", projectId: "project_1", statusCategory: "in_progress", archivedAt: null }) } });
+    const input = { ...createRunInput(), taskId: "task_1", bindingSnapshot: source.bindingSnapshot,
+      inputSnapshot: { taskId: "task_1", _loopContinuation: { rootRunId: "source_run", runNumber: 2, expectedCursor: "b", visitedCursors: ["a"], completedItems: 1, totalItems: 3 } },
+      executionSnapshot: {}, policySnapshot: {}, grantSnapshot: {},
+      continuationFence: { loopRunId: "source_run", version: 8, sourceNodeId: "delivered_node" },
+    };
+    await expect(createGraphLoopRun(input, fixture.dependencies)).resolves.toMatchObject({ id: input.id });
+    fixture.tx.loopRun.create.mockClear();
+    findSuperseding.mockResolvedValue({ id: "manual_restart" });
+    await expect(createGraphLoopRun(input, fixture.dependencies)).rejects.toMatchObject({ code: "loop_continuation_superseded" });
+    expect(fixture.tx.loopRun.create).not.toHaveBeenCalled();
+    findSuperseding.mockResolvedValue(null);
+    await expect(createGraphLoopRun({ ...input, continuationFence: { ...input.continuationFence, version: 7 } }, fixture.dependencies))
+      .rejects.toMatchObject({ code: "loop_continuation_source_changed" });
+  });
+
+  it("locks the Task and cancels a successor created between manual preflight and atomic restart", async () => {
+    const fixture = createFixture();
+    Object.assign(fixture.tx, { $queryRaw: vi.fn().mockResolvedValue([{ id: "task_1" }]) });
+    const findMany = vi.fn().mockResolvedValue([{ id: "automatic_successor", status: "pending", version: 1 }]);
+    Object.assign(fixture.tx.loopRun, { findMany });
+    Object.assign(fixture.tx.loopRun, { findFirst: vi.fn().mockResolvedValue({ createdAt: new Date("2099-01-01T00:00:00Z") }) });
+    Object.assign(fixture.tx.agentRun, { findMany: vi.fn().mockResolvedValue([]) });
+    await createGraphLoopRun({ ...createRunInput(), taskId: "task_1", supersedeTaskRuns: true }, fixture.dependencies);
+    expect(fixture.tx.$queryRaw).toHaveBeenCalledOnce();
+    expect(fixture.tx.loopRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "automatic_successor", version: 1 }),
+      data: expect.objectContaining({ status: "cancelled", stopReason: "superseded_by_restart" }),
+    }));
+    expect(fixture.tx.loopRun.create).toHaveBeenCalledOnce();
+    expect(fixture.tx.loopRun.create).toHaveBeenCalledWith({ data: expect.objectContaining({ createdAt: new Date("2099-01-01T00:00:00.001Z") }) });
   });
 
   it("persists the supplied immutable graph snapshot identity on a new run", async () => {
@@ -1859,6 +2761,89 @@ describe("graph loop runtime repositories", () => {
     }));
   });
 
+  it("activates an extension node with the same local AgentRun lease used by Worker plugins", async () => {
+    const graph: LoopGraph = {
+      ...runtimeGraph,
+      nodes: runtimeGraph.nodes.map((node) => node.key === "implement"
+        ? {
+            key: node.key,
+            label: "Trim video",
+            type: "extension_action",
+            executionTarget: "worker",
+            packageId: "io.humanthread.examples.video-trim",
+            packageVersion: "0.1.0",
+            packageDigest: `sha256:${"a".repeat(64)}`,
+            nodeType: "video.trim@1",
+            projectGrantId: "b".repeat(32),
+            config: {},
+            retryPolicy: { maxRetries: 1 },
+          }
+        : node),
+    };
+    const fixture = createFixture({ graph });
+
+    await expect(activateLoopNode({
+      loopRunId: "loop_run_1",
+      nodeRunId: "node_run_1",
+      nodeRunVersion: 1,
+      nodeKey: "implement",
+      activationNo: 1,
+      inputSnapshot: { task: "implement" },
+      executionTarget: "local",
+      attemptId: "attempt_1",
+      agentRun: {
+        id: "agent_run_plugin_1",
+        projectId: "project_1",
+        agentProfileId: "agent_profile_1",
+        inputSnapshot: { task: "implement" },
+      },
+      occurredAt: now,
+      correlationId: "correlation_1",
+      actor: { type: "system", id: "scheduler" },
+    }, fixture.dependencies)).resolves.toEqual({
+      nodeRunId: "node_run_1",
+      attemptId: "attempt_1",
+    });
+
+    expect(fixture.tx.agentRun.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        id: "agent_run_plugin_1",
+        loopNodeRunId: "node_run_1",
+        taskId: null,
+        status: "queued",
+      }),
+    });
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: "running",
+        selectedExecutionTarget: "local",
+      }),
+    }));
+    expect(fixture.tx.outboxMessage.createMany.mock.calls.flatMap(([args]) => args.data))
+      .not.toContainEqual(expect.objectContaining({ topic: "loop.platform.execute" }));
+  });
+
+  it.each(["local", "platform"] as const)("persists Worker-owned actions exclusively on the local execution plane (%s)", async (executionTarget) => {
+    const graph: LoopGraph = { ...runtimeGraph, nodes: runtimeGraph.nodes.map((node) => node.key === "implement"
+      ? { key: node.key, label: "同步", type: "platform_action", executionTarget: "worker", action: "worker.git.sync" }
+      : node) };
+    const fixture = createFixture({ graph });
+    const activation = activateLoopNode({
+      loopRunId: "loop_run_1", nodeRunId: "node_run_1", nodeRunVersion: 1,
+      nodeKey: "implement", activationNo: 1, inputSnapshot: { task: "implement" }, executionTarget,
+      attemptId: "attempt_1",
+      ...(executionTarget === "local" ? { agentRun: { id: "agent_run_1", projectId: "project_1", agentProfileId: "agent_profile_1", inputSnapshot: {} } } : {}),
+      occurredAt: now, correlationId: "correlation_1", actor: { type: "system", id: "scheduler" },
+    }, fixture.dependencies);
+    if (executionTarget === "local") {
+      await expect(activation).resolves.toBeDefined();
+      expect(fixture.tx.agentRun.create).toHaveBeenCalledOnce();
+      expect(fixture.tx.outboxMessage.createMany.mock.calls.flatMap(([args]) => args.data)).not.toContainEqual(expect.objectContaining({ topic: "loop.platform.execute" }));
+    } else {
+      await expect(activation).rejects.toMatchObject({ code: "validation_failed" });
+    }
+  });
+
   it("reuses a transaction-created scheduled Attempt when the ready node is activated", async () => {
     const scheduledAttempt = {
       id: buildLoopNodeAttemptId("node_run_1", 2),
@@ -1903,6 +2888,84 @@ describe("graph loop runtime repositories", () => {
     }));
   });
 
+  it("resumes requirement input at the last allowed round without consuming another retry", async () => {
+    const fixture = createFixture({
+      nodeAttemptCount: 3,
+      subloopAttemptErrors: [
+        { error: { errorCode: "worker_execution_failed" } },
+        { status: "cancelled", error: { code: "requirement_input", agentRunId: "agent_run_3" } },
+        { status: "cancelled", error: { code: "requirement_input", agentRunId: "agent_run_4" } },
+      ],
+    });
+
+    await expect(activateLoopNode({
+      loopRunId: "loop_run_1", nodeRunId: "node_run_1", nodeRunVersion: 1,
+      nodeKey: "implement", activationNo: 1, inputSnapshot: { task: "implement" },
+      executionTarget: "local", attemptId: "attempt_4",
+      agentRun: { id: "agent_run_4", projectId: "project_1", agentProfileId: "agent_profile_1", inputSnapshot: {} },
+      occurredAt: now, correlationId: "requirement_resume", actor: { type: "system", id: "scheduler" },
+    }, fixture.dependencies)).resolves.toEqual({ nodeRunId: "node_run_1", attemptId: "attempt_4" });
+
+    expect(fixture.tx.loopNodeAttempt.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ id: "attempt_4", attempt: 4, status: "running" }),
+    });
+  });
+
+  it("resumes the production sequence of two failures and one human pause with the default retry limit", async () => {
+    const graph = { ...runtimeGraph, retryPolicy: { maxRetries: 2 }, nodes: runtimeGraph.nodes.map((node) => {
+      if (node.key !== "implement") return node;
+      return { ...node, retryPolicy: { maxRetries: 2 } };
+    }) };
+    const fixture = createFixture({ graph, nodeAttemptCount: 3, subloopAttemptErrors: [
+      { error: { errorCode: "worker_execution_failed" } },
+      { error: { errorCode: "worker_execution_failed" } },
+      { status: "cancelled", error: { code: "requirement_input" } },
+    ] });
+    await expect(activateLoopNode({
+      loopRunId: "loop_run_1", nodeRunId: "node_run_1", nodeRunVersion: 1,
+      nodeKey: "implement", activationNo: 1, inputSnapshot: { task: "implement" },
+      executionTarget: "local", attemptId: "attempt_4",
+      agentRun: { id: "agent_run_4", projectId: "project_1", agentProfileId: "agent_profile_1", inputSnapshot: {} },
+      occurredAt: now, correlationId: "production_confirmation_resume", actor: { type: "system", id: "scheduler" },
+    }, fixture.dependencies)).resolves.toEqual({ nodeRunId: "node_run_1", attemptId: "attempt_4" });
+  });
+
+  it("counts failed Attempts whose output happens to use the human-pause error code", async () => {
+    const fixture = createFixture({ nodeAttemptCount: 2, subloopAttemptErrors: [
+      { status: "failed", error: { code: "requirement_input", errorCode: "provider_timeout" } },
+      { status: "failed", error: { code: "requirement_input", errorCode: "provider_timeout" } },
+    ] });
+    await expect(activateLoopNode({
+      loopRunId: "loop_run_1", nodeRunId: "node_run_1", nodeRunVersion: 1,
+      nodeKey: "implement", activationNo: 1, inputSnapshot: { task: "implement" },
+      executionTarget: "local", attemptId: "attempt_3",
+      agentRun: { id: "agent_run_3", projectId: "project_1", agentProfileId: "agent_profile_1", inputSnapshot: {} },
+      occurredAt: now, correlationId: "failed_pause_code", actor: { type: "system", id: "scheduler" },
+    }, fixture.dependencies)).rejects.toMatchObject({ code: "stale_lease" });
+    expect(fixture.snapshot().loopRunStatus).toBe("failed");
+  });
+
+  it("still enforces the real failure limit after requirement pauses", async () => {
+    const fixture = createFixture({
+      nodeAttemptCount: 4,
+      subloopAttemptErrors: [
+        { error: { errorCode: "worker_execution_failed" } },
+        { error: { errorCode: "worker_execution_failed" } },
+        { status: "cancelled", error: { code: "requirement_input" } },
+        { status: "cancelled", error: { code: "requirement_input" } },
+      ],
+    });
+    await expect(activateLoopNode({
+      loopRunId: "loop_run_1", nodeRunId: "node_run_1", nodeRunVersion: 1,
+      nodeKey: "implement", activationNo: 1, inputSnapshot: { task: "implement" },
+      executionTarget: "local", attemptId: "attempt_5",
+      agentRun: { id: "agent_run_5", projectId: "project_1", agentProfileId: "agent_profile_1", inputSnapshot: {} },
+      occurredAt: now, correlationId: "failure_limit", actor: { type: "system", id: "scheduler" },
+    }, fixture.dependencies)).rejects.toMatchObject({ code: "stale_lease" });
+    expect(fixture.snapshot().loopRunStatus).toBe("failed");
+    expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
+  });
+
   it("fails a ready node instead of creating a third SubLoop execution", async () => {
     const fixture = createFixture({ subloopAttemptCount: 2 });
 
@@ -1926,8 +2989,9 @@ describe("graph loop runtime repositories", () => {
       actor: { type: "system", id: "scheduler" },
     }, fixture.dependencies)).rejects.toMatchObject({ code: "stale_lease" });
 
-    expect(fixture.tx.loopNodeAttempt.count).toHaveBeenCalledWith({
+    expect(fixture.tx.loopNodeAttempt.findMany).toHaveBeenCalledWith({
       where: { loopNodeRunId: "node_run_1" },
+      select: { status: true, error: true },
     });
     expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: "failed" }),
@@ -2001,6 +3065,85 @@ describe("graph loop runtime repositories", () => {
     expect(fixture.tx.notificationIntent.createMany).toHaveBeenCalledOnce();
   });
 
+  it("parks an active Worker claim in configuration wait without releasing its attempt", async () => {
+    const fixture = createConfigurationGateFixture({
+      nodeStatus: "running",
+      runStatus: "running",
+    });
+
+    await expect(waitForLoopNodeConfiguration({
+      loopRunId: "loop_run_1",
+      nodeRunId: "node_run_1",
+      nodeRunVersion: 1,
+      projectId: "project_1",
+      recipientUserId: "user_1",
+      waitingReason: "resource_limit_exceeded",
+      configurationVersion: "policy:sha256:resource",
+      evidence: {
+        bindingId: "binding_1",
+        bindingVersion: 3,
+        agentProfileId: null,
+        provider: null,
+        workerId: "linux-pool:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        workerVersion: 4,
+        deviceId: null,
+        runtimeProfileId: null,
+        runtimeVersion: null,
+        workspaceBindingId: null,
+        workspaceConfigurationVersion: null,
+        automationGrantId: null,
+        automationGrantVersion: null,
+      },
+      occurredAt: now,
+      correlationId: "loop:loop_run_1",
+      actor: { type: "system", id: "worker-claim" },
+    }, fixture.dependencies)).resolves.toEqual({
+      status: "waiting_configuration",
+      nodeRunVersion: 2,
+    });
+
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "node_run_1", status: "running", version: 1 }),
+      data: expect.objectContaining({
+        status: "waiting_configuration",
+        waitingReason: "resource_limit_exceeded",
+        readinessEvidence: expect.objectContaining({
+          configurationVersion: "policy:sha256:resource",
+        }),
+      }),
+    }));
+    expect(fixture.tx.loopNodeRun.create).not.toHaveBeenCalled();
+    expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
+    expect(fixture.tx.agentRun.create).not.toHaveBeenCalled();
+  });
+
+  it("tells operators to wait for plugin scanning instead of asking them to reinstall", async () => {
+    const fixture = createConfigurationGateFixture();
+
+    await expect(waitForLoopNodeConfiguration({
+      loopRunId: "loop_run_1",
+      nodeRunId: "node_run_1",
+      nodeRunVersion: 1,
+      projectId: "project_1",
+      recipientUserId: "user_1",
+      waitingReason: "plugin_scan_pending",
+      configurationVersion: "plugin:scan:pending",
+      evidence: {},
+      occurredAt: now,
+      correlationId: "loop:loop_run_1",
+      actor: { type: "system", id: "loop-scheduler" },
+    }, fixture.dependencies)).resolves.toMatchObject({ status: "waiting_configuration" });
+
+    expect(fixture.tx.notificationIntent.createMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({
+        templateData: expect.objectContaining({
+          description: "插件安全扫描尚未通过，完成后会自动重新调度，无需重新安装。",
+          route: "/projects/project_1/settings?tab=plugins",
+        }),
+      })],
+    }));
+  });
+
   it("releases the same activation after configuration becomes ready", async () => {
     const fixture = createConfigurationGateFixture({
       nodeStatus: "waiting_configuration",
@@ -2028,6 +3171,72 @@ describe("graph loop runtime repositories", () => {
     }));
     expect(fixture.tx.loopNodeRun.create).not.toHaveBeenCalled();
     expect(fixture.tx.agentRun.create).not.toHaveBeenCalled();
+    expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
+  });
+
+  it("resumes a claimed Worker node into running without creating another Attempt", async () => {
+    const fixture = createConfigurationGateFixture({
+      nodeStatus: "waiting_configuration",
+      runStatus: "waiting",
+      nodeVersion: 2,
+    });
+
+    await expect(resumeLoopNodeAfterConfiguration({
+      loopRunId: "loop_run_1",
+      nodeRunId: "node_run_1",
+      nodeRunVersion: 2,
+      targetStatus: "running",
+      occurredAt: now,
+      correlationId: "loop:loop_run_1",
+      actor: { type: "system", id: "loop-configuration-resumer" },
+    }, fixture.dependencies)).resolves.toEqual({ status: "running", nodeRunVersion: 3 });
+
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: "node_run_1",
+        status: "waiting_configuration",
+        activationNo: 1,
+        version: 2,
+      }),
+      data: expect.objectContaining({
+        status: "running",
+        waitingReason: null,
+      }),
+    }));
+    expect(fixture.tx.loopRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "running", statusReason: null }),
+    }));
+    expect(fixture.tx.loopNodeRun.create).not.toHaveBeenCalled();
+    expect(fixture.tx.agentRun.create).not.toHaveBeenCalled();
+    expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
+  });
+
+  it("infers same-activation Worker resume from persisted readiness evidence", async () => {
+    const fixture = createConfigurationGateFixture({
+      nodeStatus: "waiting_configuration",
+      runStatus: "waiting",
+      nodeVersion: 2,
+      waitingReason: "resource_limit_exceeded",
+      readinessEvidence: {
+        configurationVersion: "policy:sha256:resource",
+        evidence: { bindingId: "binding_1", bindingVersion: 3 },
+        resumeStatus: "running",
+      },
+    });
+
+    await expect(resumeLoopNodeAfterConfiguration({
+      loopRunId: "loop_run_1",
+      nodeRunId: "node_run_1",
+      nodeRunVersion: 2,
+      occurredAt: now,
+      correlationId: "loop:loop_run_1",
+      actor: { type: "system", id: "loop-configuration-resumer" },
+    }, fixture.dependencies)).resolves.toEqual({ status: "running", nodeRunVersion: 3 });
+
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "running", waitingReason: null }),
+    }));
+    expect(fixture.tx.loopNodeRun.create).not.toHaveBeenCalled();
     expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
   });
 
@@ -2228,11 +3437,19 @@ describe("graph loop runtime repositories", () => {
     }, fixture.dependencies)).resolves.toEqual({ recovered: true, nodeRunId: "node_run_1" });
 
     expect(fixture.tx.loopNodeAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: "attempt_1", status: "running", version: 1 }),
+      where: expect.objectContaining({
+        id: "attempt_1",
+        status: { in: ["running", "waiting_tui_interaction"] },
+        version: 1,
+      }),
       data: expect.objectContaining({ status: "failed", version: { increment: 1 } }),
     }));
     expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: "node_run_1", status: "running", version: 1 }),
+      where: expect.objectContaining({
+        id: "node_run_1",
+        status: { in: ["running", "waiting_tui_interaction"] },
+        version: 1,
+      }),
       data: expect.objectContaining({ status: "ready", version: { increment: 1 } }),
     }));
     expect(fixture.tx.orchestrationEvent.createMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -2263,6 +3480,109 @@ describe("graph loop runtime repositories", () => {
     }));
     expect(fixture.tx.orchestrationEvent.createMany).toHaveBeenCalledWith(expect.objectContaining({
       data: [expect.objectContaining({ eventType: "loop.node.failed" })],
+    }));
+  });
+
+  it("does not count technical abandonments against the content retry limit", async () => {
+    const fixture = createFixture({
+      nodeRunStatus: "running",
+      subloopAttemptCount: 7,
+      subloopAttemptErrors: [
+        { error: { code: "worker_attempt_abandoned", agentRunId: "agent_run_a" } },
+        { error: { code: "worker_attempt_abandoned", agentRunId: "agent_run_b" } },
+        { error: { code: "worker_attempt_abandoned", agentRunId: "agent_run_c" } },
+        { error: { code: "worker_attempt_abandoned", agentRunId: "agent_run_d" } },
+        { error: { code: "worker_attempt_abandoned", agentRunId: "agent_run_e" } },
+        { error: null },
+        { error: null },
+      ],
+    });
+
+    await expect(recoverOrphanedGraphNode({
+      loopRunId: "loop_run_1",
+      agentRunId: "agent_run_1",
+      occurredAt: now,
+      correlationId: "loop:loop_run_1",
+      actor: { type: "system", id: "loop-recovery" },
+    }, fixture.dependencies)).resolves.toEqual({ recovered: true, nodeRunId: "node_run_1" });
+
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "ready" }),
+    }));
+    expect(fixture.tx.loopRun.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "failed" }),
+    }));
+  });
+
+  it("treats lease expiry as technical recovery, not a content attempt", async () => {
+    const fixture = createFixture({
+      nodeRunStatus: "running",
+      subloopAttemptCount: 3,
+      subloopAttemptErrors: [
+        { error: { code: "lease_expired", agentRunId: "agent_run_a" } },
+        { error: { code: "worker_attempt_abandoned", agentRunId: "agent_run_b" } },
+        { error: null },
+      ],
+    });
+
+    await expect(recoverOrphanedGraphNode({
+      loopRunId: "loop_run_1",
+      agentRunId: "agent_run_1",
+      occurredAt: now,
+      correlationId: "loop:loop_run_1",
+      actor: { type: "system", id: "loop-recovery" },
+    }, fixture.dependencies)).resolves.toEqual({ recovered: true, nodeRunId: "node_run_1" });
+
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "ready" }),
+    }));
+    expect(fixture.tx.loopRun.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "failed" }),
+    }));
+  });
+
+  it("does not exhaust orphan recovery because previous turns waited for requirement input", async () => {
+    const fixture = createFixture({
+      nodeRunStatus: "running",
+      subloopAttemptErrors: [
+        { status: "cancelled", error: { code: "requirement_input" } },
+        { status: "cancelled", error: { code: "requirement_input" } },
+        { error: null },
+      ],
+    });
+    await recoverOrphanedGraphNode({
+      loopRunId: "loop_run_1", agentRunId: "agent_run_1", occurredAt: now,
+      correlationId: "requirement_resume_recovery", actor: { type: "system", id: "loop-recovery" },
+    }, fixture.dependencies);
+    expect(fixture.snapshot().nodeRunStatus).toBe("ready");
+    expect(fixture.snapshot().loopRunStatus).toBe("running");
+  });
+
+  it("stops repeated technical recovery when the infrastructure ceiling is reached", async () => {
+    const fixture = createFixture({
+      nodeRunStatus: "running",
+      subloopAttemptCount: 11,
+      subloopAttemptErrors: Array.from({ length: 11 }, (_, index) => ({
+        error: {
+          code: "worker_attempt_abandoned",
+          agentRunId: `agent_run_${index}`,
+        },
+      })),
+    });
+
+    await expect(recoverOrphanedGraphNode({
+      loopRunId: "loop_run_1",
+      agentRunId: "agent_run_1",
+      occurredAt: now,
+      correlationId: "loop:loop_run_1",
+      actor: { type: "system", id: "loop-recovery" },
+    }, fixture.dependencies)).resolves.toEqual({ recovered: true, nodeRunId: "node_run_1" });
+
+    expect(fixture.tx.loopRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: "failed",
+        statusReason: "subloop_attempt_limit_exceeded",
+      }),
     }));
   });
 
@@ -2398,6 +3718,89 @@ describe("graph loop runtime repositories", () => {
     expect(fixture.tx.orchestrationEvent.createMany).not.toHaveBeenCalled();
   });
 
+  it("accepts a late result from a technically abandoned attempt and routes once", async () => {
+    const fixture = createFixture({
+      agentRunStatus: "orphaned",
+      attemptStatus: "failed",
+      attemptError: { code: "worker_attempt_abandoned", agentRunId: "agent_run_1" },
+      nodeRunStatus: "ready",
+      nodeRunWaitingReason: "lease_recovery",
+      agentRunLeaseExpiresAt: new Date("2026-07-29T07:59:00.000Z"),
+    });
+    const input = {
+      ...authoritativeCompleteInput(),
+      commandId: "late_result_command_1",
+    };
+
+    await expect(completeLoopNode(input, fixture.dependencies)).resolves.toEqual({
+      completed: true,
+      duplicate: false,
+    });
+
+    // The abandoned Attempt becomes the authoritative result and the NodeRun
+    // leaves its lease-recovery wait so routing happens exactly once.
+    expect(fixture.tx.loopNodeAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "succeeded" }),
+    }));
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "succeeded" }),
+    }));
+    expect(fixture.tx.loopRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ transitionCount: 2 }),
+    }));
+    expect(fixture.tx.loopNodeRun.create).toHaveBeenCalledOnce();
+    expect(fixture.tx.agentWorker.updateMany).not.toHaveBeenCalled();
+
+    await expect(completeLoopNode(input, fixture.dependencies)).resolves.toEqual({
+      completed: false,
+      duplicate: true,
+    });
+    expect(fixture.tx.loopNodeRun.create).toHaveBeenCalledOnce();
+  });
+
+  it("isolates checklist state from prior Attempts on the same NodeRun", async () => {
+    const fixture = createFixture({
+      nodeRunStatus: "running",
+      nodeRunWaitingReason: "lease_recovery",
+      nodeAttemptCount: 4,
+    });
+    const checklistCreated = (binding: Record<string, unknown>, itemId: string, clientSequence: number) => ({
+      eventType: "loop.checklist.created",
+      payload: {
+        clientSequence,
+        payloadSummary: {
+          loopRunId: "loop_run_1",
+          loopNodeRunId: "node_run_1",
+          ...binding,
+          checklist: [{ id: itemId, title: itemId, status: "in_progress", evidenceRefs: [] }],
+        },
+      },
+    });
+    fixture.tx.orchestrationEvent.findMany.mockResolvedValueOnce([
+      checklistCreated({ loopNodeAttemptId: "attempt_previous", attemptNo: 3, leaseGeneration: 1 }, "old", 1),
+      checklistCreated({ loopNodeAttemptId: "attempt_1", attemptNo: 1, leaseGeneration: 2 }, "current", 2),
+    ]);
+
+    await expect(completeLoopNode({
+      ...authoritativeCompleteInput(),
+      commandId: "lease_recovery_current_attempt",
+    }, fixture.dependencies)).resolves.toEqual({
+      completed: true,
+      duplicate: false,
+    });
+    expect(fixture.snapshot()).toMatchObject({
+      agentRunStatus: "succeeded",
+      attemptStatus: "succeeded",
+      nodeRunStatus: "succeeded",
+    });
+    expect(fixture.events()).toHaveLength(2);
+    expect(fixture.events()).not.toContainEqual(expect.objectContaining({
+      payload: expect.objectContaining({
+        payloadSummary: expect.objectContaining({ loopNodeAttemptId: "attempt_previous" }),
+      }),
+    }));
+  });
+
   it("uses the AgentRun lease as the sole authority for local attempt completion", async () => {
     const fixture = createFixture({ attemptClaimToken: null, attemptLeaseExpiresAt: null });
     const { claimToken: _platformClaimToken, ...input } = completeInput();
@@ -2415,6 +3818,81 @@ describe("graph loop runtime repositories", () => {
         agentRunId: "agent_run_1",
       },
     }));
+  });
+
+  it("routes a non-routed failure while the Linux Worker lease is still valid", async () => {
+    const sessionId = "b".repeat(32);
+    const graph = {
+      ...runtimeGraph,
+      retryPolicy: { maxRetries: 0 },
+      nodes: runtimeGraph.nodes.map((node) => node.retryPolicy ? { ...node, retryPolicy: { maxRetries: 0 } } : node),
+    } satisfies LoopGraph;
+    const fixture = createFixture({
+      graph,
+      agentRunWorkerId: null,
+      linuxWorkerPoolSessionId: sessionId,
+      subloopAttemptCount: 2,
+    });
+
+    await expect(completeLoopNode({
+      ...authoritativeCompleteInput(),
+      agentRunId: "agent_run_1",
+      workerId: undefined,
+      linuxWorkerPoolSessionId: sessionId,
+      result: {
+        outcome: "failure",
+        output: { errorCode: "STALE_CHAPTER_EVIDENCE", message: "Rerun the current chapter audit." },
+        artifactRefs: [],
+        effectReceipts: [],
+        failure: {
+          status: "FAILED",
+          code: "STALE_CHAPTER_EVIDENCE",
+          summary: "Rerun the current chapter audit.",
+          evidence: [],
+          occurredAt: now.toISOString(),
+        },
+      },
+    } as never, fixture.dependencies)).resolves.toBeUndefined();
+
+    expect(fixture.tx.loopNodeAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: "blocked",
+        result: expect.objectContaining({ outcome: "failure" }),
+      }),
+    }));
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "waiting_intervention" }),
+    }));
+    expect(fixture.tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "failed" }),
+    }));
+  });
+
+  it.each(["success", "failure"] as const)("only releases the successor after a successful Worker sync receipt (%s)", async (outcome) => {
+    const sessionId = "b".repeat(32);
+    const graph: LoopGraph = {
+      ...runtimeGraph,
+      nodes: runtimeGraph.nodes.map((node) => node.key === "implement"
+        ? { key: node.key, label: "同步规则", type: "platform_action", executionTarget: "worker", action: "worker.git.sync", retryPolicy: { maxRetries: 0 } }
+        : node),
+    };
+    const fixture = createFixture({ graph, agentRunWorkerId: null, linuxWorkerPoolSessionId: sessionId, subloopAttemptCount: 2 });
+    expect(fixture.tx.loopNodeRun.create).not.toHaveBeenCalled();
+    await completeLoopNode({
+      ...authoritativeCompleteInput(), agentRunId: "agent_run_1", workerId: undefined,
+      linuxWorkerPoolSessionId: sessionId,
+      result: {
+        outcome, output: { action: "worker.git.sync" }, artifactRefs: [], effectReceipts: [],
+        ...(outcome === "failure" ? { failure: { status: "FAILED", code: "git_sync_conflict", summary: "规则同步失败", evidence: [], occurredAt: now.toISOString() } } : {}),
+      },
+    } as never, fixture.dependencies);
+    if (outcome === "success") {
+      expect(fixture.tx.loopNodeRun.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ nodeKey: "next", status: "ready" }) }));
+      expect(fixture.tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "succeeded" }) }));
+    } else {
+      expect(fixture.tx.loopNodeRun.create).not.toHaveBeenCalled();
+      expect(fixture.tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "failed" }) }));
+    }
   });
 
   it("completes a Linux Pool session lease without releasing Desktop Worker capacity", async () => {
@@ -2601,6 +4079,9 @@ describe("graph loop runtime repositories", () => {
           transitions: 2,
           repeats: 0,
           edgeTraversals: { "start-implement": 1, edge_next: 1 },
+          progressFingerprints: {
+            edge_next: expect.stringMatching(/^fingerprint:[a-f0-9]{64}$/u),
+          },
         },
       }),
     }));
@@ -2806,6 +4287,9 @@ describe("graph loop runtime repositories", () => {
           transitions: 2,
           repeats: 0,
           edgeTraversals: { "start-implement": 1, "decision:develop": 1 },
+          progressFingerprints: {
+            "decision:develop": expect.stringMatching(/^fingerprint:[a-f0-9]{64}$/u),
+          },
         },
       }),
     }));
@@ -3010,6 +4494,57 @@ describe("graph loop runtime repositories", () => {
         inputFingerprint: "input_fingerprint_1",
       }),
     });
+  });
+
+  it.each([true, false])("keeps transient retries after requirement pauses and schedules the next physical Attempt (enforced=%s)", async (enforced) => {
+    const fixture = createFixture({
+      currentAttemptNo: 4,
+      subloopAttemptErrors: [
+        { status: "cancelled", error: { code: "requirement_input" } },
+        { status: "cancelled", error: { code: "requirement_input" } },
+        { status: "cancelled", error: { code: "requirement_input" } },
+        { error: null },
+      ],
+      failureDecisionRollout: { shadowClassification: true, enforceFailureDecision: enforced, enforceMobileSourceIntervention: false },
+    });
+    await completeLoopNode({
+      ...authoritativeCompleteInput(), attemptNo: 4,
+      result: { outcome: "failure", output: { errorCode: "provider_timeout" }, artifactRefs: [], effectReceipts: [] },
+    }, fixture.dependencies);
+    expect(fixture.snapshot().nodeRunStatus).toBe("ready");
+    expect(fixture.tx.loopNodeAttempt.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ id: buildLoopNodeAttemptId("node_run_1", 5), attempt: 5, status: "scheduled" }),
+    });
+  });
+
+  it("opens intervention when actual failures exhaust the budget despite requirement pauses", async () => {
+    const fixture = createFixture({
+      currentAttemptNo: 4,
+      subloopAttemptErrors: [
+        { status: "cancelled", error: { code: "requirement_input" } },
+        { error: { errorCode: "provider_timeout" } },
+        { status: "cancelled", error: { code: "requirement_input" } },
+        { error: null },
+      ],
+    });
+    await completeLoopNode({
+      ...authoritativeCompleteInput(), attemptNo: 4,
+      result: { outcome: "failure", output: { errorCode: "provider_timeout" }, artifactRefs: [], effectReceipts: [] },
+    }, fixture.dependencies);
+    expect(fixture.snapshot().nodeRunStatus).toBe("waiting_intervention");
+    expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("does not forgive actual failures carrying the requirement_input output code (enforced=%s)", async (enforced) => {
+    const fixture = createFixture({ currentAttemptNo: 3, subloopAttemptErrors: [
+      { status: "failed", error: { code: "requirement_input", errorCode: "provider_timeout" } },
+      { status: "failed", error: { code: "requirement_input", errorCode: "provider_timeout" } },
+    ], failureDecisionRollout: { shadowClassification: true, enforceFailureDecision: enforced, enforceMobileSourceIntervention: false } });
+    await completeLoopNode({ ...authoritativeCompleteInput(), attemptNo: 3,
+      result: { outcome: "failure", output: { errorCode: "provider_timeout" }, artifactRefs: [], effectReceipts: [] },
+    }, fixture.dependencies);
+    expect(fixture.snapshot().nodeRunStatus).toBe(enforced ? "waiting_intervention" : "failed");
+    expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
   });
 
   it("records a proposed intervention in shadow mode while retaining the legacy retry", async () => {
@@ -3281,6 +4816,169 @@ describe("graph loop runtime repositories", () => {
     }));
   });
 
+  it("returns to the node a failed stage named even when the graph draws no feedback edge", async () => {
+    /*
+     * Production Loops describe the default forward path only. A stage that
+     * proves it worked on stale input must be able to send the Run back an
+     * arbitrary number of nodes without anyone enumerating feedback edges.
+     */
+    const graph = {
+      ...runtimeGraph,
+      retryPolicy: { maxRetries: 0 },
+      nodes: runtimeGraph.nodes.map((node) => node.retryPolicy ? { ...node, retryPolicy: { maxRetries: 0 } } : node),
+    } satisfies LoopGraph;
+    const fixture = createFixture({ graph, subloopAttemptCount: 2, currentNodeKey: "next" });
+
+    await completeLoopNode({
+      ...authoritativeCompleteInput(),
+      result: {
+        outcome: "failure",
+        output: { errorCode: "UPSTREAM_INPUT_STALE", message: "The plan predates the current manuscript." },
+        artifactRefs: [],
+        effectReceipts: [],
+        failure: {
+          status: "NEEDS_CLARIFICATION",
+          code: "UPSTREAM_INPUT_STALE",
+          summary: "The plan predates the current manuscript.",
+          suggestedRoute: "implement",
+          evidence: [],
+          occurredAt: now.toISOString(),
+        },
+      },
+    }, fixture.dependencies);
+
+    // The Run returns to the named node instead of waiting for a human.
+    expect(fixture.tx.loopNodeRun.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ nodeKey: "implement", status: "ready" }),
+    }));
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "failed" }),
+    }));
+    expect(fixture.tx.loopRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "running" }),
+    }));
+    expect(fixture.tx.workflowInteraction.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["implement", "Implement"])("routes an explicit stage return in shadow mode by key or unique label (%s)", async (suggestedRoute) => {
+    // This is the production shape: the broad classifier is still shadowed,
+    // but an AI-authored return is an optimization route, not a retry policy
+    // decision. It must not be downgraded to another attempt of the same node.
+    const graph = {
+      ...runtimeGraph,
+      retryPolicy: { maxRetries: 3 },
+      nodes: runtimeGraph.nodes.map((node) => node.retryPolicy ? { ...node, retryPolicy: { maxRetries: 3 } } : node),
+    } satisfies LoopGraph;
+    const fixture = createFixture({
+      graph,
+      subloopAttemptCount: 1,
+      currentNodeKey: "next",
+      failureDecisionRollout: {
+        shadowClassification: true,
+        enforceFailureDecision: false,
+        enforceMobileSourceIntervention: false,
+      },
+    });
+
+    await completeLoopNode({
+      ...authoritativeCompleteInput(),
+      commandId: "audit-revise-command",
+      result: {
+        outcome: "failure",
+        output: { errorCode: "AUDIT_REVISE", message: "The manuscript must be rewritten." },
+        artifactRefs: [],
+        effectReceipts: [],
+        failure: {
+          status: "FAILED",
+          code: "AUDIT_REVISE",
+          summary: "The manuscript must be rewritten.",
+          suggestedRoute,
+          evidence: [],
+          occurredAt: now.toISOString(),
+        },
+      },
+    }, fixture.dependencies);
+
+    expect(fixture.tx.loopNodeRun.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ nodeKey: "implement", status: "ready" }),
+    }));
+    expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
+    expect(fixture.tx.workflowInteraction.create).not.toHaveBeenCalled();
+    expect(fixture.tx.loopRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "running" }),
+    }));
+  });
+
+  it.each([
+    { name: "unique label", labels: ["WRITE_CHAPTER", "AUDIT_CHAPTER"], route: "WRITE_CHAPTER", target: "implement" },
+    { name: "duplicate label", labels: ["WRITE_CHAPTER", "WRITE_CHAPTER"], route: "WRITE_CHAPTER", target: null },
+    { name: "self label", labels: ["WRITE_CHAPTER", "AUDIT_CHAPTER"], route: "AUDIT_CHAPTER", target: null },
+    { name: "start label", labels: ["WRITE_CHAPTER", "AUDIT_CHAPTER"], route: "Start", target: null },
+    { name: "key before label", labels: ["WRITE_CHAPTER", "implement"], route: "implement", target: "implement" },
+  ])("resolves a failed stage's $name without repeating a valid upstream return", async ({ labels, route, target }) => {
+    const graph = {
+      ...runtimeGraph,
+      retryPolicy: { maxRetries: 0 },
+      nodes: runtimeGraph.nodes.map((node) => ({
+        ...node,
+        ...(node.key === "implement" ? { label: labels[0]! } : {}),
+        ...(node.key === "next" ? { label: labels[1]! } : {}),
+        ...(node.retryPolicy ? { retryPolicy: { maxRetries: 0 } } : {}),
+      })),
+    } satisfies LoopGraph;
+    const fixture = createFixture({ graph, subloopAttemptCount: 1, currentNodeKey: "next" });
+    await completeLoopNode({
+      ...authoritativeCompleteInput(),
+      result: {
+        outcome: "failure", output: { errorCode: "AUDIT_REVISE", message: "正文需要重写" },
+        artifactRefs: [], effectReceipts: [],
+        failure: { status: "FAILED", code: "AUDIT_REVISE", summary: "正文需要重写",
+          suggestedRoute: route, evidence: [], occurredAt: now.toISOString() },
+      },
+    }, fixture.dependencies);
+    if (target) {
+      expect(fixture.tx.loopNodeRun.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ nodeKey: target, status: "ready" }),
+      }));
+      expect(fixture.tx.workflowInteraction.create).not.toHaveBeenCalled();
+    } else {
+      expect(fixture.tx.loopNodeRun.create).not.toHaveBeenCalled();
+    }
+    expect(fixture.tx.loopNodeAttempt.create).not.toHaveBeenCalled();
+  });
+
+  it("still opens a human intervention when a failed stage names a node outside the graph", async () => {
+    const graph = {
+      ...runtimeGraph,
+      retryPolicy: { maxRetries: 0 },
+      nodes: runtimeGraph.nodes.map((node) => node.retryPolicy ? { ...node, retryPolicy: { maxRetries: 0 } } : node),
+    } satisfies LoopGraph;
+    const fixture = createFixture({ graph, subloopAttemptCount: 2, currentNodeKey: "next" });
+
+    await completeLoopNode({
+      ...authoritativeCompleteInput(),
+      result: {
+        outcome: "failure",
+        output: { errorCode: "UPSTREAM_INPUT_STALE", message: "Unknown target." },
+        artifactRefs: [],
+        effectReceipts: [],
+        failure: {
+          status: "NEEDS_CLARIFICATION",
+          code: "UPSTREAM_INPUT_STALE",
+          summary: "Unknown target.",
+          suggestedRoute: "node_that_does_not_exist",
+          evidence: [],
+          occurredAt: now.toISOString(),
+        },
+      },
+    }, fixture.dependencies);
+
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "waiting_intervention" }),
+    }));
+    expect(fixture.tx.loopNodeRun.create).not.toHaveBeenCalled();
+  });
+
   it("rejects a Run when the binding changed after its trigger snapshot was read", async () => {
     const fixture = createFixture({
       bindingState: {
@@ -3427,6 +5125,9 @@ describe("graph loop runtime repositories", () => {
           transitions: 4,
           repeats: 1,
           edgeTraversals: { "start-implement": 1, edge_feedback: 1, edge_next: 2 },
+          progressFingerprints: {
+            edge_next: expect.stringMatching(/^fingerprint:[a-f0-9]{64}$/u),
+          },
         },
       }),
     }));
@@ -4942,7 +6643,7 @@ function effectResolutionInput(effectKey: string, overrides: Partial<{
 }
 
 function createConfigurationGateFixture(input: {
-  nodeStatus?: "ready" | "waiting_configuration";
+  nodeStatus?: "ready" | "running" | "waiting_configuration";
   runStatus?: "running" | "waiting";
   nodeVersion?: number;
   waitingReason?: string | null;
@@ -5009,8 +6710,9 @@ function createFixture(input: {
   existingTriggerRun?: { id: string; engineKind: string };
   attemptClaimToken?: string | null;
   attemptLeaseExpiresAt?: Date | null;
-  attemptStatus?: "running" | "waiting";
+  attemptStatus?: "running" | "waiting" | "waiting_tui_interaction";
   attemptCheckpoint?: unknown;
+  attemptError?: unknown;
   nodeRunUpdateCount?: number;
   nodeAttemptCount?: number;
   runUpdateCount?: number;
@@ -5025,10 +6727,25 @@ function createFixture(input: {
   graph?: LoopGraph | LoopGraphV2;
   targetMaxActivationNo?: number | null;
   effectNodeLoopRunId?: string;
-  nodeRunStatus?: "ready" | "running" | "waiting_input";
+  nodeRunStatus?: "ready" | "running" | "waiting_input" | "waiting_tui_interaction";
+  nodeRunWaitingReason?: string | null;
   runStatus?: "running" | "waiting";
+  runStatusReason?: string | null;
+  workerPoolSessionState?: { id: string; processEpoch: string | null } | null;
+  inFlightRuns?: Array<{
+    id: string;
+    loopRunId: string | null;
+    loopNodeRunId: string | null;
+    status: string;
+  }>;
+  agentRunExitReason?: string | null;
+  interactionPolicySnapshot?: Record<string, unknown>;
+  interactionAttemptKey?: string;
+  agentRunStatus?: string;
   serverNow?: Date;
+  currentAttemptNo?: number;
   subloopAttemptCount?: number;
+  subloopAttemptErrors?: unknown[];
   scheduledAttempt?: {
     id: string;
     attempt: number;
@@ -5082,19 +6799,48 @@ function createFixture(input: {
     edgeTraversals: { "start-implement": 1 },
   };
   const persisted = {
-    agentRunStatus: "running",
+    agentRunStatus: input.agentRunStatus ?? "running",
     agentRunLeaseGeneration: 2,
     agentRunLastEventSequence: 0,
     attemptStatus: input.attemptStatus ?? "running",
     attemptCheckpoint: input.attemptCheckpoint ?? null,
+    attemptError: input.attemptError ?? null,
     executionPhase: null as Record<string, unknown> | null,
     nodeRunStatus: input.nodeRunStatus ?? "running",
     loopRunStatus: input.runStatus ?? "running",
+    loopRunStatusReason: input.runStatusReason ?? null,
     orchestrationEventCount: 0,
   };
-  const orchestrationEvents = new Map<string, { id: string; payload: unknown }>();
+  const interactionState: {
+    id: string;
+    loopNodeRunId: string;
+    loopRunId: string;
+    kind: string;
+    status: string;
+    version: number;
+    attemptKey: string;
+    policySnapshot: Record<string, unknown>;
+  } = {
+    id: "interaction_1",
+    loopNodeRunId: "node_run_1",
+    loopRunId: "loop_run_1",
+    kind: "tui_page_interaction",
+    status: "open",
+    version: 1,
+    attemptKey: input.interactionAttemptKey ?? "3".repeat(32),
+    policySnapshot: input.interactionPolicySnapshot
+      ?? { submissionStatus: "pending_delivery", submissionId: "submission_1" },
+  };
+  const orchestrationEvents = new Map<string, {
+    id: string;
+    eventType?: string;
+    commandId?: string;
+    aggregateId?: string;
+    payload?: unknown;
+  }>();
   const effects = new Map<string, Record<string, unknown>>();
   let outboxCount = 0;
+  const outboxIds = new Set<string>();
   let failNextOutbox = false;
   const tx = {
     agentWorker: {
@@ -5119,11 +6865,19 @@ function createFixture(input: {
     projectScheduledTaskRun: {
       findUnique: vi.fn().mockResolvedValue(input.scheduledTaskPreparationRunState ?? null),
     },
+    workerPoolSession: {
+      findUnique: vi.fn().mockResolvedValue(input.workerPoolSessionState ?? null),
+    },
     loopRun: {
       create: vi.fn().mockResolvedValue({}),
-      updateMany: vi.fn().mockImplementation(async (args: { data?: { status?: string } }) => {
+      updateMany: vi.fn().mockImplementation(async (args: {
+        data?: { status?: string; statusReason?: string | null };
+      }) => {
         const count = input.runUpdateCount ?? 1;
         if (count === 1 && args.data?.status) persisted.loopRunStatus = args.data.status;
+        if (count === 1 && args.data && "statusReason" in args.data) {
+          persisted.loopRunStatusReason = args.data.statusReason ?? null;
+        }
         return { count };
       }),
       findUnique: vi.fn().mockImplementation(async (args: { where?: { id?: string } }) => (
@@ -5176,6 +6930,7 @@ function createFixture(input: {
         activationNo: 1,
         status: input.nodeRunStatus ?? "ready",
         version: 1,
+        waitingReason: input.nodeRunWaitingReason ?? null,
         attemptCount: input.nodeAttemptCount ?? 0,
         inputSnapshot: { task: "implement" },
         loopRun: { id: "loop_run_1", projectId: "project_1", taskId: null, status: persisted.loopRunStatus },
@@ -5192,6 +6947,8 @@ function createFixture(input: {
     loopNodeAttempt: {
       create: vi.fn().mockResolvedValue({}),
       count: vi.fn().mockResolvedValue(input.subloopAttemptCount ?? 1),
+      findMany: vi.fn().mockResolvedValue(input.subloopAttemptErrors
+        ?? Array.from({ length: input.subloopAttemptCount ?? 1 }, () => ({ error: null }))),
       findUnique: vi.fn().mockImplementation(async (args: { where?: { id?: string; loopNodeRunId_attempt?: unknown } }) => {
         if (args.where?.loopNodeRunId_attempt) {
           return input.scheduledAttempt === undefined
@@ -5206,12 +6963,13 @@ function createFixture(input: {
         return {
           id: "attempt_1",
           loopNodeRunId: "node_run_1",
-          attempt: 1,
+          attempt: input.currentAttemptNo ?? 1,
           executorType: input.attemptExecutorType ?? "local",
           inputFingerprint: "input_fingerprint_1",
           version: 1,
           status: persisted.attemptStatus,
           checkpoint: persisted.attemptCheckpoint,
+          error: persisted.attemptError ?? null,
           executionPhase: persisted.executionPhase?.phase ?? null,
           executionPhaseStatus: persisted.executionPhase?.status ?? null,
           executionPhaseStartedAt: persisted.executionPhase?.startedAt ?? null,
@@ -5230,8 +6988,16 @@ function createFixture(input: {
             activationNo: 1,
             version: 4,
             status: persisted.nodeRunStatus,
+            waitingReason: input.nodeRunWaitingReason ?? null,
             inputSnapshot: { task: "implement" },
-            loopRun: { id: "loop_run_1", projectId: "project_1", taskId: null, status: persisted.loopRunStatus },
+            loopRun: {
+              id: "loop_run_1",
+              projectId: "project_1",
+              taskId: null,
+              engineKind: "graph_v1",
+              status: persisted.loopRunStatus,
+              statusReason: persisted.loopRunStatusReason,
+            },
           },
         };
       }),
@@ -5274,8 +7040,19 @@ function createFixture(input: {
       }),
     },
     workflowInteraction: {
-      findUnique: vi.fn().mockResolvedValue(null),
+      findUnique: vi.fn(async ({ where }: { where: { id?: string } }) => (
+        where.id === interactionState.id ? { ...interactionState } : null
+      )),
       create: vi.fn().mockResolvedValue({}),
+      updateMany: vi.fn().mockImplementation(async (args: {
+        where?: { id?: string; status?: string };
+        data?: Record<string, unknown>;
+      }) => {
+        if (args.where?.id !== undefined && args.where.id !== interactionState.id) return { count: 0 };
+        if (args.where?.status !== undefined && args.where.status !== interactionState.status) return { count: 0 };
+        Object.assign(interactionState, args.data ?? {});
+        return { count: 1 };
+      }),
     },
     notificationIntent: {
       findUnique: vi.fn().mockResolvedValue(null),
@@ -5283,12 +7060,52 @@ function createFixture(input: {
     },
     agentRun: {
       create: vi.fn().mockResolvedValue({}),
-      findUnique: vi.fn().mockImplementation(async (args: { select?: { taskId?: boolean } }) => (
-        args.select?.taskId
+      findMany: vi.fn().mockResolvedValue(input.inFlightRuns ?? []),
+      findUnique: vi.fn().mockImplementation(async (args: { select?: Record<string, unknown> }) => (
+        args.select?.loopNodeAttempt
+          ? {
+              id: "agent_run_1",
+              status: persisted.agentRunStatus,
+              attempt: input.currentAttemptNo ?? 1,
+              loopRunId: "loop_run_1",
+              loopNodeRunId: "node_run_1",
+              leaseGeneration: persisted.agentRunLeaseGeneration,
+              leaseExpiresAt: input.agentRunLeaseExpiresAt ?? new Date("2026-07-29T08:10:00.000Z"),
+              linuxWorkerPoolSessionId: input.linuxWorkerPoolSessionId ?? null,
+              loopNodeAttempt: { id: "attempt_1", status: persisted.attemptStatus, version: 1 },
+              loopNodeRun: {
+                id: "node_run_1",
+                status: persisted.nodeRunStatus,
+                version: 4,
+                waitingReason: persisted.nodeRunStatus === "waiting_tui_interaction"
+                  ? "tui_page_interaction:interaction_1"
+                  : null,
+                loopRun: {
+                  id: "loop_run_1",
+                  status: persisted.loopRunStatus,
+                  version: 7,
+                  projectionVersion: 3,
+                },
+              },
+            }
+          : args.select?.linuxWorkerPoolSessionId && !args.select?.taskId
+          ? {
+              id: "agent_run_1",
+              status: persisted.agentRunStatus,
+              attempt: input.currentAttemptNo ?? 1,
+              loopRunId: "loop_run_1",
+              loopNodeRunId: "node_run_1",
+              linuxWorkerPoolSessionId: input.linuxWorkerPoolSessionId ?? null,
+              leaseGeneration: persisted.agentRunLeaseGeneration,
+              leaseExpiresAt: input.agentRunLeaseExpiresAt === null
+                ? null
+                : input.agentRunLeaseExpiresAt ?? new Date("2026-07-29T08:10:00.000Z"),
+            }
+          : args.select?.taskId
           ? {
               id: "agent_run_1",
               taskId: null,
-              attempt: 1,
+              attempt: input.currentAttemptNo ?? 1,
               workerId: input.agentRunWorkerId === undefined ? "worker_1" : input.agentRunWorkerId,
               linuxWorkerPoolSessionId: input.linuxWorkerPoolSessionId ?? null,
               leaseGeneration: persisted.agentRunLeaseGeneration,
@@ -5300,11 +7117,13 @@ function createFixture(input: {
           : {
               id: "agent_run_1",
               status: "orphaned",
+              exitReason: input.agentRunExitReason ?? null,
               loopRunId: "loop_run_1",
               loopNodeRunId: "node_run_1",
               loopRun: {
                 engineKind: "graph_v1",
                 status: persisted.loopRunStatus,
+                statusReason: persisted.loopRunStatusReason,
                 version: 7,
                 projectionVersion: 3,
               },
@@ -5383,6 +7202,14 @@ function createFixture(input: {
         outboxCount += data.length;
         return { count: data.length };
       }),
+      upsert: vi.fn().mockImplementation(async (args: { where: { id: string } }) => {
+        const existed = outboxIds.has(args.where.id);
+        if (!existed) {
+          outboxIds.add(args.where.id);
+          outboxCount += 1;
+        }
+        return args;
+      }),
     },
   };
   const db = {
@@ -5395,6 +7222,7 @@ function createFixture(input: {
       const eventsBefore = new Map(orchestrationEvents);
       const effectsBefore = new Map(effects);
       const outboxCountBefore = outboxCount;
+      const outboxIdsBefore = new Set(outboxIds);
       try {
         return await callback(tx);
       } catch (error) {
@@ -5404,6 +7232,8 @@ function createFixture(input: {
         effects.clear();
         for (const [key, effect] of effectsBefore) effects.set(key, effect);
         outboxCount = outboxCountBefore;
+        outboxIds.clear();
+        for (const id of outboxIdsBefore) outboxIds.add(id);
         throw error;
       }
     }),
@@ -5424,6 +7254,7 @@ function createFixture(input: {
     },
     recordFailureDecision,
     acceptedEventCount: () => orchestrationEvents.size,
+    events: () => [...orchestrationEvents.values()],
     takeOverAgentRunLease: () => {
       persisted.agentRunLeaseGeneration += 1;
     },
@@ -5547,6 +7378,7 @@ function createForeignKeyBoundary() {
         },
         loopNodeAttempt: {
           count: async () => 0,
+          findMany: async () => [],
           findUnique: async ({ where }: { where: { loopNodeRunId_attempt?: unknown } }) => (
             where.loopNodeRunId_attempt ? null : null
           ),

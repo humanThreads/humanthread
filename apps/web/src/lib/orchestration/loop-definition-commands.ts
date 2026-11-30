@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isAgentProvider, type AgentProvider } from "@humanthread/shared";
 import {
   activateLoopVersion,
   archiveLoopDefinition,
@@ -318,7 +319,7 @@ export async function upsertLoopBindingCommand(input: {
   notificationPolicy: Record<string, unknown>;
   automationGrantIds: string[];
   allowedAgentProfileIds: string[];
-  allowedProviders: Array<"codex" | "claude">;
+  allowedProviders: AgentProvider[];
   workerStageConfigurations?: Record<string, unknown>;
   bindingRole?: "task_development" | "milestone_release";
 }, dependencies: LoopDefinitionCommandDependencies = defaultDependencies) {
@@ -339,7 +340,7 @@ export async function upsertLoopBindingCommand(input: {
   if (versionRequiresLocalAgent(definition, input.activeVersionId) && !hasLinuxWorkerConfiguration && (!profileIds.length || !providers.length)) {
     throw validationError("Local Agent nodes require an Agent Profile and Provider");
   }
-  if (providers.some((provider) => provider !== "codex")) {
+  if (providers.some((provider) => !isAgentProvider(provider))) {
     throw validationError("Selected Provider has no registered executable adapter");
   }
   const profiles = await dependencies.listAgentProfiles({ ids: profileIds });
@@ -348,7 +349,7 @@ export async function upsertLoopBindingCommand(input: {
     if (profile.spaceId !== project.spaceId || profile.status !== "active") {
       throw validationError("Agent Profile is inactive or belongs to another Space");
     }
-    if (!providers.includes(profile.provider as "codex" | "claude")) {
+    if (!isAgentProvider(profile.provider) || !providers.includes(profile.provider)) {
       throw validationError("Agent Profile Provider is not allowed by the binding");
     }
   }
@@ -403,6 +404,7 @@ export async function upsertProjectWorkerResourceCommand(input: {
   commandId: string;
   expectedVersion: number;
   workerPoolId: string;
+  resourcePolicy: unknown;
   workerRepositoryUrl: string;
   workerBranchPolicy: { allowedBranches: string[] };
   workerImageRepository?: string;
@@ -426,6 +428,7 @@ export async function upsertProjectWorkerResourceCommand(input: {
     }),
     projectId: input.projectId,
     workerPoolId: input.workerPoolId,
+    resourcePolicy: input.resourcePolicy,
     workerRepositoryUrl: input.workerRepositoryUrl,
     workerBranchPolicy: input.workerBranchPolicy,
     ...(input.workerImageRepository === undefined ? {} : { workerImageRepository: input.workerImageRepository }),

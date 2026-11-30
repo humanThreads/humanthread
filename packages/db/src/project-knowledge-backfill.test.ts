@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { backfillProjectKnowledge } from "./project-knowledge-backfill";
 
-const PROJECT_ID = "project_1";
+const PROJECT_ID = "project_60e2f955-61a1-40ab-9d60-b8c22e933c77";
 const DIGEST = "a".repeat(32);
 
 describe("project knowledge backfill", () => {
@@ -24,7 +24,7 @@ describe("project knowledge backfill", () => {
     const result = await backfillProjectKnowledge({ projectId: PROJECT_ID, actorUserId: "user_1" }, {
       initialize,
       createGenerationTask,
-      loadProject: async () => ({ id: PROJECT_ID, name: "示例项目", objective: "巡检", createdAt: new Date("2026-09-20T16:07:21.446Z") }),
+      loadProject: async () => ({ id: PROJECT_ID, name: "万载景泰", objective: "巡检", createdAt: new Date("2026-09-20T16:07:21.446Z") }),
     });
 
     expect(result).toMatchObject({
@@ -56,7 +56,7 @@ describe("project knowledge backfill", () => {
         mode: "project_initialization" as const,
         duplicate: true,
       })),
-      loadProject: async () => ({ id: PROJECT_ID, name: "示例项目", objective: null, createdAt: new Date("2026-09-20T16:07:21.446Z") }),
+      loadProject: async () => ({ id: PROJECT_ID, name: "万载景泰", objective: null, createdAt: new Date("2026-09-20T16:07:21.446Z") }),
     };
 
     await backfillProjectKnowledge({ projectId: PROJECT_ID, actorUserId: "user_1" }, dependencies);
@@ -86,7 +86,7 @@ describe("project knowledge backfill", () => {
         created: false,
       })),
       createGenerationTask,
-      loadProject: async () => ({ id: PROJECT_ID, name: "示例项目", objective: null, createdAt: new Date("2026-09-20T16:07:21.446Z") }),
+      loadProject: async () => ({ id: PROJECT_ID, name: "万载景泰", objective: null, createdAt: new Date("2026-09-20T16:07:21.446Z") }),
       loadExistingJob: async () => ({
         jobId: "d".repeat(32),
         taskId: "e".repeat(32),
@@ -114,7 +114,7 @@ describe("project knowledge backfill", () => {
         created: true,
       })),
       createGenerationTask,
-      loadProject: async () => ({ id: PROJECT_ID, name: "示例项目", objective: null, createdAt: new Date("2026-09-20T16:07:21.446Z") }),
+      loadProject: async () => ({ id: PROJECT_ID, name: "万载景泰", objective: null, createdAt: new Date("2026-09-20T16:07:21.446Z") }),
       loadExistingJob: async () => null,
     });
 

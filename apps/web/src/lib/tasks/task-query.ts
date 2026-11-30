@@ -4,7 +4,7 @@ import type { TaskStatusCategory } from "@humanthread/orchestration-core";
 export type TaskCollectionView = "list" | "board" | "calendar";
 export type TaskGroup = "status" | "assignee" | "priority" | "project";
 export type TaskSort = "updated_desc" | "due_asc" | "priority_desc" | "created_desc";
-export type TaskRelation = TaskRelationFilter | "all" | "blocked" | "completed" | "archived";
+export type TaskRelation = TaskRelationFilter | "all" | "in_review" | "blocked" | "completed" | "archived";
 
 export interface ParsedTaskQuery {
   spaceKey: string;
@@ -40,6 +40,7 @@ const RELATIONS = new Set<TaskRelation>([
   "participating",
   "following",
   "overdue",
+  "in_review",
   "blocked",
   "completed",
   "archived",

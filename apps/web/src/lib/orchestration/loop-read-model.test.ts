@@ -3,6 +3,7 @@ import {
   readLoopEventsAfterCursor,
   readLoopRunProjection,
 } from "./loop-read-model";
+import { projectResourcePolicyDigest } from "@humanthread/shared";
 
 const graph = {
   schemaVersion: 1 as const,
@@ -105,6 +106,151 @@ function dependencies() {
 }
 
 describe("Loop run read model", () => {
+  it("projects the frozen authorization summary and stable repair DTO", async () => {
+    const deps = dependencies();
+    const resourcePolicy = {
+      schemaVersion: 1,
+      allowedWorkerPoolIds: ["a".repeat(32)],
+      allowedPackageVersions: [],
+      limits: {
+        maxConcurrency: 2,
+        maxCpu: 8,
+        maxMemoryMb: 16_384,
+        maxGpu: 1,
+        maxDiskMb: 102_400,
+        maxDurationMs: 3_600_000,
+        maxCostUsd: 10,
+      },
+      network: { mode: "allowlisted", targets: [{ host: "git.internal", port: 443, protocol: "https" }] },
+      dataBoundaries: {
+        allowedAssetKinds: ["video", "text"],
+        desktopCrossProjectRead: false as const,
+        allowedSecretScopes: ["project"],
+      },
+      approval: { requiredForNewPermissions: true, requiredForProduction: true },
+    };
+    deps.loadRun.mockResolvedValue({
+      ...run,
+      status: "waiting",
+      bindingSnapshot: {
+        workerExecution: {
+          workerPoolId: "a".repeat(32),
+          resourcePolicy,
+        },
+      },
+      executionSnapshot: {
+        target: {
+          type: "linux_worker_pool",
+          poolDisplayName: "视频渲染池",
+          pool: {
+            id: "a".repeat(32),
+            ownerType: "company",
+            displayName: "视频渲染池",
+            status: "active",
+            health: "degraded",
+            maxConcurrentRuns: 8,
+            currentRuns: 3,
+            capacity: 12,
+          },
+        },
+        resourcePolicyVersion: projectResourcePolicyDigest(resourcePolicy),
+      },
+      nodeRuns: [{
+        ...run.nodeRuns[1],
+        status: "waiting_configuration",
+        waitingReason: "data_boundary_violation",
+        readinessEvidence: {
+          configurationVersion: projectResourcePolicyDigest(resourcePolicy),
+          credentials: { password: "must-not-leak" },
+          connection: "postgresql://user:password@database.internal/app",
+        },
+      }],
+    });
+
+    const result = await readLoopRunProjection({ userId: "user_1", loopRunId: "loop_run_1" }, deps);
+
+    expect(result.run.resourceAuthorization).toEqual({
+      resourcePolicyVersion: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u),
+      resourcePolicy: {
+        schemaVersion: 1,
+        digest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u),
+        workerPoolCount: 1,
+        limits: resourcePolicy.limits,
+        networkMode: "allowlisted",
+        assetKinds: ["text", "video"],
+        secretScopes: ["project"],
+        approval: resourcePolicy.approval,
+      },
+      workerPool: {
+        id: "a".repeat(32),
+        ownerType: "company",
+        displayName: "视频渲染池",
+        status: "active",
+        health: "degraded",
+        capacity: { maxConcurrentRuns: 8, currentRuns: 3, availableRuns: 12 },
+      },
+    });
+    expect(result.nodes.find((node) => node.nodeKey === "write")).toMatchObject({
+      status: "waiting_configuration",
+      waitingReason: "data_boundary_violation",
+      configurationWait: {
+        code: "resource_policy_invalid",
+        waitingReason: "resource_policy_invalid",
+        repairAction: "通过执行网关核对项目执行资源后重试",
+        configurationVersion: projectResourcePolicyDigest(resourcePolicy),
+        repairRoute: "/projects/project_1/settings?tab=overview",
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("must-not-leak");
+    expect(JSON.stringify(result)).not.toContain("postgresql://");
+  });
+
+  it("marks a stale projected configuration wait as needing policy repair", async () => {
+    const deps = dependencies();
+    deps.loadRun.mockResolvedValue({
+      ...run,
+      status: "waiting",
+      bindingSnapshot: {
+        workerExecution: {
+          workerPoolId: "a".repeat(32),
+          resourcePolicy: {
+            schemaVersion: 1,
+            allowedWorkerPoolIds: ["a".repeat(32)],
+            allowedPackageVersions: [],
+            limits: {
+              maxConcurrency: 1,
+              maxCpu: 8,
+              maxMemoryMb: 16_384,
+              maxGpu: 0,
+              maxDurationMs: 3_600_000,
+              maxCostUsd: 10,
+            },
+            network: { mode: "none", targets: [] },
+            dataBoundaries: {
+              allowedAssetKinds: ["text"],
+              desktopCrossProjectRead: false as const,
+              allowedSecretScopes: ["project"],
+            },
+            approval: { requiredForNewPermissions: true, requiredForProduction: true },
+          },
+        },
+      },
+      nodeRuns: [{
+        ...run.nodeRuns[1],
+        status: "waiting_configuration",
+        waitingReason: "worker_pool_not_allowed",
+        readinessEvidence: { configurationVersion: "policy:sha256:stale" },
+      }],
+    });
+
+    const result = await readLoopRunProjection({ userId: "user_1", loopRunId: "loop_run_1" }, deps);
+
+    expect(result.nodes.find((node) => node.nodeKey === "write")?.configurationWait).toMatchObject({
+      code: "resource_policy_invalid",
+      configurationVersion: "policy:sha256:stale",
+    });
+  });
+
   it("normalizes an encoded route id before loading the persisted LoopRun", async () => {
     const deps = dependencies();
 
@@ -138,7 +284,7 @@ describe("Loop run read model", () => {
       pendingApprovals: [],
       nodes: [
         { nodeKey: "start", label: "Start", type: "start", status: "succeeded", currentNodeRunId: "node_start_1", attemptNo: 1, waitingReason: null, attempts: [{ attemptId: "loop_attempt_start_1", attempt: 1, status: "succeeded", executorType: "platform", startedAt: "2026-07-30T06:00:00.000Z", finishedAt: "2026-07-30T06:00:30.000Z", result: { ok: true }, error: null, executionPhase: null }] },
-        { nodeKey: "write", label: "Write", type: "platform_action", status: "running", currentNodeRunId: "node_write_1", attemptNo: 1, waitingReason: null, attempts: [{ attemptId: "loop_attempt_write_1", attempt: 1, status: "running", executorType: "platform", startedAt: "2026-07-30T06:01:00.000Z", finishedAt: null, result: null, error: null, executionPhase: null }] },
+        { nodeKey: "write", label: "Write", type: "platform_action", executionTarget: "platform", status: "running", currentNodeRunId: "node_write_1", attemptNo: 1, waitingReason: null, attempts: [{ attemptId: "loop_attempt_write_1", attempt: 1, status: "running", executorType: "platform", startedAt: "2026-07-30T06:01:00.000Z", finishedAt: null, result: null, error: null, executionPhase: null }] },
         { nodeKey: "end", label: "End", type: "end", status: "pending", currentNodeRunId: null, attemptNo: 0, waitingReason: null, attempts: [] },
       ],
       edges: [
@@ -205,7 +351,7 @@ describe("Loop run read model", () => {
         target: {
           type: "linux_worker_pool",
           workerPoolId: "a".repeat(32),
-          poolDisplayName: "default-pool",
+          poolDisplayName: "yunmeng",
         },
       },
       nodeRuns: [{
@@ -222,7 +368,7 @@ describe("Loop run read model", () => {
     expect(projection.nodes.find((node) => node.nodeKey === "write")?.attempts).toEqual([
       expect.objectContaining({
         executionTarget: "linux_worker_pool",
-        workerPoolDisplayName: "default-pool",
+        workerPoolDisplayName: "yunmeng",
       }),
     ]);
   });
@@ -269,6 +415,44 @@ describe("Loop run read model", () => {
 
     expect(projection.nodes.flatMap((node) => node.attempts).map((attempt) => attempt.executionPhase))
       .toEqual([null, null]);
+  });
+
+  it("projects only the plugin wait wake time and never ticket material", async () => {
+    const deps = dependencies();
+    deps.loadRun.mockResolvedValue({
+      ...run,
+      status: "waiting",
+      statusReason: "plugin_wait",
+      nodeRuns: [{
+        ...run.nodeRuns[1],
+        status: "waiting_input",
+        waitingReason: "plugin_wait",
+        attempts: [{
+          ...run.nodeRuns[1]!.attempts[0]!,
+          status: "waiting",
+          checkpoint: {
+            waitingReason: "plugin_wait",
+            wakeAt: "2026-07-30T06:05:00.000Z",
+            reason: "human_review_required",
+            state: { privateStep: 3 },
+            resumeTokenEncrypted: "encrypted-ticket",
+            resumeTokenHash: "a".repeat(64),
+          },
+        }],
+      }],
+    });
+
+    const projection = await readLoopRunProjection({ userId: "user_1", loopRunId: "loop_run_1" }, deps);
+    const node = projection.nodes.find((candidate) => candidate.nodeKey === "write");
+    expect(node).toMatchObject({
+      status: "waiting_input",
+      waitingReason: "plugin_wait",
+      wakeAt: "2026-07-30T06:05:00.000Z",
+    });
+    const serialized = JSON.stringify(projection);
+    expect(serialized).not.toContain("encrypted-ticket");
+    expect(serialized).not.toContain("resumeTokenHash");
+    expect(serialized).not.toContain("privateStep");
   });
 
   it("projects only active pending approvals from the loaded Run", async () => {

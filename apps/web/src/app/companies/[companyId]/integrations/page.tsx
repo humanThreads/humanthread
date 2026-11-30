@@ -42,11 +42,11 @@ export default async function CompanyIntegrationsPage({ params }: CompanyIntegra
         {...getWorkbenchShellLoginProps(session)}
       >
         <SettingsLayout activeKey="companies" context={settingsContext}>
-          <div className="mx-auto max-w-3xl">
+          <>
             <SettingsSection title="访问受限">
               <EmptyState title="无权管理公司集成" description="请联系该公司的 owner 或 admin。" />
             </SettingsSection>
-          </div>
+          </>
         </SettingsLayout>
       </WorkbenchShell>
     );
@@ -65,11 +65,11 @@ export default async function CompanyIntegrationsPage({ params }: CompanyIntegra
       {...getWorkbenchShellLoginProps(session)}
     >
       <CompanySettingsLayout activeKey="integrations" context={context} companies={settingsContext.companies}>
-        <div className="mx-auto max-w-4xl">
+        <>
           <SettingsSection title="邮件集成" description="配置公司通知邮件使用的服务器。密码只写入，不会从页面回显。">
             <CompanyMailForm companyId={companyId} initial={integration} />
           </SettingsSection>
-        </div>
+        </>
       </CompanySettingsLayout>
     </WorkbenchShell>
   );

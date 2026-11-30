@@ -77,6 +77,44 @@ describe("loop graph validation and routing", () => {
     expect(validateLoopGraph(invalidGraph)).toEqual(expect.objectContaining({ ok: false }));
   });
 
+  it("accepts only a frozen Worker extension action", () => {
+    const graph: LoopGraph = {
+      ...feedbackGraph,
+      nodes: feedbackGraph.nodes.map((node) => node.key === "work" ? {
+        key: "work",
+        label: "Trim video",
+        type: "extension_action",
+        executionTarget: "worker",
+        packageId: "io.humanthread.examples.video-trim",
+        packageVersion: "0.1.0",
+        packageDigest: `sha256:${"a".repeat(64)}`,
+        nodeType: "io.humanthread.examples.video.trim@1",
+        projectGrantId: "b".repeat(32),
+        inputSchema: {},
+        outputSchema: {},
+      } : node),
+    };
+
+    expect(validateLoopGraph(graph)).toEqual({ ok: true, maxTransitions: 9 });
+    expect(validateLoopGraph({
+      ...graph,
+      nodes: graph.nodes.map((node) => node.key === "work" ? { ...node, projectGrantId: "not-a-project-grant" } : node),
+    } as LoopGraph)).toEqual(expect.objectContaining({ ok: false }));
+    expect(validateLoopGraph({
+      ...graph,
+      nodes: graph.nodes.map((node) => node.key === "work" ? { ...node, packageDigest: "sha256:not-a-digest" } : node),
+    } as LoopGraph)).toEqual(expect.objectContaining({ ok: false }));
+  });
+
+  it.each(["platform", "either", "worker"] as const)("requires the catalog execution target for Worker Git sync (%s)", (executionTarget) => {
+    const graph: LoopGraph = { ...feedbackGraph, nodes: feedbackGraph.nodes.map((node) => node.key === "work"
+      ? { key: node.key, label: "同步", type: "platform_action", action: "worker.git.sync", executionTarget }
+      : node) };
+    expect(validateLoopGraph(graph)).toEqual(executionTarget === "worker"
+      ? { ok: true, maxTransitions: 9 }
+      : { ok: false, errors: expect.arrayContaining([expect.stringMatching(/worker.git.sync.*worker/)]) });
+  });
+
   it("rejects graph and node schemas that cannot be compiled as JSON Schema", () => {
     const invalidGraph = structuredClone(feedbackGraph) as LoopGraph;
     invalidGraph.inputSchema = { type: "not-a-json-schema-type" };
@@ -153,6 +191,46 @@ describe("loop graph validation and routing", () => {
       })),
       limits: { maxStages: 64, maxRepeatCount: 20 },
     })).toBe(1_024);
+  });
+
+  it("rejects condition nodes without an expression before execution", () => {
+    const graph: LoopGraph = {
+      ...feedbackGraph,
+      nodes: [
+        feedbackGraph.nodes[0]!,
+        { key: "condition", label: "Condition", type: "condition", executionTarget: "platform" },
+        feedbackGraph.nodes[2]!,
+      ],
+      edges: [
+        { id: "start-condition", source: "start", target: "condition", kind: "normal", outcome: "success" },
+        { id: "condition-end", source: "condition", target: "end", kind: "normal", outcome: "success" },
+      ],
+    };
+
+    expect(validateLoopGraph(graph)).toEqual(expect.objectContaining({
+      ok: false,
+      errors: expect.arrayContaining(["Node condition of type condition must declare an expression"]),
+    }));
+  });
+
+  it("rejects invalid JsonLogic before a Loop can be published", () => {
+    const graph: LoopGraph = {
+      ...feedbackGraph,
+      nodes: [
+        feedbackGraph.nodes[0]!,
+        { key: "condition", label: "Condition", type: "condition", executionTarget: "platform", expression: { unsupported_operator: [] } },
+        feedbackGraph.nodes[2]!,
+      ],
+      edges: [
+        { id: "start-condition", source: "start", target: "condition", kind: "normal", outcome: "success" },
+        { id: "condition-end", source: "condition", target: "end", kind: "normal", outcome: "success" },
+      ],
+    };
+
+    expect(validateLoopGraph(graph)).toEqual(expect.objectContaining({
+      ok: false,
+      errors: expect.arrayContaining(["Node condition of type condition has an invalid JsonLogic expression"]),
+    }));
   });
 
   it("selects exactly one route after evaluating JsonLogic conditions", () => {

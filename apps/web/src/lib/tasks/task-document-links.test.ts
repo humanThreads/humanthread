@@ -17,5 +17,8 @@ describe("task document links", () => {
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ taskId: "task_1", documentId: "doc_1", linkedById: "user_1" }) }));
     expect(deleteMany).toHaveBeenCalledWith({ where: { taskId: "task_1", documentId: "doc_1" } });
     expect(activityCreate).toHaveBeenCalledTimes(2);
+    expect(activityCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ actorUserId: "user_1" }),
+    }));
   });
 });

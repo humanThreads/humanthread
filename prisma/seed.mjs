@@ -9,9 +9,11 @@ import {
   buildPlatformLoopVersionWriteData,
   applyBranchDevelopmentV3Upgrade,
   applyBranchDevelopmentV4Upgrade,
+  applyBranchDevelopmentV5Upgrade,
   planBranchDevelopmentV3Upgrade,
   planBranchDevelopmentV4Upgrade,
-  upgradeGelsangBindingsToV3,
+  planBranchDevelopmentV5Upgrade,
+  upgradeGelsangBindingsToLatest,
 } from "./development-mode-seed-data.mjs";
 
 const databaseUrl = process.env.DATABASE_URL?.trim();
@@ -68,8 +70,8 @@ async function main() {
     where: { id: "user_owner" },
     update: {
       teamId: "team_1",
-      name: "alice",
-      email: "alice@example.com",
+      name: "caoty",
+      email: "caoty@luckydcms.com",
       status: "active",
       isSiteAdmin: false,
       ...(INITIAL_USER_PASSWORD
@@ -80,8 +82,8 @@ async function main() {
     create: {
       id: "user_owner",
       teamId: "team_1",
-      name: "alice",
-      email: "alice@example.com",
+      name: "caoty",
+      email: "caoty@luckydcms.com",
       status: "active",
       isSiteAdmin: false,
       passwordHash: hashPassword(INITIAL_USER_PASSWORD ?? "humanthread-dev-only"),
@@ -90,18 +92,18 @@ async function main() {
   });
 
   await prisma.user.upsert({
-    where: { email: "alice@example.com" },
+    where: { email: "caotingyi@luckydcms.com" },
     update: {
       teamId: "team_1",
-      name: "alice",
+      name: "caotingyi",
       status: "active",
       isSiteAdmin: true,
     },
     create: {
-      id: "user_admin_alice",
+      id: "user_admin_caotingyi",
       teamId: "team_1",
-      name: "alice",
-      email: "alice@example.com",
+      name: "caotingyi",
+      email: "caotingyi@luckydcms.com",
       status: "active",
       isSiteAdmin: true,
       passwordHash: hashPassword(INITIAL_USER_PASSWORD ?? "humanthread-dev-only"),
@@ -136,7 +138,7 @@ async function main() {
   await prisma.space.upsert({
     where: { ownerUserId: "user_owner" },
     update: {
-      name: "alice 的个人空间",
+      name: "caoty 的个人空间",
       status: "active",
     },
     create: {
@@ -144,7 +146,7 @@ async function main() {
       type: "personal",
       ownerUserId: "user_owner",
       companyId: null,
-      name: "alice 的个人空间",
+      name: "caoty 的个人空间",
       status: "active",
     },
   });
@@ -260,7 +262,7 @@ async function main() {
     });
   }
 
-  await upgradeGelsangBindingsToV3(prisma);
+  await upgradeGelsangBindingsToLatest(prisma);
 
   const branchDevelopmentProjects = await prisma.project.findMany({
     where: { developmentTemplateKey: "branch-development", developmentTemplateVersion: 2 },
@@ -298,10 +300,28 @@ async function main() {
     await prisma.$transaction((tx) => applyBranchDevelopmentV4Upgrade(tx, upgrade));
   }
 
+  const branchDevelopmentV4Projects = await prisma.project.findMany({
+    where: { developmentTemplateKey: "branch-development", developmentTemplateVersion: 4 },
+    select: {
+      id: true,
+      developmentTemplateKey: true,
+      developmentTemplateVersion: true,
+      loopBindings: {
+        where: { bindingRole: "task_development" },
+        select: { id: true, bindingRole: true, loopDefinitionId: true, activeVersionId: true },
+      },
+    },
+  });
+  for (const project of branchDevelopmentV4Projects) {
+    const upgrade = planBranchDevelopmentV5Upgrade(project);
+    if (!upgrade) continue;
+    await prisma.$transaction((tx) => applyBranchDevelopmentV5Upgrade(tx, upgrade));
+  }
+
   await prisma.space.upsert({
     where: { ownerUserId: adminUser.id },
     update: {
-      name: "alice 的个人空间",
+      name: "caotingyi 的个人空间",
       status: "active",
     },
     create: {
@@ -309,7 +329,7 @@ async function main() {
       type: "personal",
       ownerUserId: adminUser.id,
       companyId: null,
-      name: "alice 的个人空间",
+      name: "caotingyi 的个人空间",
       status: "active",
     },
   });
@@ -328,7 +348,7 @@ async function main() {
       orchestrationStatus: "active",
       objective: "Build and operate the HumanThread agent project control plane.",
       managerUserId: "user_owner",
-      localPath: "/Users/alice/IdeaProjects/humanThread",
+      localPath: "/Users/caoty/IdeaProjects/humanThread",
       defaultCommand: "codex",
     },
     create: {
@@ -344,7 +364,7 @@ async function main() {
       orchestrationStatus: "active",
       objective: "Build and operate the HumanThread agent project control plane.",
       managerUserId: "user_owner",
-      localPath: "/Users/alice/IdeaProjects/humanThread",
+      localPath: "/Users/caoty/IdeaProjects/humanThread",
       defaultCommand: "codex",
     },
   });

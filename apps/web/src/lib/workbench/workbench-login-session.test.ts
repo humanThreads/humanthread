@@ -4,10 +4,10 @@ import { createWorkbenchLoginSession } from "./workbench-login-session";
 describe("createWorkbenchLoginSession", () => {
   it("authenticates credentials and issues one database Web session", async () => {
     const cookieStore = { set: vi.fn() };
-    const request = new Request("https://localhost:3000/login");
+    const request = new Request("http://localhost:3000/login");
     const authenticateUser = vi.fn().mockResolvedValue({
       id: "user_owner",
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
     });
     const createSession = vi.fn().mockResolvedValue({
       token: "raw-session-token",
@@ -15,7 +15,7 @@ describe("createWorkbenchLoginSession", () => {
     });
 
     const result = await createWorkbenchLoginSession({
-      email: "  alice@example.com ",
+      email: "  CAOTY@LuckyDCMS.com ",
       password: " correct-password ",
       request,
       cookieStore,
@@ -36,6 +36,6 @@ describe("createWorkbenchLoginSession", () => {
         expect.objectContaining({ maxAge: 0 }),
       );
     }
-    expect(result).toEqual({ email: "alice@example.com", webSessionId: "a".repeat(32) });
+    expect(result).toEqual({ email: "caoty@luckydcms.com", webSessionId: "a".repeat(32) });
   });
 });

@@ -1,15 +1,15 @@
 # HumanThread project development Worker image.
 # The repository is fetched into an isolated task worktree at runtime.
-ARG STANDARD_IMAGE=ghcr.io/humanthreads/humanthread-linux-worker:20260825104157-fcb632d1
-ARG NPM_REGISTRY=https://registry.npmjs.org/
+ARG STANDARD_IMAGE=internal.example.com/library/humanthread-linux-worker:20260825104157-fcb632d1
+ARG NPM_REGISTRY=http://internal.example.com:8081/repository/npm-public/
 
 FROM ${STANDARD_IMAGE}
 
 USER root
 
-ARG NPM_REGISTRY=https://registry.npmjs.org/
-ARG APT_MIRROR=http://deb.debian.org/debian
-ARG APT_SECURITY_MIRROR=http://deb.debian.org/debian-security
+ARG NPM_REGISTRY=http://internal.example.com:8081/repository/npm-public/
+ARG APT_MIRROR=http://mirrors.ustc.edu.cn/debian
+ARG APT_SECURITY_MIRROR=http://mirrors.ustc.edu.cn/debian-security
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY} \
     COREPACK_NPM_REGISTRY=${NPM_REGISTRY}
 

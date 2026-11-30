@@ -124,22 +124,22 @@ export default async function WorkflowPage({
               />
             </div>
             {detail.description ? (
-              <div className="border-t border-[#d8dee4] px-4 py-3 text-sm leading-6 text-[#57606a]">
+              <div className="border-t border-[#dde4ee] px-4 py-3 text-sm leading-6 text-[#5d6b83]">
                 {detail.description}
               </div>
             ) : null}
           </Panel>
 
           <Panel title="任务链">
-            <div className="divide-y divide-[#d8dee4]">
+            <div className="divide-y divide-[#dde4ee]">
               {detail.tasks.map((task) => (
                 <div key={task.id} className="p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="text-sm font-semibold text-[#24292f]">
+                      <div className="text-sm font-semibold text-[#17233a]">
                         {task.title}
                       </div>
-                      <div className="mt-1 text-xs text-[#57606a]">
+                      <div className="mt-1 text-xs text-[#5d6b83]">
                         {task.stepTemplateId} · {task.assignee?.name ?? "未指派"}
                       </div>
                     </div>
@@ -147,7 +147,7 @@ export default async function WorkflowPage({
                       {task.status}
                     </StatusPill>
                   </div>
-                  <div className="mt-2 text-xs text-[#57606a]">
+                  <div className="mt-2 text-xs text-[#5d6b83]">
                     队列 #{task.queuePosition} · 更新于 {formatWorkbenchDateTime(task.updatedAt)}
                   </div>
                 </div>
@@ -172,7 +172,7 @@ export default async function WorkflowPage({
               </WorkbenchButton>
             }
           >
-            <div className="space-y-3 text-sm text-[#57606a]">
+            <div className="space-y-3 text-sm text-[#5d6b83]">
               <div>项目：{detail.project.name}</div>
               <div>本地目录：{detail.project.localPath ?? "未配置"}</div>
               <div>默认命令：{detail.project.defaultCommand ?? "未配置"}</div>

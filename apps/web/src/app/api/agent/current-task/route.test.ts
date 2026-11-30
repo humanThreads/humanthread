@@ -14,7 +14,7 @@ vi.mock("../../../../lib/agent/agent-current-task", () => ({
       workflowInstanceId: "workflow_1",
       workflowTitle: "实现任务工作台交互",
       status: "active",
-      localPath: "/Users/alice/IdeaProjects/humanThread",
+      localPath: "/Users/caoty/IdeaProjects/humanThread",
       command: "codex",
     },
   }),
@@ -68,7 +68,7 @@ describe("GET /api/agent/current-task", () => {
       queueLength: 1,
       task: {
         id: "workflow_1:run_cli",
-        localPath: "/Users/alice/IdeaProjects/humanThread",
+        localPath: "/Users/caoty/IdeaProjects/humanThread",
       },
     });
     expect(response.headers.get("access-control-allow-origin")).toBe("tauri://localhost");

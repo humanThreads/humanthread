@@ -6,6 +6,7 @@ dist-installers
 coverage
 .env
 .env.*
+!.env.dev.local
 !.env.example
 *.log
 .DS_Store
@@ -24,3 +25,7 @@ coverage
 
 # Local SSH known-hosts written by release tooling
 .ssh/
+
+# Runtime user uploads (avatars and similar). The Web container writes these
+# into the public directory; they are deployment data, not source.
+/apps/web/public/uploads/

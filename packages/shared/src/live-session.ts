@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentProviderSchema } from "./agent-provider";
 import { reasoningEffortSchema } from "./loop-engine";
 
 const idSchema = z.string().trim().min(1).max(191);
@@ -32,6 +33,9 @@ const modelNameSchema = z.string().trim().min(1).max(512).refine(
 );
 
 export const liveSessionModelSelectionSchema = z.object({
+  // Absence keeps every pre-provider session bound to its historical Codex
+  // default; the local executor normalizes it rather than the wire schema.
+  provider: agentProviderSchema.optional(),
   siteId: md5IdSchema,
   model: modelNameSchema,
   reasoningEffort: reasoningEffortSchema,
@@ -146,6 +150,7 @@ export const liveSessionViewSchema = z.object({
   // Optional for the same reason as `modelSelection`: a default would force every
   // existing `LiveSessionView` fixture to add the field.
   model: z.object({
+    provider: agentProviderSchema,
     siteId: md5IdSchema,
     siteName: z.string().trim().min(1).max(191),
     model: modelNameSchema,
@@ -174,6 +179,7 @@ export const liveSessionDispatchSchema = z.object({
   initialCols: z.number().int().min(1).max(1_000),
   initialRows: z.number().int().min(1).max(500),
   runtime: z.object({
+    provider: agentProviderSchema,
     endpoint: z.string().url(),
     apiKey: z.string().trim().min(1).max(4_096),
     model: z.string().trim().min(1).max(512),

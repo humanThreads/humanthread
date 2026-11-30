@@ -8,6 +8,7 @@ import {
   type ProjectScheduledTaskReport,
   type ProjectScheduledTaskReportNode,
 } from "@humanthread/orchestration-core";
+import { isAgentProvider, type AgentProvider } from "@humanthread/shared";
 import {
   buildProjectExecutionOptions,
   type AgentProfileOptionInput,
@@ -42,7 +43,7 @@ export interface ProjectScheduledTaskExecutionTarget {
   type: "local_agent" | "linux_worker_pool";
   id: string;
   displayName: string;
-  provider: "codex" | "claude" | null;
+  provider: AgentProvider | null;
 }
 
 export interface ProjectScheduledTaskLoopBinding {
@@ -357,7 +358,7 @@ function parseExecutionTarget(value: unknown): ProjectScheduledTaskExecutionTarg
   const id = stringValue(value.id);
   const displayName = stringValue(value.displayName);
   if (!id || !displayName || (type !== "local_agent" && type !== "linux_worker_pool")) return null;
-  const provider = type === "local_agent" && (value.provider === "codex" || value.provider === "claude")
+  const provider = type === "local_agent" && isAgentProvider(value.provider)
     ? value.provider
     : null;
   return { type, id, displayName, provider };
@@ -809,7 +810,9 @@ export function buildProjectScheduledTaskTargetOptions(input: {
       workerPool: poolId ? poolsById.get(poolId) ?? null : null,
       agentProfiles: input.agentProfiles,
     }).options;
-    for (const option of built) {
+    for (const option of built.filter((candidate): candidate is LoopExecutionOption => (
+      candidate.type === "local_agent" || candidate.type === "linux_worker_pool"
+    ))) {
       const key = `${option.type}:${option.id}`;
       const current = options.get(key);
       if (!current) {

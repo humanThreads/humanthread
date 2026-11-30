@@ -9,7 +9,7 @@ vi.mock("next/headers", () => ({
 
 vi.mock("../../../../lib/workbench/workbench-login-session", () => ({
   createWorkbenchLoginSession: vi.fn().mockResolvedValue({
-    email: "alice@example.com",
+    email: "caoty@luckydcms.com",
     webSessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   }),
 }));
@@ -34,7 +34,7 @@ describe("POST /api/workbench/login", () => {
           "content-type": "application/json",
         },
         body: JSON.stringify({
-          email: "alice@example.com",
+          email: "caoty@luckydcms.com",
           password: "correct-password",
         }),
       }),
@@ -46,14 +46,14 @@ describe("POST /api/workbench/login", () => {
 
     expect(response.status).toBe(200);
     expect(createWorkbenchLoginSession).toHaveBeenCalledWith({
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
       password: "correct-password",
       cookieStore,
       request: expect.any(Request),
     });
     expect(body).toEqual({
       ok: true,
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
     });
   });
 
@@ -72,7 +72,7 @@ describe("POST /api/workbench/login", () => {
           "content-type": "application/json",
         },
         body: JSON.stringify({
-          email: "alice@example.com",
+          email: "caoty@luckydcms.com",
           password: "wrong-password",
         }),
       }),

@@ -81,18 +81,18 @@ export function DocumentDiagramPreview({ kind, label, href }: DocumentDiagramPre
     : state;
   const title = kind === "xmind" ? "XMind 思维导图" : "Visio 流程图";
   return (
-    <div ref={containerRef} data-document-preview={kind} className="my-5 overflow-hidden rounded-md border border-[#d0d7de] bg-white" aria-label={`${title}预览`}>
-      <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-[#d8dee4] bg-[#f6f8fa] px-3 py-2 text-sm">
+    <div ref={containerRef} data-document-preview={kind} className="my-5 overflow-hidden rounded-md border border-[#ccd5e1] bg-white" aria-label={`${title}预览`}>
+      <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-[#dde4ee] bg-[#f2f5fa] px-3 py-2 text-sm">
         {kind === "xmind" ? <Network size={15} aria-hidden="true" /> : <FileSpreadsheet size={15} aria-hidden="true" />}
-        <span className="min-w-0 flex-1 truncate font-semibold text-[#24292f]">{label}</span>
-        <span className="text-xs text-[#57606a]">{title}</span>
-        <a href={href} download className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#d0d7de] bg-white px-2.5 text-xs font-semibold text-[#24292f] hover:bg-[#f6f8fa]">
+        <span className="min-w-0 flex-1 truncate font-semibold text-[#17233a]">{label}</span>
+        <span className="text-xs text-[#5d6b83]">{title}</span>
+        <a href={href} download className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#ccd5e1] bg-white px-2.5 text-xs font-semibold text-[#17233a] hover:bg-[#f2f5fa]">
           <Download size={14} aria-hidden="true" />下载
         </a>
       </div>
-      {visibleState.status === "loading" ? <div className="flex min-h-32 items-center justify-center gap-2 px-4 py-8 text-sm text-[#57606a]"><LoaderCircle className="animate-spin" size={16} />正在解析 {title}...</div> : null}
+      {visibleState.status === "loading" ? <div className="flex min-h-32 items-center justify-center gap-2 px-4 py-8 text-sm text-[#5d6b83]"><LoaderCircle className="animate-spin" size={16} />正在解析 {title}...</div> : null}
       {visibleState.status === "error" ? <div className="flex min-h-32 items-center justify-center gap-2 px-4 py-8 text-center text-sm text-[#8c4b00]"><AlertCircle size={16} aria-hidden="true" />{visibleState.message} 可下载后用桌面应用查看。</div> : null}
-      {visibleState.status === "ready" && visibleState.nodes.length === 0 ? <div className="flex min-h-32 items-center justify-center gap-2 px-4 py-8 text-sm text-[#57606a]"><AlertCircle size={16} />未找到可展示的节点。可下载后用桌面应用查看。</div> : null}
+      {visibleState.status === "ready" && visibleState.nodes.length === 0 ? <div className="flex min-h-32 items-center justify-center gap-2 px-4 py-8 text-sm text-[#5d6b83]"><AlertCircle size={16} />未找到可展示的节点。可下载后用桌面应用查看。</div> : null}
       {visibleState.status === "ready" && visibleState.nodes.length > 0 ? <DiagramSvg title={visibleState.title} nodes={visibleState.nodes} edges={visibleState.edges} /> : null}
     </div>
   );
@@ -110,9 +110,9 @@ function DiagramSvg({ title, nodes, edges }: { title: string; nodes: DiagramNode
           const from = nodes.find((node) => node.id === edge.from);
           const to = nodes.find((node) => node.id === edge.to);
           if (!from || !to) return null;
-          return <line key={`${edge.from}-${edge.to}`} x1={from.x + 70} y1={from.y + 28} x2={to.x + 70} y2={to.y + 28} stroke="#8c959f" strokeWidth="1.5" markerEnd={`url(#${markerId})`} />;
+          return <line key={`${edge.from}-${edge.to}`} x1={from.x + 70} y1={from.y + 28} x2={to.x + 70} y2={to.y + 28} stroke="#97a5b7" strokeWidth="1.5" markerEnd={`url(#${markerId})`} />;
         })}
-        {nodes.map((node) => <g key={node.id}><rect x={node.x} y={node.y} width="140" height="56" rx="8" fill={node.depth === 0 ? "#ddf4ff" : "#ffffff"} stroke={node.depth === 0 ? "#0969da" : "#afb8c1"} /><text x={node.x + 70} y={node.y + 33} textAnchor="middle" fill="#24292f" fontSize="13">{truncateLabel(node.label)}</text></g>)}
+        {nodes.map((node) => <g key={node.id}><rect x={node.x} y={node.y} width="140" height="56" rx="8" fill={node.depth === 0 ? "#ddf4ff" : "#ffffff"} stroke={node.depth === 0 ? "#0969da" : "#afb8c1"} /><text x={node.x + 70} y={node.y + 33} textAnchor="middle" fill="#17233a" fontSize="13">{truncateLabel(node.label)}</text></g>)}
       </svg>
     </div>
   );

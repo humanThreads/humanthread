@@ -86,7 +86,7 @@ describe("TaskAcceptanceEvidence", () => {
     await user.selectOptions(screen.getByLabelText("验收检查"), "typecheck");
     await user.type(screen.getByLabelText("证据摘要"), "类型检查通过");
     await user.type(screen.getByLabelText("证据详情"), "pnpm typecheck: 0 errors");
-    await user.click(screen.getByRole("button", { name: "提交验收证据" }));
+    await user.click(screen.getByRole("button", { name: "提交" }));
 
     await waitFor(() => expect(onVersionChange).toHaveBeenCalledWith(4));
     expect(fetch).toHaveBeenNthCalledWith(1, "/api/tasks/task_1/commands/submit_acceptance_evidence", expect.objectContaining({ method: "POST" }));
@@ -132,7 +132,7 @@ describe("TaskAcceptanceEvidence", () => {
 
     await user.type(screen.getByLabelText("证据摘要"), "本地检查通过");
     await user.type(screen.getByLabelText("证据详情"), "保留这段证据内容");
-    await user.click(screen.getByRole("button", { name: "提交验收证据" }));
+    await user.click(screen.getByRole("button", { name: "提交" }));
 
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("任务已被更新，请刷新后重新提交证据"));
     expect((screen.getByLabelText("证据摘要") as HTMLInputElement).value).toBe("本地检查通过");
@@ -169,7 +169,7 @@ describe("TaskAcceptanceEvidence", () => {
 
     await user.selectOptions(screen.getByLabelText("验收检查"), "typecheck");
     await user.type(screen.getByLabelText("证据摘要"), "类型检查通过");
-    await user.click(screen.getByRole("button", { name: "提交验收证据" }));
+    await user.click(screen.getByRole("button", { name: "提交" }));
 
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     const request = vi.mocked(fetch).mock.calls[0]?.[1] as RequestInit;

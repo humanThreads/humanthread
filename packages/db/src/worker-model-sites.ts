@@ -1,4 +1,9 @@
-import { isWorkerModelEndpoint } from "@humanthread/shared";
+import {
+  isAgentProvider,
+  isWorkerModelEndpoint,
+  normalizeAgentProvider,
+  type AgentProvider,
+} from "@humanthread/shared";
 import { derivedPersistenceId } from "./bounded-id";
 import { decryptWorkerSecret, encryptWorkerSecret } from "./worker-pools";
 import { prisma } from "./prisma";
@@ -57,7 +62,7 @@ export interface WorkerModelSite {
   ownerUserId: string | null;
   companyId: string | null;
   name: string;
-  provider: "codex";
+  provider: AgentProvider;
   endpoint: string;
   models: WorkerModelEntry[];
   apiKeyReference: string;
@@ -99,6 +104,7 @@ export function normalizeWorkerModelEntries(value: unknown): WorkerModelEntry[] 
 
 export interface WorkerModelSiteSecret {
   id: string;
+  provider: AgentProvider;
   endpoint: string;
   apiKeyReference: string;
   apiKey: string;
@@ -110,7 +116,11 @@ export async function listWorkerModelSites(input: {
 }, dependencies: WorkerModelSiteDependencies = DEFAULT_DEPENDENCIES): Promise<WorkerModelSite[]> {
   const scope = resolveScope(input);
   const rows = await dependencies.db.$transaction((tx) => tx.workerModelSite.findMany({
-    where: { ...workerResourceScopeWhere(scope), provider: "codex", status: "active" },
+    where: {
+      ...workerResourceScopeWhere(scope),
+      provider: { in: ["codex", "deepseek", "claude"] },
+      status: "active",
+    },
     orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
   }));
   return rows.map(serialize);
@@ -123,6 +133,7 @@ export async function createWorkerModelSite(input: {
   name: string;
   endpoint: string;
   apiKey: string;
+  provider?: unknown;
   models?: unknown;
   now: Date;
 }, dependencies: WorkerModelSiteDependencies = DEFAULT_DEPENDENCIES): Promise<WorkerModelSite> {
@@ -132,6 +143,8 @@ export async function createWorkerModelSite(input: {
   const name = required(input.name, "name", 191);
   const endpoint = validEndpoint(input.endpoint);
   const apiKey = required(input.apiKey, "apiKey", 4096);
+  const provider = input.provider === undefined ? "codex" : input.provider;
+  if (!isAgentProvider(provider)) throw configurationRequired("Worker model site provider is invalid");
   const now = validDate(input.now);
   const id = dependencies.createId(["worker-model-site", scope.ownerType, scope.ownerUserId ?? scope.companyId ?? "", name]);
   if (!/^[a-f0-9]{32}$/u.test(id)) throw configurationRequired("Worker model site ID must be an MD5 identifier");
@@ -151,7 +164,7 @@ export async function createWorkerModelSite(input: {
         id,
         ...scope,
         name,
-        provider: "codex",
+        provider,
         endpoint,
         models: normalizeWorkerModelEntries(input.models),
         apiKeyEncrypted,
@@ -176,7 +189,7 @@ export async function resolveWorkerModelSiteSecret(input: {
     where: {
       id: siteId,
       ...workerResourceScopeWhere(scope),
-      provider: "codex",
+      provider: { in: ["codex", "deepseek", "claude"] },
       status: "active",
     },
   }));
@@ -184,6 +197,7 @@ export async function resolveWorkerModelSiteSecret(input: {
   try {
     return {
       id: row.id,
+      provider: normalizeAgentProvider(row.provider),
       endpoint: validEndpoint(row.endpoint),
       apiKeyReference: row.id,
       apiKey: decryptWorkerSecret(
@@ -222,11 +236,16 @@ export async function updateWorkerModelSiteModels(input: {
 
   return dependencies.db.$transaction(async (tx) => {
     const site = await tx.workerModelSite.findFirst({
-      where: { id: siteId, ...workerResourceScopeWhere(scope), provider: "codex", status: "active" },
+      where: {
+        id: siteId,
+        ...workerResourceScopeWhere(scope),
+        provider: { in: ["codex", "deepseek", "claude"] },
+        status: "active",
+      },
     });
     if (!site) throw configurationRequired("Worker model site is unavailable");
     const updated = await tx.workerModelSite.updateMany({
-      where: { id: site.id, ...workerResourceScopeWhere(scope), provider: "codex", status: "active" },
+      where: { id: site.id, ...workerResourceScopeWhere(scope), status: "active" },
       data: { models, updatedAt: now },
     });
     if (updated.count !== 1) throw configurationRequired("Worker model site is unavailable");
@@ -250,11 +269,16 @@ export async function revokeWorkerModelSite(input: {
 
   await dependencies.db.$transaction(async (tx) => {
     const site = await tx.workerModelSite.findFirst({
-      where: { id: siteId, ...workerResourceScopeWhere(scope), provider: "codex", status: "active" },
+      where: {
+        id: siteId,
+        ...workerResourceScopeWhere(scope),
+        provider: { in: ["codex", "deepseek", "claude"] },
+        status: "active",
+      },
     });
     if (!site) throw configurationRequired("Worker model site is unavailable");
     const updated = await tx.workerModelSite.updateMany({
-      where: { id: site.id, ...workerResourceScopeWhere(scope), provider: "codex", status: "active" },
+      where: { id: site.id, ...workerResourceScopeWhere(scope), status: "active" },
       data: { status: "revoked", updatedAt: now },
     });
     if (updated.count !== 1) throw configurationRequired("Worker model site is unavailable");
@@ -262,14 +286,14 @@ export async function revokeWorkerModelSite(input: {
 }
 
 function serialize(row: WorkerModelSiteRow): WorkerModelSite {
-  if (row.provider !== "codex" || row.status !== "active") throw configurationRequired("Worker model site is unavailable");
+  if (!isAgentProvider(row.provider) || row.status !== "active") throw configurationRequired("Worker model site is unavailable");
   return {
     id: row.id,
     ownerType: row.ownerType,
     ownerUserId: row.ownerUserId,
     companyId: row.companyId,
     name: row.name,
-    provider: "codex",
+    provider: row.provider,
     endpoint: row.endpoint,
     models: normalizeWorkerModelEntries(row.models),
     apiKeyReference: row.id,

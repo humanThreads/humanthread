@@ -25,6 +25,24 @@ function dependencies(): AgentProfileCommandDependencies {
 }
 
 describe("createSpaceAgentProfile", () => {
+  it("creates a DeepSeek profile with the shared provider identity", async () => {
+    const deps = dependencies();
+
+    await expect(createSpaceAgentProfile({
+      actorUserId: "user_1",
+      commandId: "create-deepseek-profile",
+      spaceId: "space_1",
+      name: "Gelsang DeepSeek",
+      provider: "deepseek",
+      model: "deepseek-chat",
+    }, deps)).resolves.toMatchObject({ provider: "deepseek" });
+
+    expect(deps.createProfile).toHaveBeenCalledWith(expect.objectContaining({
+      provider: "deepseek",
+      model: "deepseek-chat",
+    }));
+  });
+
   it("creates an active profile with safe defaults and a fixed-width MD5 identifier", async () => {
     const deps = dependencies();
 

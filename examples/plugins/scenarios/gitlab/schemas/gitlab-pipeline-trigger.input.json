@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "projectId",
+    "ref",
+    "confirm"
+  ],
+  "properties": {
+    "projectId": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "confirm": {
+      "const": true
+    }
+  },
+  "additionalProperties": false
+}

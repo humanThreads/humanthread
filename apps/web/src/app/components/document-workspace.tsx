@@ -34,19 +34,28 @@ function useServerTree(serverTree: DocumentWorkspaceProps["tree"]) {
   return [tree, setTree] as const;
 }
 
-export function DocumentWorkspace({ tree: serverTree, document: initialDocument, canWrite = false, revisions: initialRevisions = [], projects = [], selectedProjectId }: DocumentWorkspaceProps) {
+export function DocumentWorkspace({ tree: serverTree, document: initialDocument, canWrite = false, revisions: initialRevisions, projects = [], selectedProjectId }: DocumentWorkspaceProps) {
   const [tree, setTree] = useServerTree(serverTree);
   const [document, setDocument] = useState(initialDocument);
-  const [revisions, setRevisions] = useState(initialRevisions);
+  const [revisions, setRevisions] = useState(initialRevisions ?? []);
+  const [revisionSeed, setRevisionSeed] = useState(initialRevisions);
+  const [metadataPending, setMetadataPending] = useState(false);
+  const [metadataError, setMetadataError] = useState(false);
+  const [metadataRetry, setMetadataRetry] = useState(0);
+  const [documentError, setDocumentError] = useState(false);
+  const navigation = useRef<AbortController | null>(null);
+  const revisionRequest = useRef<AbortController | null>(null);
+  const revisionPreference = useRef(false);
   const [currentProjectId, setCurrentProjectId] = useState<string | undefined>(selectedProjectId ?? initialDocument?.projectId ?? undefined);
   const [loading, setLoading] = useState(false);
-  const initialDocumentId = initialDocument?.id;
-  // Keep the server snapshot stable while a same-document selection is being loaded locally.
+  // Semantic server generation accepts refreshed content and empty-project routes,
+  // while equivalent parent rerenders preserve a locally selected document.
+  const serverGeneration = JSON.stringify([serverTree.spaceId, selectedProjectId, initialDocument, initialRevisions]);
   const initialDocumentSnapshot = useMemo(
-    () => ({ document: initialDocument, revisions: initialRevisions }),
-    // The snapshot intentionally changes only when the server document identity changes.
+    () => ({ document: initialDocument, revisions: initialRevisions, selectedProjectId }),
+    // References may change without a new server generation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [initialDocumentId],
+    [serverGeneration],
   );
   const workspaceScopeKey = document?.projectId ? `project:${document.projectId}` : currentProjectId ? `project:${currentProjectId}` : `space:${tree.spaceId}`;
   const documentScopeKey = document ? `${workspaceScopeKey}/${document.id}` : null;
@@ -57,66 +66,99 @@ export function DocumentWorkspace({ tree: serverTree, document: initialDocument,
   const [treeOpen, setTreeOpen] = useState(false);
   const [treeCollapsed, setTreeCollapsed] = useState(false);
   const workspaceCleanupTimer = useRef<number | null>(null);
-  const [revisionOpen, setRevisionOpen] = useState(false);
+  const [revisionOpen, setRevisionOpen] = useState((initialRevisions?.length ?? 0) > 0);
   const [revisionMobileOpen, setRevisionMobileOpen] = useState(false);
   const [selectedRevisionId, setSelectedRevisionId] = useState<string | null>(null);
-  const selectedRevision = revisions.find((revision) => revision.id === selectedRevisionId) ?? null;
+  const [revisionContentPending, setRevisionContentPending] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!document || revisionSeed !== undefined) {
+      queueMicrotask(() => { if (!controller.signal.aborted) { setMetadataPending(false); setMetadataError(false); } });
+      return () => controller.abort();
+    }
+    const documentId = document.id;
+    queueMicrotask(() => { if (!controller.signal.aborted) { setMetadataPending(true); setMetadataError(false); } });
+    void (async () => {
+      try {
+        const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/revisions`, { signal: controller.signal });
+        const body = await response.json() as { ok?: boolean; revisions?: WorkbenchDocumentRevision[] };
+        if (!response.ok || !body.ok || !Array.isArray(body.revisions)) throw new Error("修订记录加载失败");
+        if (controller.signal.aborted) return;
+        setRevisions(body.revisions);
+        if (!revisionPreference.current) setRevisionOpen(body.revisions.length > 0);
+      } catch { if (!controller.signal.aborted) setMetadataError(true); }
+      finally { if (!controller.signal.aborted) setMetadataPending(false); }
+    })();
+    return () => controller.abort();
+  }, [document, revisionSeed, metadataRetry]);
+  useEffect(() => () => { navigation.current?.abort(); revisionRequest.current?.abort(); }, [initialDocumentSnapshot]);
+  function changeRevisionOpen(open: boolean) { revisionPreference.current = true; setRevisionOpen(open); }
+
+  /** The version list ships metadata only. Load the body the first time a
+      version is opened, then cache it in the revisions state. */
+  async function selectRevision(revisionId: string | null) {
+    revisionRequest.current?.abort();
+    const controller = new AbortController(); revisionRequest.current = controller;
+    setSelectedRevisionId(revisionId);
+    setRevisionContentPending(false);
+    if (!revisionId || !document) return;
+    const target = revisions.find((revision) => revision.id === revisionId);
+    if (!target || target.contentLoaded !== false) return;
+    setRevisionContentPending(true);
+    try {
+      const response = await fetch(`/api/documents/${encodeURIComponent(document.id)}/revisions/${encodeURIComponent(revisionId)}`, { signal: controller.signal });
+      const body = await response.json() as { ok?: boolean; revision?: WorkbenchDocumentRevision };
+      if (!response.ok || !body.ok || !body.revision) throw new Error("版本内容加载失败");
+      if (controller.signal.aborted) return;
+      const loaded = body.revision;
+      setRevisions((current) => current.map((revision) => revision.id === loaded.id ? loaded : revision));
+    } catch {
+      if (!controller.signal.aborted) setSelectedRevisionId(null);
+    } finally {
+      if (!controller.signal.aborted) setRevisionContentPending(false);
+    }
+  }
   const documentCanWrite = document
     ? (tree.groups.find((group) => group.key === (document.projectId ? `project:${document.projectId}` : `space:${tree.spaceId}`))?.canWrite ?? canWrite)
     : canWrite;
-  const workspaceColumns = treeCollapsed
-    ? revisionOpen
-      ? selectedRevision
-        ? "lg:grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_420px]"
-        : "lg:grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_240px]"
-      : document
-        ? "lg:grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_44px]"
-        : "lg:grid-cols-[minmax(0,1fr)]"
-    : revisionOpen
-      ? selectedRevision
-        ? "lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_420px]"
-        : "lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_240px]"
-      : document
-        ? "lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_44px]"
-        : "lg:grid-cols-[280px_minmax(0,1fr)]";
-
   async function selectDocument(documentId: string) {
-    setLoading(true);
+    navigation.current?.abort();
+    const controller = new AbortController(); navigation.current = controller;
+    setLoading(true); setDocumentError(false);
     try {
-      const [documentResponse, revisionsResponse] = await Promise.all([
-        fetch(`/api/documents/${encodeURIComponent(documentId)}`),
-        fetch(`/api/documents/${encodeURIComponent(documentId)}/revisions`),
-      ]);
-      const documentBody = await documentResponse.json() as { ok?: boolean; document?: MarkdownDocumentEditorDocument };
-      const revisionsBody = await revisionsResponse.json() as { ok?: boolean; revisions?: WorkbenchDocumentRevision[] };
-      if (!documentResponse.ok || !documentBody.ok || !documentBody.document) throw new Error("文档加载失败");
-      setDocument(documentBody.document);
-      setRevisions(revisionsBody.revisions ?? []);
-      setCurrentProjectId(documentBody.document.projectId ?? undefined);
+      const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}`, { signal: controller.signal });
+      const body = await response.json() as { ok?: boolean; document?: MarkdownDocumentEditorDocument };
+      if (!response.ok || !body.ok || !body.document) throw new Error("文档加载失败");
+      if (controller.signal.aborted) return;
+      revisionRequest.current?.abort();
+      setSelectedRevisionId(null); setRevisionContentPending(false);
+      setDocument(body.document); setRevisions([]); setRevisionSeed(undefined);
+      setCurrentProjectId(body.document.projectId ?? undefined);
       window.history.replaceState({}, "", `/documents/${encodeURIComponent(documentId)}`);
-    } catch {
-      setDocument(undefined);
-      setRevisions([]);
-    } finally {
-      setLoading(false);
-    }
+    } catch { if (!controller.signal.aborted) setDocumentError(true); }
+    finally { if (!controller.signal.aborted) setLoading(false); }
   }
 
   async function selectProject(projectId: string | null) {
-    setLoading(true);
+    navigation.current?.abort();
+    const controller = new AbortController(); navigation.current = controller;
+    setLoading(true); setDocumentError(false);
     try {
       const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
-      const response = await fetch(`/api/spaces/${encodeURIComponent(tree.spaceId)}/document-tree${query}`);
+      const response = await fetch(`/api/spaces/${encodeURIComponent(tree.spaceId)}/document-tree${query}`, { signal: controller.signal });
       const body = await response.json() as { ok?: boolean; tree?: typeof tree };
       if (!response.ok || !body.ok || !body.tree) throw new Error("项目目录加载失败");
+      if (controller.signal.aborted) return;
+      revisionRequest.current?.abort();
+      setSelectedRevisionId(null); setRevisionContentPending(false);
       setTree(body.tree);
       setDocument(undefined);
-      setRevisions([]);
+      setRevisions([]); setRevisionSeed(undefined);
       setCurrentProjectId(projectId ?? undefined);
       window.history.replaceState({}, "", projectId ? `/documents?project=${encodeURIComponent(projectId)}` : "/documents");
-    } finally {
-      setLoading(false);
-    }
+    } catch { if (!controller.signal.aborted) setDocumentError(true); }
+    finally { if (!controller.signal.aborted) setLoading(false); }
   }
 
   useEffect(() => {
@@ -125,8 +167,10 @@ export function DocumentWorkspace({ tree: serverTree, document: initialDocument,
       if (cancelled) return;
       const nextDocument = initialDocumentSnapshot.document;
       setDocument(nextDocument);
-      setRevisions(nextDocument ? initialDocumentSnapshot.revisions : []);
-      setCurrentProjectId(nextDocument?.projectId ?? undefined);
+      setRevisions(nextDocument ? initialDocumentSnapshot.revisions ?? [] : []);
+      setRevisionSeed(initialDocumentSnapshot.revisions);
+      setSelectedRevisionId(null); setRevisionContentPending(false); setLoading(false);
+      setCurrentProjectId(initialDocumentSnapshot.selectedProjectId ?? nextDocument?.projectId ?? undefined);
     });
     return () => { cancelled = true; };
   }, [initialDocumentSnapshot]);
@@ -163,25 +207,37 @@ export function DocumentWorkspace({ tree: serverTree, document: initialDocument,
 
   const projectSwitcher = <DocumentProjectSwitcher projects={projects} {...(currentProjectId ? { selectedProjectId: currentProjectId } : {})} companyDocumentsHref="/documents" onProjectChange={(projectId) => void selectProject(projectId)} />;
 
+  // Reviewed document shell: sidebar / main / revisions share one grid; the
+  // collapse toggles switch the grid template instead of remounting panels.
+  const workspaceClassName = [
+    "dashboard-doc-workspace",
+    treeCollapsed ? "is-tree-collapsed" : "is-tree-open",
+    revisionOpen && document ? "is-revision-open" : "is-revision-closed",
+  ].join(" ");
+
   return (
-    <div className="grid h-full min-h-0 min-w-0 grid-rows-[minmax(0,1fr)]">
-      <div className={`relative grid h-full min-h-0 items-stretch overflow-hidden bg-white ${workspaceColumns}`}>
-      <aside key={workspaceScopeKey} className={treeCollapsed ? "hidden h-full min-h-full self-stretch overflow-hidden bg-[#f6f8fa] lg:hidden" : "hidden h-full min-h-full self-stretch flex-col overflow-hidden border-r border-[#d0d7de] bg-[#f6f8fa] lg:flex"}><DocumentTree {...tree} workspaceScopeKey={workspaceScopeKey} projectSwitcher={projectSwitcher} onCollapse={() => setTreeCollapsed(true)} {...(document ? { activeDocumentId: document.id } : {})} onDocumentSelect={(id) => void selectDocument(id)} /></aside>
-      <div className="flex h-full min-h-0 min-w-0 overflow-hidden">
-        <button type="button" onClick={() => setTreeOpen(true)} className="absolute left-3 top-3 z-20 grid h-8 w-8 place-items-center rounded-md border border-[#d0d7de] bg-white lg:hidden" aria-label="打开文档目录"><Menu size={16} /></button>
-        {treeCollapsed ? <button type="button" onClick={() => setTreeCollapsed(false)} className="absolute left-3 top-3 z-20 hidden h-8 w-8 place-items-center rounded-md border border-[#d0d7de] bg-white text-[#57606a] hover:bg-[#f6f8fa] lg:grid" aria-label="展开文档目录" title="展开文档目录"><PanelLeftOpen size={16} /></button> : null}
+    <section className={workspaceClassName} data-doc-workspace="">
+      <>
+      <aside key={workspaceScopeKey} className="dashboard-doc-sidebar"><DocumentTree {...tree} workspaceScopeKey={workspaceScopeKey} projectSwitcher={projectSwitcher} onCollapse={() => setTreeCollapsed(true)} {...(document ? { activeDocumentId: document.id } : {})} onDocumentSelect={(id) => void selectDocument(id)} /></aside>
+      <section className="dashboard-doc-main">
+        <button type="button" onClick={() => setTreeOpen(true)} className="dashboard-icon-button absolute left-3 top-3 z-20 lg:hidden" aria-label="打开文档目录"><Menu size={16} /></button>
+        {treeCollapsed ? <button type="button" onClick={() => setTreeCollapsed(false)} className="dashboard-icon-button absolute left-3 top-3 z-20 hidden lg:grid" aria-label="展开文档目录" title="展开文档目录"><PanelLeftOpen size={16} /></button> : null}
         {document ? <MarkdownDocumentEditor key={document.id} document={document} canWrite={documentCanWrite} workspaceScopeKey={documentScopeKey ?? document.id} workspaceActions={<>
-          <button type="button" onClick={() => setRevisionMobileOpen(true)} className="grid h-8 w-8 place-items-center rounded-md border border-[#d0d7de] bg-white text-[#57606a] hover:bg-[#f6f8fa] xl:hidden" aria-label="打开修订记录" title="打开修订记录"><History size={16} /></button>
-        </>} /> : <div className="grid h-full min-h-0 flex-1 place-items-center px-6 text-center"><div>{loading ? <p className="text-sm text-[#57606a]">加载中...</p> : <><FileState /><h2 className="mt-4 text-lg font-semibold">选择或创建文档</h2><p className="mt-2 text-sm text-[#57606a]">从左侧目录打开空间文档或项目文档。</p></>}</div></div>}
-      </div>
-      <DocumentRevisionPanel revisions={revisions} open={revisionOpen} mobileOpen={revisionMobileOpen} selectedRevisionId={selectedRevisionId} onOpenChange={setRevisionOpen} onMobileOpenChange={setRevisionMobileOpen} onSelectRevision={setSelectedRevisionId} />
-      {document && !revisionOpen ? <aside className="hidden h-full min-h-0 items-start justify-center border-l border-[#d0d7de] bg-[#fbfcfd] pt-3 xl:flex" aria-label="修订记录展开栏"><button type="button" onClick={() => setRevisionOpen(true)} className="grid h-8 w-8 place-items-center rounded-md text-[#57606a] hover:bg-[#f0f1f2]" aria-label="打开修订记录" title="打开修订记录"><PanelRightOpen size={16} /></button></aside> : null}
-      {treeOpen ? <div className="fixed inset-0 z-50 lg:hidden"><button type="button" className="absolute inset-0 bg-[#1f2328]/45" aria-label="关闭文档目录" onClick={() => setTreeOpen(false)} /><aside className="absolute inset-y-0 left-0 w-[min(88vw,340px)] bg-white shadow-xl"><button type="button" onClick={() => setTreeOpen(false)} className="absolute right-2 top-2 z-10 grid h-8 w-8 place-items-center rounded-md hover:bg-[#f3f4f6]" aria-label="关闭文档目录"><X size={17} /></button><DocumentTree key={workspaceScopeKey} {...tree} workspaceScopeKey={workspaceScopeKey} projectSwitcher={projectSwitcher} {...(document ? { activeDocumentId: document.id } : {})} onDocumentSelect={(id) => { setTreeOpen(false); void selectDocument(id); }} /></aside></div> : null}
-      </div>
-    </div>
+          <button type="button" onClick={() => changeRevisionOpen(!revisionOpen)} className="dashboard-secondary-button hidden xl:inline-flex" aria-pressed={revisionOpen}><History size={16} />{revisionOpen ? "隐藏修订" : "显示修订"}</button>
+          <button type="button" onClick={() => setRevisionMobileOpen(true)} className="dashboard-secondary-button xl:hidden" aria-label="打开修订记录" title="打开修订记录"><History size={16} />修订</button>
+        </>} /> : <div className="dashboard-doc-empty"><FileState />{loading ? <small>加载中...</small> : <><strong>选择或创建文档</strong><small>从左侧目录打开空间文档或项目文档。</small></>}</div>}
+        {documentError ? <div role="alert">文档加载失败，已保留当前文档。</div> : null}
+        {metadataPending ? <div role="status">正在加载修订记录…</div> : null}
+        {metadataError ? <div role="alert">修订记录加载失败<button type="button" onClick={() => setMetadataRetry((value) => value + 1)}>重试修订记录</button></div> : null}
+      </section>
+      <DocumentRevisionPanel revisions={revisions} open={revisionOpen} mobileOpen={revisionMobileOpen} selectedRevisionId={selectedRevisionId} onOpenChange={changeRevisionOpen} onMobileOpenChange={setRevisionMobileOpen} onSelectRevision={(revisionId) => void selectRevision(revisionId)} loading={revisionContentPending} />
+      {document && !revisionOpen ? <aside className="dashboard-doc-revisions dashboard-doc-revisions--rail" aria-label="修订记录展开栏"><button type="button" onClick={() => changeRevisionOpen(true)} className="dashboard-icon-button" aria-label="打开修订记录" title="打开修订记录"><PanelRightOpen size={16} /></button></aside> : null}
+      {treeOpen ? <div className="fixed inset-0 z-50 lg:hidden"><button type="button" className="absolute inset-0 bg-[#17233a]/45" aria-label="关闭文档目录" onClick={() => setTreeOpen(false)} /><aside className="dashboard-doc-sidebar dashboard-doc-mobile-drawer absolute inset-y-0 left-0 w-[min(88vw,340px)] bg-white shadow-xl"><button type="button" onClick={() => setTreeOpen(false)} className="absolute right-2 top-2 z-10 grid h-8 w-8 place-items-center rounded-md hover:bg-[#f3f4f6]" aria-label="关闭文档目录"><X size={17} /></button><DocumentTree key={workspaceScopeKey} {...tree} workspaceScopeKey={workspaceScopeKey} projectSwitcher={projectSwitcher} {...(document ? { activeDocumentId: document.id } : {})} onDocumentSelect={(id) => { setTreeOpen(false); void selectDocument(id); }} /></aside></div> : null}
+      </>
+    </section>
   );
 }
 
 function FileState() {
-  return <div className="mx-auto grid h-12 w-12 place-items-center rounded-md border border-[#d0d7de] bg-[#f6f8fa] text-2xl text-[#57606a]">#</div>;
+  return <div className="mx-auto grid h-12 w-12 place-items-center rounded-md border border-[#ccd5e1] bg-[#f2f5fa] text-2xl text-[#5d6b83]">#</div>;
 }

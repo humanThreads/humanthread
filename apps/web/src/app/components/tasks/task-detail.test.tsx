@@ -3,12 +3,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TaskDetail } from "./task-detail";
+import { initialTaskTab, TaskDetail } from "./task-detail";
 
 vi.mock("./task-editor", () => ({ TaskEditor: ({ contentMarkdown }: { contentMarkdown: string }) => <div data-testid="task-editor" data-content-markdown={contentMarkdown}>正文编辑器</div> }));
-vi.mock("./task-loop-launcher", () => ({
-  TaskLoopLauncher: ({ loopRun }: { loopRun: { id: string } | null }) => <aside aria-label="Loop 启动设置" data-loop-run={loopRun?.id ?? ""}>独立启动器</aside>,
-}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
 export const detailFixture = {
@@ -28,27 +25,76 @@ export const detailFixture = {
 afterEach(cleanup);
 
 describe("TaskDetail", () => {
-  it("shares primary fields, editor and independent content/activity scroll regions", () => {
+  it("同任务新服务端投影后评论写入新版本，本地版本回传不取消刷新", async () => {
+    const user = userEvent.setup();
+    const page = { total: 21, limit: 20, hasMore: true, nextCursor: "next" };
+    const initial = { ...detailFixture, collections: { comments: page, activities: page, childTasks: page, reminders: page, attachments: page, predecessorDependencies: page, successorDependencies: page } };
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => new Response(JSON.stringify(init?.method === "POST" ? { ok: true, result: { version: 10 } } : { ok: true, items: [], pageInfo: { ...page, total: 22 } })));
+    vi.stubGlobal("fetch", fetcher);
+    const base = { layout: "page" as const, queryString: "", members: [], projects: [], labels: [], agentProfiles: [] };
+    const { rerender } = render(<TaskDetail {...base} detail={initial} />);
+    await user.click(screen.getByRole("tab", { name: "协作" }));
+    rerender(<TaskDetail {...base} detail={{ ...initial, task: { ...initial.task, version: 9, comments: [] }, collections: { ...initial.collections } }} />);
+    await user.type(screen.getByLabelText("评论内容"), "新版本评论");
+    await user.click(screen.getByRole("button", { name: "添加评论" }));
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).expectedVersion).toBe(9);
+    expect(await screen.findByText(/评论已发表/)).toBeTruthy();
+    expect(fetcher.mock.calls.filter(([, init]) => !init?.method)).toHaveLength(2);
+    vi.unstubAllGlobals();
+  });
+  it("详情头部使用子任务真实总数并将分页合同传给协作和关联", async () => {
+    const pageInfo = { total: 51, limit: 20, hasMore: true, nextCursor: "next" };
+    const user = userEvent.setup();
+    render(<TaskDetail detail={{ ...detailFixture, collections: { comments: pageInfo, activities: pageInfo, childTasks: pageInfo, reminders: pageInfo, predecessorDependencies: pageInfo, successorDependencies: pageInfo, attachments: pageInfo, documentLinks: pageInfo }, includeArchived: true }} layout="page" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
+    expect(screen.getByText("子任务 51")).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "协作" }));
+    expect(screen.getByRole("button", { name: "加载更多评论" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "加载更多提醒" })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "关联" }));
+    expect(screen.getByRole("button", { name: "加载更多子任务" })).toBeTruthy();
+    for (const name of ["加载更多前向依赖", "加载更多后向依赖", "加载更多附件", "加载更多关联文档"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+  });
+  it("shares primary fields, read-only content and independent content/activity scroll regions", async () => {
+    const user = userEvent.setup();
     const { container } = render(<TaskDetail detail={detailFixture} layout="panel" queryString="relation=assigned&taskId=task_1" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
     expect(screen.getByRole("heading", { name: "发布内部版本" })).toBeTruthy();
     expect(screen.getByText("HT100001")).toBeTruthy();
     expect(screen.getByLabelText("任务状态")).toBeTruthy();
     expect(screen.getByLabelText("任务负责人")).toBeTruthy();
     expect(screen.getByLabelText("任务优先级")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "编辑正文" })).toBeTruthy();
+    expect(screen.queryByTestId("task-editor")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "编辑正文" }));
     expect(screen.getByTestId("task-editor")).toBeTruthy();
     expect(container.querySelector("[data-task-detail-scroll]")?.className).toContain("overflow-y-auto");
     expect(screen.getByRole("link", { name: "全屏打开" }).getAttribute("href")).toBe("/tasks/task_1");
     expect(screen.getByRole("link", { name: "关闭详情" }).getAttribute("href")).not.toContain("taskId");
   });
 
-  it("gives the full task page a dedicated Loop launcher rail without duplicating it in the side panel", () => {
-    const { rerender } = render(<TaskDetail detail={detailFixture} layout="page" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
+  it("uses the reviewed page structure with six labelled fields and no duplicate white detail surface", () => {
+    const { container } = render(<TaskDetail detail={detailFixture} layout="page" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
 
-    expect(screen.getByLabelText("Loop 启动设置").textContent).toContain("独立启动器");
-    expect(screen.getByRole("tab", { name: "Loop" })).toBeTruthy();
+    const article = container.querySelector(".dashboard-task-detail");
+    expect(article?.className).not.toContain("bg-white");
+    expect(container.querySelector(".dashboard-task-detail__page-body")).toBeTruthy();
+    expect([...container.querySelectorAll(".dashboard-detail-field > small")].map((node) => node.textContent)).toEqual([
+      "状态", "负责人", "优先级", "项目", "截止时间", "定时规则",
+    ]);
+    expect(container.querySelector(".dashboard-detail-meta")?.textContent).toContain("创建人");
+    expect(container.querySelector(".dashboard-task-editor")).toBeNull();
+  });
 
-    rerender(<TaskDetail detail={detailFixture} layout="panel" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
-    expect(screen.queryByLabelText("Loop 启动设置")).toBeNull();
+  it("uses the reviewed split, paired and stacked document structures on detail tabs", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<TaskDetail detail={detailFixture} layout="page" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
+
+    await user.click(screen.getByRole("tab", { name: "协作" }));
+    expect(container.querySelector(".dashboard-detail-split > .dashboard-detail-main-column > .dashboard-detail-section--main")).toBeTruthy();
+    expect(container.querySelector(".dashboard-detail-main-column")?.textContent).toContain("协作设置");
+    expect(container.querySelector(".dashboard-detail-split > .dashboard-detail-side")).toBeTruthy();
+
+    await user.click(screen.getByRole("tab", { name: "关联" }));
+    expect(container.querySelector(".dashboard-detail-grid--pair > .dashboard-detail-section--wide")).toBeTruthy();
   });
 
   it("does not expose the internal task ID when the detail has no shortId", () => {
@@ -57,17 +103,12 @@ describe("TaskDetail", () => {
     expect(container.textContent).not.toContain("task_1");
   });
 
-  it("normalizes null task content before passing it to the editor boundary", () => {
+  it("normalizes null task content before passing it to the editor boundary", async () => {
+    const user = userEvent.setup();
     render(<TaskDetail detail={{ ...detailFixture, task: { ...detailFixture.task, contentMarkdown: null } }} layout="page" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
 
+    await user.click(screen.getByRole("button", { name: "编辑正文" }));
     expect(screen.getByTestId("task-editor").getAttribute("data-content-markdown")).toBe("");
-  });
-
-  it("shows Loop progress directly below the task title when a run exists", () => {
-    render(<TaskDetail detail={{ ...detailFixture, task: { ...detailFixture.task, loopRuns: [{ id: "run_1", status: "running", currentIteration: 2, stopReason: null, version: 4, progress: { completed: 1, total: 6, percent: 17 } }] } }} layout="page" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
-
-    expect(screen.getByRole("tab", { name: "Loop" })).toBeTruthy();
-    expect(screen.getAllByRole("progressbar", { name: "Loop 运行进度 17%" })).toHaveLength(1);
   });
 
   it("shows an explicit document association action in the task relations tab", async () => {
@@ -75,24 +116,6 @@ describe("TaskDetail", () => {
     render(<TaskDetail detail={detailFixture} layout="panel" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
     await user.click(screen.getByRole("tab", { name: "关联" }));
     expect(screen.getByRole("button", { name: "关联文档" })).toBeTruthy();
-  });
-
-  it("exposes restart for a worker failure waiting for intervention", async () => {
-    const user = userEvent.setup();
-    render(<TaskDetail detail={{ ...detailFixture, task: { ...detailFixture.task, loopRuns: [{ id: "run_1", status: "waiting", statusReason: "intervention:worker_execution_failed", currentIteration: 0, stopReason: null, version: 4, progress: { completed: 1, total: 6, percent: 17 } }] } }} layout="panel" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
-
-    await user.click(screen.getByRole("tab", { name: "Loop" }));
-    expect(screen.getByRole("button", { name: "重新启动任务 Loop" })).toBeTruthy();
-  });
-
-  it("keeps the full-page Loop tab for monitoring without duplicating the launch controls", async () => {
-    const user = userEvent.setup();
-    render(<TaskDetail detail={{ ...detailFixture, task: { ...detailFixture.task, loopRuns: [{ id: "run_1", status: "waiting", statusReason: "intervention:worker_execution_failed", currentIteration: 0, stopReason: null, version: 4, progress: { completed: 1, total: 6, percent: 17 } }] } }} layout="page" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
-
-    expect(screen.getByLabelText("Loop 启动设置").getAttribute("data-loop-run")).toBe("run_1");
-    await user.click(screen.getByRole("tab", { name: "Loop" }));
-    expect(screen.queryByRole("button", { name: "重新启动任务 Loop" })).toBeNull();
-    expect(screen.getAllByRole("progressbar", { name: "Loop 运行进度 17%" })).toHaveLength(2);
   });
 
   it("hides mutation controls from read-only viewers", () => {
@@ -145,7 +168,8 @@ describe("TaskDetail", () => {
     vi.unstubAllGlobals();
   });
 
-  it("routes automated acceptance through the evidence gate instead of the status menu", () => {
+  it("routes automated acceptance through the evidence gate in the collaboration tab", async () => {
+    const user = userEvent.setup();
     render(<TaskDetail detail={{
       ...detailFixture,
       task: {
@@ -163,8 +187,24 @@ describe("TaskDetail", () => {
       },
     }} layout="page" queryString="" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
 
-    expect(screen.getByRole("region", { name: "自动验收" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "自动验收" })).toBeNull();
     expect((screen.getByRole("option", { name: "通过验收" }) as HTMLOptionElement).disabled).toBe(true);
+    await user.click(screen.getByRole("tab", { name: "协作" }));
+    expect(screen.getByRole("region", { name: "自动验收" })).toBeTruthy();
     expect((screen.getByRole("button", { name: "通过验收" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("retires the Loop tab and falls back to content for old Loop deep links", async () => {
+    render(<TaskDetail detail={detailFixture} layout="page" queryString="section=Loop" members={[]} projects={[]} labels={[]} agentProfiles={[]} />);
+
+    expect(screen.queryByRole("tab", { name: "Loop" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "正文" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("falls back to the content tab for an unknown section", () => {
+    expect(initialTaskTab("section=unknown")).toBe("content");
+    expect(initialTaskTab("section=Loop")).toBe("content");
+    expect(initialTaskTab("section=正文")).toBe("content");
+    expect(initialTaskTab("")).toBe("content");
   });
 });

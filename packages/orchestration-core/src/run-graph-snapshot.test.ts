@@ -37,12 +37,19 @@ const codeDevA: LoopGraph = graph(
     inputSchema: { type: "object" },
     outputSchema: { type: "object" },
     requiredCapabilities: ["workspace"],
+    workerRequirements: {
+      cpu: 2,
+      memoryMb: 4_096,
+      assetKinds: ["text", "image"],
+      secretScopes: ["project"],
+      networkTargets: [],
+    },
     riskRequirements: { rules: "local rules" },
     retryPolicy: { maxRetries: 1 },
     timeoutPolicy: { callback: "wait" },
   }, end],
   [
-    { id: "a-start", source: "start", target: "work", kind: "normal", outcome: "success", condition: { prompt: "secret" } },
+    { id: "a-start", source: "start", target: "work", kind: "normal", outcome: "success", condition: { "==": [{ var: "prompt" }, "secret"] } },
     { id: "a-end", source: "work", target: "end", kind: "normal", outcome: "success" },
   ],
 );
@@ -127,7 +134,17 @@ describe("resolveRunGraphSnapshot", () => {
       inputMapping: { taskId: { var: "taskId" } },
     });
     expect(snapshot.loopVersions[1]?.graph.nodes).toContainEqual(
-      expect.objectContaining({ type: "agent_action", reasoningEffort: "xhigh" }),
+      expect.objectContaining({
+        type: "agent_action",
+        reasoningEffort: "xhigh",
+        workerRequirements: {
+          cpu: 2,
+          memoryMb: 4_096,
+          assetKinds: ["image", "text"],
+          secretScopes: ["project"],
+          networkTargets: [],
+        },
+      }),
     );
     expect(JSON.stringify(snapshot)).not.toContain("promptTemplate");
     expect(snapshot.loopVersions[0]?.graph.edges[0]).not.toHaveProperty("condition");
@@ -326,10 +343,13 @@ describe("resolveRunGraphSnapshotV2", () => {
     expect(snapshot.rootLoopVersionId).toBe("project_v2");
   });
 
-  it("freezes responsibilities and derives route candidates from outgoing edges", () => {
+  it("freezes responsibilities and keeps authored targets as the default path", () => {
     const graph = graphV2();
     const projected = projectPlatformLoopGraphV2(graph);
 
+    // These targets are the default forward path only. The Router may still
+    // return to any non-start node in the frozen version, so a missing entry
+    // here is not a restriction.
     expect(projected.nodes[1]).toMatchObject({
       nodeId: "node_code_dev_a",
       responsibility: "Implement the approved requirement.",

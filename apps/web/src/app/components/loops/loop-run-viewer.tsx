@@ -14,6 +14,7 @@ import {
 } from "@xyflow/react";
 import type { LoopRouteAudit, LoopRunProjection } from "@/lib/orchestration/loop-read-model";
 import { loopFailureReasonLabel } from "../../../lib/orchestration/loop-status-reason";
+import { serializeLoopExecutionOption } from "../../../lib/orchestration/execution-target";
 import type { WorkflowInteractionField, WorkflowInteractionMessageInput, WorkflowInteractionView } from "@humanthread/shared";
 import {
   AlertTriangle,
@@ -26,8 +27,11 @@ import {
   CircleDot,
   Clock3,
   FileSearch,
+  ExternalLink,
   GitBranch,
   MonitorCog,
+  Package,
+  Play,
   RotateCcw,
   ShieldCheck,
   UserRoundCheck,
@@ -58,6 +62,7 @@ type RuntimeVisualStatus = "current" | "completed" | "failed" | "waiting" | "exh
 type RuntimeNodeData = {
   label: string;
   type: LoopRunProjection["nodes"][number]["type"];
+  executionTarget?: string;
   status: string;
   visualStatus: RuntimeVisualStatus;
   compact: boolean;
@@ -68,7 +73,7 @@ type RuntimeNodeData = {
 };
 
 type LoopExecutionOption = {
-  type: "local_agent" | "linux_worker_pool";
+  type: "execution_gateway" | "local_agent" | "linux_worker_pool";
   id: string;
   displayName: string;
   ready: boolean;
@@ -88,6 +93,7 @@ const NODE_META = {
   start: { icon: CircleDot, caption: "入口" },
   agent_action: { icon: Bot, caption: "Agent 执行" },
   platform_action: { icon: MonitorCog, caption: "平台执行" },
+  extension_action: { icon: Package, caption: "插件执行" },
   condition: { icon: GitBranch, caption: "条件路由" },
   policy_gate: { icon: ShieldCheck, caption: "自动门禁" },
   human_gate: { icon: UserRoundCheck, caption: "人工确认" },
@@ -152,12 +158,20 @@ export function LoopRunViewer({
   fetchBatch,
   loadProjection = loadLoopRunProjection,
   pollIntervalMs,
+  variant = "workspace",
 }: {
   initialProjection: LoopRunProjection;
   fetchBatch?: LoopEventBatchFetcher;
   loadProjection?: (loopRunId: string) => Promise<LoopRunProjection>;
   pollIntervalMs?: number;
+  /**
+   * `workspace` fills the viewport for the standalone run route. `embedded`
+   * keeps the same canvas and controls but lets the block header above it own
+   * the page title, so the run detail can follow the reviewed detail layout.
+   */
+  variant?: "workspace" | "embedded";
 }) {
+  const embedded = variant === "embedded";
   const router = useRouter();
   const [projection, setProjection] = useState(() => createLoopRunViewerProjection(initialProjection));
   const projectionRef = useRef(projection);
@@ -184,6 +198,8 @@ export function LoopRunViewer({
   const [restartReason, setRestartReason] = useState("");
   const [restartPending, setRestartPending] = useState(false);
   const [restartError, setRestartError] = useState<string | null>(null);
+  const [continuePending, setContinuePending] = useState(false);
+  const [continueError, setContinueError] = useState<string | null>(null);
   const [interactionError, setInteractionError] = useState<string | null>(null);
   const [selectedApprovalId, setSelectedApprovalId] = useState<string | null>(() => findWaitingApproval(initialProjection)?.id ?? null);
   const [recoveryNodeKey, setRecoveryNodeKey] = useState<string | null>(null);
@@ -253,6 +269,7 @@ export function LoopRunViewer({
         ? "人工介入已过期或运行状态已变化，页面已刷新，请重新确认当前状态。"
         : typeof responseBody.error === "string" ? responseBody.error : "交互更新失败");
       if (stale) await refreshInteractions().catch(() => undefined);
+      if (path === "/messages") throw new Error(typeof responseBody.error === "string" ? responseBody.error : "交互更新失败");
       return;
     }
     await Promise.all([refreshInteractions(), reloadTimeline(projectionRef.current.run.id, setTimelineItems)]);
@@ -401,7 +418,8 @@ export function LoopRunViewer({
       position: nodePositions[node.nodeKey] ?? autoPositions[node.nodeKey] ?? (compact ? { x: 48, y: 36 + index * 152 } : { x: 64 + index * 232, y: 96 }),
       data: {
       label: node.label,
-      type: node.type,
+        type: node.type,
+        ...(node.executionTarget === undefined ? {} : { executionTarget: node.executionTarget }),
       status: node.status,
       visualStatus: normalizeNodeStatus(node.status),
       compact,
@@ -429,11 +447,11 @@ export function LoopRunViewer({
     markerEnd: { type: MarkerType.ArrowClosed },
     ...(edge.kind === "feedback" ? { sourceHandle: "feedback-source", targetHandle: "feedback-target" } : {}),
     style: {
-      stroke: projection.activeEdgeId === edge.edgeId ? "#0969da" : edge.kind === "feedback" ? "#8250df" : "#8c959f",
+      stroke: projection.activeEdgeId === edge.edgeId ? "#0969da" : edge.kind === "feedback" ? "#8250df" : "#97a5b7",
       strokeWidth: projection.activeEdgeId === edge.edgeId ? 2.5 : 1.5,
       strokeDasharray: edge.kind === "feedback" ? "7 4" : undefined,
     },
-    labelStyle: { fill: "#57606a", fontSize: 11, fontWeight: 600 },
+    labelStyle: { fill: "#5d6b83", fontSize: 11, fontWeight: 600 },
     labelBgStyle: { fill: "#ffffff", fillOpacity: 0.92 },
     data: { traversalCount: edge.traversalCount, limit: edge.limit, kind: edge.kind },
   })), [projection.activeEdgeId, projection.edges, reducedMotion]);
@@ -453,10 +471,10 @@ export function LoopRunViewer({
       : null, [projection.parentRun, projection.run.id, projection.run.status, selectedChildRun]);
   const canRestartTaskLoop = !projection.parentRun
     && Boolean(projection.run.taskId)
-    && ["failed", "cancelled", "exhausted"].includes(projection.run.status);
+    && RESTARTABLE_RUN_STATUSES.has(projection.run.status);
   const canCancelRun = Boolean(projection.run.taskId)
     && !["completed", "failed", "cancelled", "exhausted"].includes(projection.run.status);
-  const recoveryNodes = useMemo(() => projection.nodes.filter((node) => node.type !== "start"), [projection.nodes]);
+  const recoveryNodes = useMemo(() => projection.nodes.filter((node) => isRecoveryTargetType(node.type)), [projection.nodes]);
   const defaultRecoveryNodeKey = useMemo(() => (
     projection.nodes.find((node) => normalizeNodeStatus(node.status) === "failed")?.nodeKey
       ?? projection.nodes.find((node) => normalizeNodeStatus(node.status) === "current")?.nodeKey
@@ -512,9 +530,7 @@ export function LoopRunViewer({
         body: JSON.stringify({
           command: "start",
           commandId: createUiCommandId(),
-          executionTarget: target.type === "linux_worker_pool"
-            ? { type: target.type, workerPoolId: target.id }
-            : { type: target.type, agentProfileId: target.id },
+          executionTarget: serializeLoopExecutionOption(target),
         }),
       });
       const body = await response.json() as { ok?: boolean; result?: { id?: string }; error?: string };
@@ -527,6 +543,34 @@ export function LoopRunViewer({
       setRetryingChildRunId(null);
     }
   }, [projection.run.id, projection.run.taskId, retryingChildRunId, router]);
+  /**
+   * Continue is deliberately different from "重新开始任务 Loop": it keeps this
+   * Run, resumes at the node that failed, and starts a fresh counter budget so
+   * an exhausted optimization loop can make progress again.
+   */
+  const continueFailedRun = useCallback(async () => {
+    if (continuePending) return;
+    setContinuePending(true);
+    setContinueError(null);
+    try {
+      const response = await fetch(`/api/loop-runs/${encodeURIComponent(projectionRef.current.run.id)}/commands`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({
+          command: "continue",
+          commandId: createUiCommandId(),
+        }),
+      });
+      const body = await response.json() as { ok?: boolean; error?: string };
+      if (!response.ok || !body.ok) throw new Error(body.error ?? "从失败节点继续失败");
+      await reload();
+      router.refresh();
+    } catch (error) {
+      setContinueError(error instanceof Error ? error.message : "从失败节点继续失败");
+    } finally {
+      setContinuePending(false);
+    }
+  }, [continuePending, reload, router]);
   const cancelRun = useCallback(async () => {
     const taskId = projection.run.taskId;
     if (!taskId || cancellingRun) return;
@@ -550,26 +594,34 @@ export function LoopRunViewer({
   const latestRouteDecision = [...projection.activities].reverse().find((activity) => activity.routeDecision)?.routeDecision ?? null;
   const completedCount = projection.nodes.filter((node) => normalizeNodeStatus(node.status) === "completed").length;
   const progress = projection.nodes.length === 0 ? 0 : Math.round((completedCount / projection.nodes.length) * 100);
+  // The waiting node carries the interaction identity in its reason; the Run
+  // reason mirrors it. Showing the link here is what lets a project member open
+  // the Worker-hosted page without reading terminal output.
+  const tuiPageInteractionId = tuiPageInteractionIdOf(projection);
 
   return (
-    <div className="grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto] overflow-y-auto bg-[#f6f8fa] lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
-      <main className="grid min-w-0 grid-rows-[auto_360px] overflow-visible lg:min-h-0 lg:grid-rows-[auto_minmax(360px,1fr)] lg:overflow-hidden">
-        <header className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3 border-b border-[#d0d7de] bg-white px-4 py-3 sm:px-5">
-          <div className="min-w-0">
+    <div className={embedded
+      ? "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto] border border-[#ccd5e1] bg-white lg:grid-cols-[minmax(0,1fr)_320px]"
+      : "grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto] overflow-y-auto bg-[#f2f5fa] lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden"}>
+      <main className={embedded
+        ? "grid min-w-0 grid-rows-[auto_460px] border-b border-[#ccd5e1]"
+        : "grid min-w-0 grid-rows-[auto_360px] overflow-visible lg:min-h-0 lg:grid-rows-[auto_minmax(360px,1fr)] lg:overflow-hidden"}>
+        <header className={`flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3 border-b border-[#ccd5e1] bg-white px-4 py-3 sm:px-5 ${embedded ? "!py-2" : ""}`}>
+          <div className={embedded ? "hidden" : "min-w-0"}>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-base font-semibold text-[#24292f]">Loop 运行 {projection.run.id}</h1>
+              <h1 className="truncate text-base font-semibold text-[#17233a]">Loop 运行 {projection.run.id}</h1>
               <RunStatus status={projection.run.status} />
             </div>
-            <p className="mt-1 text-xs text-[#57606a]">定义 v{projection.definitionVersion} · 投影 v{projection.projectionVersion} · 游标 {projection.eventCursor}</p>
+            <p className="mt-1 text-xs text-[#5d6b83]">定义 v{projection.definitionVersion} · 投影 v{projection.projectionVersion} · 游标 {projection.eventCursor}</p>
           </div>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {waitingApproval ? <WorkbenchButton onClick={() => openApproval(waitingApproval.id)} size="small" type="button" variant="primary"><UserRoundCheck aria-hidden="true" className="h-3.5 w-3.5" />立即审批</WorkbenchButton> : null}
             {canCancelRun ? <WorkbenchButton disabled={cancellingRun || retryingChildRunId !== null} onClick={() => void cancelRun()} size="small" type="button"><Ban aria-hidden="true" className="h-3.5 w-3.5" />{cancellingRun ? "正在取消" : "取消 Loop"}</WorkbenchButton> : null}
             {retryTarget ? (
               <div className="flex items-center gap-2">
-                <label className="text-xs font-medium text-[#57606a]">
+                <label className="text-xs font-medium text-[#5d6b83]">
                   恢复节点
-                  <select aria-label="恢复节点" className="ml-1 rounded-md border border-[#d0d7de] bg-white px-2 py-1 text-xs text-[#24292f]" value={selectedRecoveryNodeKey ?? ""} onChange={(event) => setRecoveryNodeKey(event.currentTarget.value)}>
+                  <select aria-label="恢复节点" className="ml-1 rounded-md border border-[#ccd5e1] bg-white px-2 py-1 text-xs text-[#17233a]" value={selectedRecoveryNodeKey ?? ""} onChange={(event) => setRecoveryNodeKey(event.currentTarget.value)}>
                     {recoveryNodes.map((node) => <option key={node.nodeKey} value={node.nodeKey}>{node.label}</option>)}
                   </select>
                 </label>
@@ -588,12 +640,34 @@ export function LoopRunViewer({
                 进入任务流程<ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
               </WorkbenchButton>
             ) : null}
-            <div className="flex items-center gap-2 text-xs text-[#57606a]" role="status" aria-live="polite">
+            <div className="flex items-center gap-2 text-xs text-[#5d6b83]" role="status" aria-live="polite">
               <span className={`h-2 w-2 rounded-full ${stream.state === "connected" ? "bg-[#1f883d]" : "bg-[#bf8700]"}`} />
               {stream.state === "connected" ? "事件流已连接" : stream.state === "connecting" ? "正在连接" : "正在重连"}
             </div>
             {retryError ? <span className="basis-full text-right text-xs text-[#cf222e]" role="alert">{retryError}</span> : null}
           </div>
+          {tuiPageInteractionId ? (
+            <section
+              aria-label="页面交互等待"
+              className="flex basis-full flex-wrap items-center gap-3 border border-[#d4a72c] bg-[#fff8c5] px-3 py-2"
+            >
+              <Clock3 aria-hidden="true" className="h-4 w-4 shrink-0 text-[#7d4e00]" />
+              <div className="min-w-0 text-xs leading-5 text-[#7d4e00]">
+                <p className="font-semibold">等待项目成员提交页面</p>
+                <p>执行 Worker 保持占用，页面提交后自动继续，本次等待不会超时。</p>
+              </div>
+              <WorkbenchButton
+                className="ml-auto shrink-0"
+                href={`/loop-interactions/${encodeURIComponent(tuiPageInteractionId)}`}
+                size="small"
+                target="_blank"
+                rel="noreferrer"
+                variant="primary"
+              >
+                <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />打开页面
+              </WorkbenchButton>
+            </section>
+          ) : null}
         </header>
 
         <section
@@ -624,13 +698,13 @@ export function LoopRunViewer({
             onPaneClick={() => setNodeMenu(null)}
             onNodeDragStop={(_, node) => setNodePositions((current) => ({ ...current, [node.id]: node.position }))}
           >
-            <Background color="#d8dee4" gap={24} size={1} />
+            <Background color="#dde4ee" gap={24} size={1} />
             <Controls showInteractive={false} />
           </ReactFlow>
           {nodeMenu ? (() => {
             const menuNode = projection.nodes.find((candidate) => candidate.nodeKey === nodeMenu.nodeKey);
             const blockReason = nodeRestartBlockReason(projection, menuNode);
-            return <div role="menu" aria-label="节点操作" style={{ position: "fixed", left: nodeMenu.x, top: nodeMenu.y, zIndex: 60 }} className="min-w-44 rounded-md border border-[#d0d7de] bg-white p-1 text-sm shadow-lg">
+            return <div role="menu" aria-label="节点操作" style={{ position: "fixed", left: nodeMenu.x, top: nodeMenu.y, zIndex: 60 }} className="min-w-44 rounded-md border border-[#ccd5e1] bg-white p-1 text-sm shadow-lg">
               <button
                 type="button"
                 role="menuitem"
@@ -643,50 +717,55 @@ export function LoopRunViewer({
                   setRestartReason("");
                   setRestartTargetKey(nodeMenu.nodeKey);
                 }}
-                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[#24292f] hover:bg-[#f6f8fa] disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[#17233a] hover:bg-[#f2f5fa] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />从该节点启动
               </button>
-              {blockReason ? <p className="px-2 py-1 text-[11px] text-[#8c959f]">{blockReason}</p> : null}
+              {blockReason ? <p className="px-2 py-1 text-[11px] text-[#97a5b7]">{blockReason}</p> : null}
             </div>;
           })() : null}
           <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-2" aria-label="运行图图例">
-            <span className="inline-flex items-center gap-1 border border-[#d0d7de] bg-white/95 px-2 py-1 text-[11px] font-medium text-[#57606a]"><ArrowDownLeft className="h-3 w-3 text-[#8250df]" />虚线为返工路径</span>
-            <span className="inline-flex items-center gap-1 border border-[#d0d7de] bg-white/95 px-2 py-1 text-[11px] font-medium text-[#57606a]"><RotateCcw className="h-3 w-3" />数字为经过次数 / 上限</span>
+            <span className="inline-flex items-center gap-1 border border-[#ccd5e1] bg-white/95 px-2 py-1 text-[11px] font-medium text-[#5d6b83]"><ArrowDownLeft className="h-3 w-3 text-[#8250df]" />虚线为返工路径</span>
+            <span className="inline-flex items-center gap-1 border border-[#ccd5e1] bg-white/95 px-2 py-1 text-[11px] font-medium text-[#5d6b83]"><RotateCcw className="h-3 w-3" />数字为经过次数 / 上限</span>
           </div>
-          <button className="absolute right-3 top-3 inline-flex h-8 items-center gap-1.5 rounded-md border border-[#d0d7de] bg-white px-3 text-xs font-semibold text-[#24292f] shadow-sm hover:bg-[#f6f8fa]" onClick={() => setNodePositions({})} type="button"><RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />重置布局</button>
+          <button className="absolute right-3 top-3 inline-flex h-8 items-center gap-1.5 rounded-md border border-[#ccd5e1] bg-white px-3 text-xs font-semibold text-[#17233a] shadow-sm hover:bg-[#f2f5fa]" onClick={() => setNodePositions({})} type="button"><RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />重置布局</button>
         </section>
       </main>
 
-      <aside className="min-w-0 overflow-visible border-t border-[#d0d7de] bg-white lg:min-h-0 lg:overflow-y-auto lg:border-l lg:border-t-0" aria-label="Loop 运行详情">
-        {isTerminalFailure(projection.run.status) ? <section className="border-b border-[#f1aeb5] bg-[#fff5f5] px-4 py-3" aria-label="Loop 失败恢复">
-          <div className="flex items-start gap-2 text-sm text-[#cf222e]"><AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" /><div><p className="font-semibold">{loopFailureReasonLabel(projection.run.statusReason)}</p><p className="mt-1 text-xs leading-5 text-[#57606a]">{canRestartTaskLoop ? "未创建 Agent 运行。重新开始将创建新的任务 Loop，原失败记录会保留供排查。" : "请查看失败节点和运行证据；若这是子流程，请从父流程选择恢复节点。"}</p></div></div>
-          {canRestartTaskLoop ? <WorkbenchButton className="mt-3" disabled={retryingChildRunId !== null} onClick={() => void restartTaskLoop()} size="small" type="button" variant="primary"><RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />重新开始任务 Loop</WorkbenchButton> : null}
-        </section> : null}
-        <section className="border-b border-[#d0d7de] px-4 py-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-[#24292f]">运行进度</h2>
-            <span className="text-xs font-semibold tabular-nums text-[#24292f]">{completedCount}/{projection.nodes.length}</span>
+      <aside className="min-w-0 overflow-visible border-t border-[#ccd5e1] bg-white lg:min-h-0 lg:overflow-y-auto lg:border-l lg:border-t-0" aria-label="Loop 运行详情">
+        {canRestartTaskLoop ? <section className="border-b border-[#f1aeb5] bg-[#fff5f5] px-4 py-3" aria-label="Loop 失败恢复">
+           <div className="flex items-start gap-2 text-sm text-[#cf222e]"><AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" /><div><p className="font-semibold">{loopFailureReasonLabel(projection.run.statusReason)}</p><p className="mt-1 text-xs leading-5 text-[#5d6b83]">{canRestartTaskLoop ? "从失败节点继续会保留已成功节点并重置运行计数器；重新开始任务 Loop 则会创建一条新的运行记录。" : "请查看失败节点和运行证据；若这是子流程，请从父流程选择恢复节点。"}</p></div></div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {canRestartTaskLoop ? <WorkbenchButton disabled={continuePending || retryingChildRunId !== null} onClick={() => void continueFailedRun()} size="small" type="button" variant="primary"><Play aria-hidden="true" className="h-3.5 w-3.5" />{continuePending ? "正在继续" : "从失败节点继续"}</WorkbenchButton> : null}
+            {canRestartTaskLoop ? <WorkbenchButton disabled={continuePending || retryingChildRunId !== null} onClick={() => void restartTaskLoop()} size="small" type="button"><RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />重新开始任务 Loop</WorkbenchButton> : null}
           </div>
-          <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#d8dee4]" aria-label={`运行进度 ${progress}%`} role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+          {canRestartTaskLoop ? <p className="mt-2 text-xs leading-5 text-[#5d6b83]">继续操作仅从失败节点重新执行，已成功节点保留；转换次数、重复次数、回边计数与进度指纹全部归零，失败节点的尝试次数从 1 重新开始。</p> : null}
+          {continueError ? <div role="alert" className="mt-3 rounded-md border border-[#f1aeb5] bg-[#fff5f5] px-3 py-2 text-sm text-[#cf222e]">{continueError}</div> : null}
+        </section> : null}
+        <section className="border-b border-[#ccd5e1] px-4 py-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-[#17233a]">运行进度</h2>
+            <span className="text-xs font-semibold tabular-nums text-[#17233a]">{completedCount}/{projection.nodes.length}</span>
+          </div>
+          <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#dde4ee]" aria-label={`运行进度 ${progress}%`} role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
             <div className="h-full bg-[#1f883d] transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${progress}%` }} />
           </div>
-          {waitingApproval ? <button type="button" onClick={() => openApproval(waitingApproval.id)} className="mt-3 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-[#1f883d] px-3 text-sm font-semibold text-white hover:bg-[#1a7f37] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1f883d]"><UserRoundCheck aria-hidden="true" className="h-4 w-4" />立即审批</button> : null}
+          {waitingApproval ? <button type="button" onClick={() => openApproval(waitingApproval.id)} className="mt-3 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-[#0969da] px-3 text-sm font-semibold text-white hover:bg-[#0550ae] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0969da]"><UserRoundCheck aria-hidden="true" className="h-4 w-4" />立即审批</button> : null}
           <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
-            <div><dt className="text-[#6e7781]">节点跳转</dt><dd className="mt-1 font-semibold tabular-nums text-[#24292f]">{projection.run.transitionCount}</dd></div>
-            <div><dt className="text-[#6e7781]">返工次数</dt><dd className="mt-1 font-semibold tabular-nums text-[#24292f]">{projection.run.repeatCount}</dd></div>
-            {projection.run.executionTarget ? <div className="col-span-2"><dt className="text-[#6e7781]">执行目标</dt><dd className="mt-1 break-words font-semibold text-[#24292f]">{loopExecutionTargetLabel(projection.run.executionTarget)}</dd></div> : null}
+            <div><dt className="text-[#5d6b83]">节点跳转</dt><dd className="mt-1 font-semibold tabular-nums text-[#17233a]">{projection.run.transitionCount}</dd></div>
+            <div><dt className="text-[#5d6b83]">返工次数</dt><dd className="mt-1 font-semibold tabular-nums text-[#17233a]">{projection.run.repeatCount}</dd></div>
+            {projection.run.executionTarget ? <div className="col-span-2"><dt className="text-[#5d6b83]">执行目标</dt><dd className="mt-1 break-words font-semibold text-[#17233a]">{loopExecutionTargetLabel(projection.run.executionTarget)}</dd></div> : null}
           </dl>
           {projection.run.stopReason ? (
-            <div className="mt-4 flex gap-2 border border-[#d0d7de] bg-[#f6f8fa] p-3 text-xs leading-5 text-[#24292f]">
+            <div className="mt-4 flex gap-2 border border-[#ccd5e1] bg-[#f2f5fa] p-3 text-xs leading-5 text-[#17233a]">
               <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[#9a6700]" />
-              <div><div className="font-semibold">停止原因</div><div className="mt-0.5 break-words text-[#57606a]">{projection.run.stopReason}</div></div>
+              <div><div className="font-semibold">停止原因</div><div className="mt-0.5 break-words text-[#5d6b83]">{projection.run.stopReason}</div></div>
             </div>
           ) : null}
         </section>
 
-        <div aria-label="Loop 详情视图" className="sticky top-0 z-10 grid grid-cols-2 border-b border-[#d0d7de] bg-white sm:grid-cols-4" role="tablist">
-          {LOOP_DETAIL_TABS.map(([key, label]) => <button aria-selected={detailTab === key} className={`min-w-0 px-2 py-3 text-xs font-semibold ${detailTab === key ? "border-b-2 border-[#0969da] text-[#0969da]" : "text-[#57606a] hover:bg-[#f6f8fa]"}`} key={key} onClick={() => { detailTabChosenRef.current = true; setDetailTab(key); }} role="tab" type="button">{label}</button>)}
+        <div aria-label="Loop 详情视图" className="sticky top-0 z-10 grid grid-cols-2 border-b border-[#ccd5e1] bg-white sm:grid-cols-4" role="tablist">
+          {LOOP_DETAIL_TABS.map(([key, label]) => <button aria-selected={detailTab === key} className={`min-w-0 px-2 py-3 text-xs font-semibold ${detailTab === key ? "border-b-2 border-[#0969da] text-[#0969da]" : "text-[#5d6b83] hover:bg-[#f2f5fa]"}`} key={key} onClick={() => { detailTabChosenRef.current = true; setDetailTab(key); }} role="tab" type="button">{label}</button>)}
         </div>
         {detailTab === "live" ? (
           selectedNode?.attempts.length
@@ -694,31 +773,31 @@ export function LoopRunViewer({
                 loopRunId={projection.run.id}
                 attempt={selectedNode.attempts[selectedNode.attempts.length - 1]!}
               />
-            : <section className="px-4 py-4" aria-label="实时执行"><p className="text-sm text-[#57606a]">该节点尚未开始执行。</p></section>
+            : <section className="px-4 py-4" aria-label="实时执行"><p className="text-sm text-[#5d6b83]">该节点尚未开始执行。</p></section>
         ) : null}
         {detailTab === "run" ? <section className="px-4 py-4" aria-label="运行详情">
-          <div className="mb-3 flex items-center justify-between gap-3"><h2 className="text-sm font-semibold text-[#24292f]">运行活动</h2><span className="text-xs tabular-nums text-[#57606a]">{projection.activities.length} 条</span></div>
-          {projection.activities.length === 0 ? <p className="text-sm text-[#57606a]">等待首个运行事件。</p> : <ol className="grid gap-3">{projection.activities.slice(-100).reverse().map((activity) => <li className="border-l-2 border-[#d0d7de] pl-3 text-xs" key={`${activity.cursor}:${activity.id}`}><div className="font-medium text-[#24292f]">{activity.summary}</div><div className="mt-1 text-[#6e7781]">#{activity.cursor} · {formatTime(activity.occurredAt)}</div></li>)}</ol>}
+          <div className="mb-3 flex items-center justify-between gap-3"><h2 className="text-sm font-semibold text-[#17233a]">运行活动</h2><span className="text-xs tabular-nums text-[#5d6b83]">{projection.activities.length} 条</span></div>
+          {projection.activities.length === 0 ? <p className="text-sm text-[#5d6b83]">等待首个运行事件。</p> : <ol className="grid gap-3">{projection.activities.slice(-100).reverse().map((activity) => <li className="border-l-2 border-[#ccd5e1] pl-3 text-xs" key={`${activity.cursor}:${activity.id}`}><div className="font-medium text-[#17233a]">{activity.summary}</div><div className="mt-1 text-[#5d6b83]">#{activity.cursor} · {formatTime(activity.occurredAt)}</div></li>)}</ol>}
           <RouteDecisionPanel decision={latestRouteDecision} />
         </section> : null}
         {detailTab === "evidence" ? <section className="px-4 py-4">
           <div className="flex items-center gap-2">
-            <FileSearch aria-hidden="true" className="h-4 w-4 text-[#57606a]" />
-            <h2 className="text-sm font-semibold text-[#24292f]">节点尝试与证据</h2>
+            <FileSearch aria-hidden="true" className="h-4 w-4 text-[#5d6b83]" />
+            <h2 className="text-sm font-semibold text-[#17233a]">节点尝试与证据</h2>
           </div>
-          <label className="mt-3 block text-xs font-medium text-[#57606a]">
+          <label className="mt-3 block text-xs font-medium text-[#5d6b83]">
             节点
-            <select className="mt-1 w-full rounded-md border border-[#d0d7de] bg-white px-2 py-2 text-sm text-[#24292f]" value={selectedNodeKey ?? ""} onChange={(event) => setSelectedNodeKey(event.currentTarget.value)}>
+            <select className="mt-1 w-full rounded-md border border-[#ccd5e1] bg-white px-2 py-2 text-sm text-[#17233a]" value={selectedNodeKey ?? ""} onChange={(event) => setSelectedNodeKey(event.currentTarget.value)}>
               {projection.nodes.map((node) => <option key={node.nodeKey} value={node.nodeKey}>{node.label}</option>)}
             </select>
           </label>
-          {selectedNode ? <AttemptEvidence node={selectedNode} /> : <p className="mt-4 text-sm text-[#57606a]">当前没有节点详情。</p>}
+          {selectedNode ? <AttemptEvidence node={selectedNode} /> : <p className="mt-4 text-sm text-[#5d6b83]">当前没有节点详情。</p>}
         </section> : null}
         {detailTab === "timeline" ? <><LoopTimeline items={timelineItems} currentInteraction={currentInteraction} query={timelineQuery} onQueryChange={setTimelineQuery} onExport={exportTimeline} />
         {interactionError ? <div role="alert" className="mx-4 mt-3 border border-[#cf222e55] bg-[#ffebe9] px-3 py-2 text-xs leading-5 text-[#cf222e]">{interactionError}</div> : null}
         {currentInteraction ? <>
           <WorkflowInteractionThread interaction={currentInteraction} />
-          <WorkflowInteractionComposer interaction={currentInteraction} fields={interactionFields(currentInteraction)} enabled={interactionCapabilities.canReply} onSubmit={submitInteractionMessage} />
+          <WorkflowInteractionComposer key={currentInteraction.id} interaction={currentInteraction} fields={interactionFields(currentInteraction)} enabled={interactionCapabilities.canReply} onSubmit={submitInteractionMessage} />
           <WorkflowApprovalControls
             interaction={currentInteraction}
             canConfirm={interactionCapabilities.canConfirm}
@@ -734,25 +813,25 @@ export function LoopRunViewer({
       {selectedApproval ? <ApprovalDecisionDialog key={selectedApproval.id} open approval={selectedApproval} onClose={closeApproval} onDecided={({ approvalId }) => onApprovalDecided(approvalId)} /> : null}
       {restartTargetKey ? (() => {
         const restartNode = projection.nodes.find((candidate) => candidate.nodeKey === restartTargetKey);
-        return <div role="dialog" aria-modal="true" aria-label="从节点重新启动" className="fixed inset-0 z-50 grid place-items-center bg-[#1f2328]/45 p-4">
-          <div className="w-full max-w-md rounded-lg border border-[#d0d7de] bg-white p-5 shadow-xl">
-            <h2 className="text-base font-semibold text-[#24292f]">从节点重新启动</h2>
-            <p className="mt-2 text-sm leading-6 text-[#57606a]">
+        return <div role="dialog" aria-modal="true" aria-label="从节点重新启动" className="fixed inset-0 z-50 grid place-items-center bg-[#17233a]/45 p-4">
+          <div className="w-full max-w-md rounded-lg border border-[#ccd5e1] bg-white p-5 shadow-xl">
+            <h2 className="text-base font-semibold text-[#17233a]">从节点重新启动</h2>
+            <p className="mt-2 text-sm leading-6 text-[#5d6b83]">
               将从「{restartNode?.label ?? restartTargetKey}」重新执行：该节点的失败计数会清零，其下游节点会按运行图重新流转。若该节点涉及推送、发版等外部副作用，请先确认现状再继续。
             </p>
-            <label className="mt-4 grid gap-1.5 text-sm font-semibold text-[#24292f]">
+            <label className="mt-4 grid gap-1.5 text-sm font-semibold text-[#17233a]">
               重跑原因（可选）
               <textarea
                 aria-label="重跑原因（可选）"
                 value={restartReason}
                 onChange={(event) => setRestartReason(event.target.value)}
                 rows={3}
-                className="resize-y rounded-md border border-[#8c959f] px-3 py-2 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-2 focus:ring-[#0969da]/10"
+                className="resize-y rounded-md border border-[#97a5b7] px-3 py-2 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-2 focus:ring-[#0969da]/10"
               />
             </label>
             {restartError ? <div role="alert" className="mt-3 rounded-md border border-[#f1aeb5] bg-[#fff5f5] px-3 py-2 text-sm text-[#cf222e]">{restartError}</div> : null}
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" disabled={restartPending} onClick={() => setRestartTargetKey(null)} className="h-9 rounded-md border border-[#d0d7de] bg-white px-3 text-sm font-semibold disabled:opacity-50">取消</button>
+              <button type="button" disabled={restartPending} onClick={() => setRestartTargetKey(null)} className="h-9 rounded-md border border-[#ccd5e1] bg-white px-3 text-sm font-semibold disabled:opacity-50">取消</button>
               <button type="button" disabled={restartPending} onClick={() => void confirmRestart()} className="h-9 rounded-md bg-[#1f883d] px-4 text-sm font-semibold text-white disabled:opacity-50">{restartPending ? "重启中…" : "确认重启"}</button>
             </div>
           </div>
@@ -763,22 +842,22 @@ export function LoopRunViewer({
 }
 
 function RouteDecisionPanel({ decision }: { decision: LoopRouteAudit | null }) {
-  return <section className="border-t border-[#d0d7de] px-4 py-4" aria-label="路由决策审计">
+  return <section className="border-t border-[#ccd5e1] px-4 py-4" aria-label="路由决策审计">
     <div className="flex items-center gap-2">
-      <GitBranch aria-hidden="true" className="h-4 w-4 text-[#57606a]" />
-      <h2 className="text-sm font-semibold text-[#24292f]">路由决策</h2>
+      <GitBranch aria-hidden="true" className="h-4 w-4 text-[#5d6b83]" />
+      <h2 className="text-sm font-semibold text-[#17233a]">路由决策</h2>
     </div>
-    {!decision ? <p className="mt-3 text-sm leading-6 text-[#57606a]">尚无已确认的 Agent 路由。</p> : <div className="mt-3 space-y-3 text-xs">
+    {!decision ? <p className="mt-3 text-sm leading-6 text-[#5d6b83]">尚无已确认的 Agent 路由。</p> : <div className="mt-3 space-y-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold text-[#24292f]">{decision.reasonCode}</span>
-        <span className="text-[#57606a]">{decision.sourceNodeId} → {decision.targetNodeId}</span>
+        <span className="font-semibold text-[#17233a]">{decision.reasonCode}</span>
+        <span className="text-[#5d6b83]">{decision.sourceNodeId} → {decision.targetNodeId}</span>
       </div>
-      <p className="break-words leading-5 text-[#57606a]">{decision.summary}</p>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[#6e7781]">
+      <p className="break-words leading-5 text-[#5d6b83]">{decision.summary}</p>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[#5d6b83]">
         <span>置信度 {Math.round(decision.confidence * 100)}% · Router v{decision.routerContractVersion}</span>
         <span className="font-mono" title={decision.routerContractDigest}>digest {decision.routerContractDigest.slice(0, 12)}</span>
       </div>
-      {decision.evidence.length ? <ul className="space-y-1 border-l-2 border-[#d0d7de] pl-3 text-[#57606a]">
+      {decision.evidence.length ? <ul className="space-y-1 border-l-2 border-[#ccd5e1] pl-3 text-[#5d6b83]">
         {decision.evidence.map((path) => <li className="break-all" key={path}>{path}</li>)}
       </ul> : null}
       {decision.errorSummary ? <p className="flex gap-2 border border-[#cf222e55] bg-[#ffebe9] p-2 leading-5 text-[#cf222e]"><AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />{decision.errorSummary}</p> : null}
@@ -796,6 +875,24 @@ async function reloadTimeline(loopRunId: string, setter: (items: LoopTimelineIte
 function exportTimeline(format: "json" | "markdown") {
   const url = `/api/loop-runs/${encodeURIComponent(window.location.pathname.split("/").at(-1) ?? "")}/timeline/export?format=${format}`;
   window.open(url, "_blank", "noopener,noreferrer");
+}
+
+/**
+ * Resolves the page interaction currently blocking the Run. The Run reason is
+ * authoritative because it is written in the same transaction as the wait; the
+ * node reason is the fallback for projections that only carry node detail.
+ */
+function tuiPageInteractionIdOf(projection: LoopRunProjection): string | null {
+  if (projection.run.status !== "waiting") return null;
+  const candidates = [
+    projection.run.statusReason,
+    ...projection.nodes.map((node) => node.waitingReason),
+  ];
+  for (const candidate of candidates) {
+    const match = /^tui_page_interaction:([a-f0-9]{32})$/u.exec(candidate?.trim() ?? "");
+    if (match?.[1]) return match[1];
+  }
+  return null;
 }
 
 function interactionFields(interaction: WorkflowInteractionView): WorkflowInteractionField[] {
@@ -833,21 +930,21 @@ function RuntimeNode({ id, data, selected }: NodeProps) {
   }, [id, node.compact, updateNodeInternals]);
   return (
     <div data-status={node.status} className={`w-[184px] border-2 bg-white shadow-[0_3px_10px_rgba(31,35,40,0.12)] ${selected ? "ring-2 ring-[#0969da33]" : ""} ${status.classes}`}>
-      {!isStart ? <Handle type="target" position={targetPosition} className="!h-2.5 !w-2.5 !border-2 !border-white !bg-[#57606a]" /> : null}
+      {!isStart ? <Handle type="target" position={targetPosition} className="!h-2.5 !w-2.5 !border-2 !border-white !bg-[#5d6b83]" /> : null}
       {node.hasFeedbackTarget ? <Handle id="feedback-target" type="target" position={node.compact ? Position.Right : Position.Bottom} style={node.compact ? { top: "34%" } : { left: "32%" }} className="!h-2.5 !w-2.5 !border-2 !border-white !bg-[#8250df]" /> : null}
       <div className="flex items-center gap-2 border-b border-current/20 px-3 py-2">
         <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
-        <span className="truncate text-xs font-semibold text-[#24292f]">{node.label}</span>
+        <span className="truncate text-xs font-semibold text-[#17233a]">{node.label}</span>
       </div>
       <div className="flex items-center justify-between gap-2 px-3 py-2 text-[11px]">
-        <span>{meta.caption}</span><span className="font-semibold">{status.label}</span>
+        <span>{runtimeNodeCaption(node.type, node.executionTarget)}</span><span className="font-semibold">{status.label}</span>
       </div>
       {node.quickApproval ? <button type="button" onClick={(event) => { event.stopPropagation(); node.quickApproval?.open(); }} className="nodrag nopan flex w-full items-center justify-center gap-1.5 border-t border-current/20 bg-white/70 px-3 py-2 text-[11px] font-semibold text-[#116329] hover:bg-[#dafbe1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1f883d]"><UserRoundCheck aria-hidden="true" className="h-3 w-3" />立即审批</button> : null}
       {node.childRun?.progress && node.childRun.nodes ? (
-        <div className="border-t border-current/20 bg-white/60 px-2 py-2 text-[10px] text-[#24292f]">
+        <div className="border-t border-current/20 bg-white/60 px-2 py-2 text-[10px] text-[#17233a]">
           <div className="mb-1.5 flex items-center justify-between font-semibold"><span>任务节点</span><span>{node.childRun.progress.completed} / {node.childRun.progress.total}</span></div>
           <ol className="grid gap-1">
-            {node.childRun.nodes.map((childNode) => <li className="flex min-w-0 items-center gap-1.5" key={childNode.nodeKey}><span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${["running", "ready", "active"].includes(childNode.status) ? "bg-[#0969da]" : ["succeeded", "completed"].includes(childNode.status) ? "bg-[#1f883d]" : ["failed", "cancelled"].includes(childNode.status) ? "bg-[#cf222e]" : "bg-[#8c959f]"}`} /><span className={`truncate ${["running", "ready", "active"].includes(childNode.status) ? "font-semibold text-[#0969da]" : ""}`}>{childNode.label}</span></li>)}
+            {node.childRun.nodes.map((childNode) => <li className="flex min-w-0 items-center gap-1.5" key={childNode.nodeKey}><span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${["running", "ready", "active"].includes(childNode.status) ? "bg-[#0969da]" : ["succeeded", "completed"].includes(childNode.status) ? "bg-[#1f883d]" : ["failed", "cancelled"].includes(childNode.status) ? "bg-[#cf222e]" : "bg-[#97a5b7]"}`} /><span className={`truncate ${["running", "ready", "active"].includes(childNode.status) ? "font-semibold text-[#0969da]" : ""}`}>{childNode.label}</span></li>)}
           </ol>
         </div>
       ) : null}
@@ -866,25 +963,31 @@ function RuntimeNode({ id, data, selected }: NodeProps) {
 }
 
 function AttemptEvidence({ node }: { node: LoopRunProjection["nodes"][number] }) {
-  if (node.attempts.length === 0 && !node.checklist?.length) {
-    return <p className="mt-4 text-sm leading-6 text-[#57606a]">该节点尚无执行尝试。</p>;
+  const pluginWait = node.waitingReason === "plugin_wait";
+  if (node.attempts.length === 0 && !node.checklist?.length && !pluginWait) {
+    return <p className="mt-4 text-sm leading-6 text-[#5d6b83]">该节点尚无执行尝试。</p>;
   }
   return (
     <div className="mt-4">
+      {pluginWait ? <div className="mb-4 border border-[#d4a72c66] bg-[#fff8c5] p-3 text-xs leading-5 text-[#5d4a00]" role="status">
+        <div className="font-semibold text-[#17233a]">等待插件恢复</div>
+        <div className="mt-1">插件已安全释放执行 Worker，恢复票据未在页面展示。</div>
+        {node.wakeAt ? <div className="mt-1">预计恢复：{formatDateTime(node.wakeAt)}</div> : null}
+      </div> : null}
       <RuntimeChecklist items={node.checklist ?? []} />
-      {node.attempts.length > 0 ? <div className="divide-y divide-[#d8dee4] border-y border-[#d8dee4]">
+      {node.attempts.length > 0 ? <div className="divide-y divide-[#dde4ee] border-y border-[#dde4ee]">
       {node.attempts.map((attempt) => (
         <details key={attempt.attempt} className="group py-3" open={attempt.attempt === node.attemptNo}>
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-semibold text-[#24292f]">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-semibold text-[#17233a]">
             <span>尝试 {attempt.attempt} · {attempt.workerInstance ? `Linux Worker · ${attempt.workerInstance}` : attempt.executionTarget === "linux_worker_pool" ? `Linux Worker${attempt.workerPoolDisplayName ? ` · ${attempt.workerPoolDisplayName}` : ""}` : attempt.executionTarget === "local" || attempt.executionTarget === "local_agent" || attempt.executorType === "local" ? "本地 Agent" : "平台"}</span>
             <StatusPill tone={attempt.status === "succeeded" ? "success" : attempt.status === "failed" ? "danger" : "blue"}>{attempt.status}</StatusPill>
           </summary>
-          <dl className="mt-3 grid gap-2 text-xs text-[#57606a]">
-            <div><dt className="inline font-medium text-[#24292f]">开始：</dt><dd className="inline">{attempt.startedAt ? formatDateTime(attempt.startedAt) : "未记录"}</dd></div>
-            <div><dt className="inline font-medium text-[#24292f]">结束：</dt><dd className="inline">{attempt.finishedAt ? formatDateTime(attempt.finishedAt) : "进行中"}</dd></div>
-            {attempt.executionTarget ? <div><dt className="inline font-medium text-[#24292f]">执行目标：</dt><dd className="inline">{attempt.executionTarget === "linux_worker_pool" ? "Linux Worker Pool" : attempt.executionTarget === "local" || attempt.executionTarget === "local_agent" ? "本地 Agent" : attempt.executionTarget}</dd></div> : null}
-            {attempt.workerPoolDisplayName ? <div><dt className="inline font-medium text-[#24292f]">Worker Pool：</dt><dd className="inline">{attempt.workerPoolDisplayName}</dd></div> : null}
-            {attempt.workerInstance ? <div><dt className="inline font-medium text-[#24292f]">Worker 实例：</dt><dd className="inline">{attempt.workerInstance}</dd></div> : null}
+          <dl className="mt-3 grid gap-2 text-xs text-[#5d6b83]">
+            <div><dt className="inline font-medium text-[#17233a]">开始：</dt><dd className="inline">{attempt.startedAt ? formatDateTime(attempt.startedAt) : "未记录"}</dd></div>
+            <div><dt className="inline font-medium text-[#17233a]">结束：</dt><dd className="inline">{attempt.finishedAt ? formatDateTime(attempt.finishedAt) : "进行中"}</dd></div>
+            {attempt.executionTarget ? <div><dt className="inline font-medium text-[#17233a]">执行目标：</dt><dd className="inline">{attempt.executionTarget === "linux_worker_pool" ? "Linux Worker Pool" : attempt.executionTarget === "local" || attempt.executionTarget === "local_agent" ? "本地 Agent" : attempt.executionTarget}</dd></div> : null}
+            {attempt.workerPoolDisplayName ? <div><dt className="inline font-medium text-[#17233a]">Worker Pool：</dt><dd className="inline">{attempt.workerPoolDisplayName}</dd></div> : null}
+            {attempt.workerInstance ? <div><dt className="inline font-medium text-[#17233a]">Worker 实例：</dt><dd className="inline">{attempt.workerInstance}</dd></div> : null}
           </dl>
           {attempt.status === "failed" ? <FailureSummary result={attempt.result} error={attempt.error} /> : null}
           {attempt.result !== null ? <EvidenceBlock title="结果证据" value={attempt.result} /> : null}
@@ -898,13 +1001,13 @@ function AttemptEvidence({ node }: { node: LoopRunProjection["nodes"][number] })
 
 function RuntimeChecklist({ items }: { items: NonNullable<LoopRunProjection["nodes"][number]["checklist"]> }) {
   if (items.length === 0) return null;
-  return <section className="mb-4 border border-[#d0d7de] bg-[#f6f8fa] p-3" aria-label="AI 执行清单">
-    <div className="mb-2 text-xs font-semibold text-[#24292f]">AI 执行清单</div>
+  return <section className="mb-4 border border-[#ccd5e1] bg-[#f2f5fa] p-3" aria-label="AI 执行清单">
+    <div className="mb-2 text-xs font-semibold text-[#17233a]">AI 执行清单</div>
     <ol className="grid gap-2">
-      {items.map((item) => <li className="border-l-2 border-[#d0d7de] pl-3 text-xs" key={item.id}>
-        <div className="flex flex-wrap items-center gap-2"><span className="font-medium text-[#24292f]">{item.title}</span><ChecklistStatus status={item.status} /></div>
-        {item.reason ? <p className="mt-1 break-words leading-5 text-[#57606a]">{item.reason}</p> : null}
-        {item.evidenceRefs.length ? <ul className="mt-1 grid gap-1 text-[#57606a]">{item.evidenceRefs.map((reference) => <li className="break-all" key={reference}>{reference}</li>)}</ul> : null}
+      {items.map((item) => <li className="border-l-2 border-[#ccd5e1] pl-3 text-xs" key={item.id}>
+        <div className="flex flex-wrap items-center gap-2"><span className="font-medium text-[#17233a]">{item.title}</span><ChecklistStatus status={item.status} /></div>
+        {item.reason ? <p className="mt-1 break-words leading-5 text-[#5d6b83]">{item.reason}</p> : null}
+        {item.evidenceRefs.length ? <ul className="mt-1 grid gap-1 text-[#5d6b83]">{item.evidenceRefs.map((reference) => <li className="break-all" key={reference}>{reference}</li>)}</ul> : null}
       </li>)}
     </ol>
   </section>;
@@ -926,15 +1029,15 @@ function FailureSummary({ result, error }: { result: unknown; error: unknown }) 
   if (!summary) return null;
   return <div className="mt-3 border border-[#cf222e66] bg-[#fff5f5] p-2 text-xs text-[#cf222e]" role="alert">
     <div className="font-semibold">执行失败：{summary.code}</div>
-    <div className="mt-1 leading-5 text-[#57606a]">{summary.message}</div>
+    <div className="mt-1 leading-5 text-[#5d6b83]">{summary.message}</div>
   </div>;
 }
 
 function EvidenceBlock({ title, value, tone = "default" }: { title: string; value: unknown; tone?: "default" | "danger" }) {
   return (
-    <div className={`mt-3 border p-2 ${tone === "danger" ? "border-[#cf222e33] bg-[#ffebe9]" : "border-[#d0d7de] bg-[#f6f8fa]"}`}>
-      <div className="text-[11px] font-semibold text-[#24292f]">{title}</div>
-      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all text-[11px] leading-5 text-[#57606a]">{formatEvidence(value)}</pre>
+    <div className={`mt-3 border p-2 ${tone === "danger" ? "border-[#cf222e33] bg-[#ffebe9]" : "border-[#ccd5e1] bg-[#f2f5fa]"}`}>
+      <div className="text-[11px] font-semibold text-[#17233a]">{title}</div>
+      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all text-[11px] leading-5 text-[#5d6b83]">{formatEvidence(value)}</pre>
     </div>
   );
 }
@@ -957,17 +1060,24 @@ function runStatusLabel(status: string): string {
 }
 
 function loopExecutionTargetLabel(target: NonNullable<LoopRunProjection["run"]["executionTarget"]>): string {
+  if (target.type === "execution_gateway") return "执行网关";
   return target.type === "linux_worker_pool"
     ? `Linux Worker · ${target.displayName}`
     : `本地 Agent · ${target.displayName}`;
 }
 
-function isTerminalFailure(status: string): boolean {
-  return ["failed", "exhausted", "cancelled"].includes(status);
-}
-
 function isRetryableChildStatus(status: string): boolean {
   return status === "failed" || status === "cancelled";
+}
+
+function isRecoveryTargetType(type: string): boolean {
+  return type === "agent_action" || type === "human_gate" || type === "end";
+}
+
+function runtimeNodeCaption(type: RuntimeNodeData["type"], executionTarget?: string): string {
+  if (type === "platform_action" && executionTarget === "worker") return "Worker 执行";
+  if (type === "extension_action") return "Worker 插件";
+  return NODE_META[type].caption;
 }
 
 function useMediaQuery(query: string): boolean {

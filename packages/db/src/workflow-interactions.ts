@@ -1,3 +1,4 @@
+import { invalidateLoopRunAgentLeases } from "./agent-orchestration";
 import { createHash } from "node:crypto";
 
 import {
@@ -31,6 +32,13 @@ import {
 import { prisma } from "./prisma";
 
 type JsonRecord = Record<string, unknown>;
+
+/**
+ * Attempt key for interactions that are not bound to a single Attempt. The
+ * uniqueness rule still covers them, so one activation still owns exactly one
+ * interaction of each kind.
+ */
+export const TUI_PAGE_ATTEMPT_KEY_SENTINEL = "00000000000000000000000000000000";
 type MessageActor = Extract<OrchestrationActor, { type: "user" | "agent" | "system" }>;
 type TerminalInteractionStatus = Exclude<WorkflowInteractionStatus, "open">;
 
@@ -106,6 +114,7 @@ interface RequirementAgentRunRow {
   attempt: number;
   status: string;
   workerId: string | null;
+  linuxWorkerPoolSessionId?: string | null;
   leaseGeneration: number;
   loopNodeAttempt: {
     id: string;
@@ -197,6 +206,9 @@ export type WorkflowInteractionNotificationHook = (
 ) => Promise<void>;
 
 export interface WorkflowInterventionTx extends WorkflowInteractionTx {
+  agentRun: WorkflowInteractionTx["agentRun"] & {
+    findMany: Parameters<typeof invalidateLoopRunAgentLeases>[0]["tx"]["agentRun"]["findMany"];
+  };
   effectExecution: {
     create(args: { data: JsonRecord }): Promise<unknown>;
   };
@@ -289,6 +301,7 @@ export async function createWorkflowInteractionRecord(
       loopNodeRunId: input.loopNodeRunId,
       activationNo: input.activationNo,
       kind: input.kind,
+      attemptKey: TUI_PAGE_ATTEMPT_KEY_SENTINEL,
       status: "open",
       version: 1,
       ...(input.policySnapshot === undefined ? {} : { policySnapshot: input.policySnapshot }),
@@ -997,6 +1010,7 @@ export async function pauseNodeForRequirementInput(
       attempt: true,
       status: true,
       workerId: true,
+      linuxWorkerPoolSessionId: true,
       leaseGeneration: true,
       loopNodeAttempt: {
         select: {
@@ -1018,7 +1032,7 @@ export async function pauseNodeForRequirementInput(
     || agentRun.loopRunId !== input.loopRunId
     || agentRun.loopNodeRunId !== input.nodeRunId
     || !["claimed", "starting", "running", "waiting_approval"].includes(agentRun.status)
-    || !agentRun.workerId
+    || (!agentRun.workerId && !agentRun.linuxWorkerPoolSessionId)
     || !attempt
     || attempt.loopNodeRunId !== input.nodeRunId
     || attempt.attempt !== agentRun.attempt
@@ -1054,6 +1068,10 @@ export async function pauseNodeForRequirementInput(
       loopNodeRunId: input.nodeRunId,
       attempt: agentRun.attempt,
       leaseGeneration: agentRun.leaseGeneration,
+      ...(agentRun.linuxWorkerPoolSessionId ? {
+        workerId: agentRun.workerId,
+        linuxWorkerPoolSessionId: agentRun.linuxWorkerPoolSessionId,
+      } : {}),
       status: { in: ["claimed", "starting", "running", "waiting_approval"] },
     },
     data: {
@@ -1067,11 +1085,13 @@ export async function pauseNodeForRequirementInput(
   });
   if (cancelledAgentRun.count !== 1) throw versionConflict("Workflow interaction AgentRun changed");
 
-  const releasedCapacity = await tx.agentWorker.updateMany({
-    where: { id: agentRun.workerId, activeRunCount: { gt: 0 } },
-    data: { activeRunCount: { decrement: 1 }, version: { increment: 1 } },
-  });
-  if (releasedCapacity.count !== 1) throw versionConflict("Workflow interaction Worker capacity changed");
+  if (agentRun.workerId) {
+    const releasedCapacity = await tx.agentWorker.updateMany({
+      where: { id: agentRun.workerId, activeRunCount: { gt: 0 } },
+      data: { activeRunCount: { decrement: 1 }, version: { increment: 1 } },
+    });
+    if (releasedCapacity.count !== 1) throw versionConflict("Workflow interaction Worker capacity changed");
+  }
 
   const node = await tx.loopNodeRun.updateMany({
     where: {
@@ -1481,6 +1501,19 @@ async function applyWorkflowInterventionResolution(
     throw versionConflict("Workflow intervention runtime changed");
   }
 
+  const latest = await tx.loopNodeRun.findFirst({
+    where: { loopRunId: run.id, nodeKey: node.nodeKey },
+    orderBy: [{ activationNo: "desc" }, { id: "desc" }], select: { id: true },
+  });
+  if (latest?.id !== node.id) throw versionConflict("Workflow intervention activation was superseded");
+
+  await invalidateLoopRunAgentLeases({
+    tx: tx as unknown as Parameters<typeof invalidateLoopRunAgentLeases>[0]["tx"],
+    loopRunId: run.id,
+    ...(context.action.type === "terminate" ? {} : { loopNodeRunId: node.id }),
+    reason: "superseded", now: context.input.occurredAt,
+  });
+
   if (context.action.type === "route_upstream") {
     return routeWorkflowInterventionUpstream({
       row: context.row,
@@ -1489,9 +1522,12 @@ async function applyWorkflowInterventionResolution(
     }, node, run, tx);
   }
 
-  if (context.action.type === "resume_checkpoint" && node.attempts[0]?.checkpoint == null) {
-    throw validationError("Workflow intervention checkpoint is unavailable");
-  }
+  // `resume_checkpoint` re-drives the node from the last durable point it has.
+  // A Codex/Worker stage does not persist a Loop checkpoint at all, so requiring
+  // one turned the documented "补齐依赖并恢复" action into a dead end that forced
+  // the member to terminate the whole Run. Re-arming the node is the correct
+  // behavior in both cases: the next Attempt receives the human's decision in
+  // its input snapshot and continues from the worktree it already has.
   const terminal = context.action.type === "terminate";
   const updatedNode = await tx.loopNodeRun.updateMany({
     where: { id: node.id, loopRunId: node.loopRunId, status: "waiting_intervention", version: node.version },
@@ -1559,14 +1595,20 @@ async function routeWorkflowInterventionUpstream(
 }> {
   const graph = loopAuthoringGraphSchema.safeParse(run.runGraphSnapshot ?? run.loopVersion?.graph);
   if (!graph.success) throw validationError("Workflow intervention graph snapshot is invalid");
-  const edge = graph.data.edges.find((candidate) => (
-    candidate.source === node.nodeKey
-    && candidate.target === context.action.targetNodeKey
-    && candidate.kind === "feedback"
+  /*
+   * The drawn lines are the default forward path, not a return allow-list.
+   * Returning to an earlier node is a normal automation/human decision, so the
+   * only requirement is that the target exists in the frozen Run snapshot.
+   */
+  const targetNode = graph.data.nodes.find((candidate) => (
+    candidate.key === context.action.targetNodeKey
+    || candidate.nodeId === context.action.targetNodeKey
   ));
-  if (!edge) throw validationError("Workflow intervention upstream route is invalid");
+  if (!targetNode || targetNode.type === "start" || targetNode.key === node.nodeKey) {
+    throw validationError("Workflow intervention upstream route is invalid");
+  }
   const previousTarget = await tx.loopNodeRun.findFirst({
-    where: { loopRunId: run.id, nodeKey: context.action.targetNodeKey },
+    where: { loopRunId: run.id, nodeKey: targetNode.key },
     orderBy: { activationNo: "desc" },
     select: { activationNo: true, inputSnapshot: true },
   });
@@ -1576,9 +1618,9 @@ async function routeWorkflowInterventionUpstream(
   const targetActivationNo = previousTarget.activationNo + 1;
   await tx.loopNodeRun.create({
     data: {
-      id: boundedPersistenceId("loop-node", [run.id, context.action.targetNodeKey, String(targetActivationNo)], 96),
+      id: boundedPersistenceId("loop-node", [run.id, targetNode.key, String(targetActivationNo)], 96),
       loopRunId: run.id,
-      nodeKey: context.action.targetNodeKey,
+      nodeKey: targetNode.key,
       activationNo: targetActivationNo,
       status: "ready",
       inputSnapshot: previousTarget.inputSnapshot,

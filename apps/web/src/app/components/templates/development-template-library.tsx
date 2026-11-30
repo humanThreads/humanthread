@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { StatusPill, WorkbenchButton } from "../workbench-ui";
+import { ArrowRight, Globe, LayoutGrid, Layers3, List, Lock, Plus, Search, Star, Trash2 } from "lucide-react";
+import { WorkbenchButton } from "../workbench-ui";
 
 export interface DevelopmentTemplateListItem {
   id: string;
@@ -28,6 +29,39 @@ export const LOOP_MARKET_INDUSTRIES = [
 type Tab = "market" | "custom";
 type View = "list" | "card";
 type VisibilityChange = { template: DevelopmentTemplateListItem; isPublic: boolean };
+
+export function DevelopmentTemplateCreateButton({ spaceId, spaceKey }: { spaceId?: string; spaceKey?: string }) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function createTemplate() {
+    if (!spaceId || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/development-templates", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ commandId: commandId(), spaceId, name: "未命名 Loop 模板" }),
+      });
+      const result = await response.json() as { ok?: boolean; result?: Record<string, unknown>; error?: string };
+      const templateId = typeof result.result?.templateId === "string"
+        ? result.result.templateId
+        : typeof result.result?.id === "string" ? result.result.id : null;
+      if (!response.ok || !result.ok || !templateId) throw new Error(result.error ?? "新建 Loop 模板失败");
+      router.push(`/templates/development/${encodeURIComponent(templateId)}${spaceKey ? `?space=${encodeURIComponent(spaceKey)}` : ""}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "新建 Loop 模板失败");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <button type="button" className="dashboard-primary-button" disabled={!spaceId || pending} onClick={() => void createTemplate()} title={error ?? "新建模板"}>
+    <Plus aria-hidden="true" />{pending ? "新建中" : "新建模板"}
+  </button>;
+}
 
 export function DevelopmentTemplateLibrary({
   spaceId,
@@ -80,17 +114,6 @@ export function DevelopmentTemplateLibrary({
     } catch (cause) { setMessage(cause instanceof Error ? cause.message : "复制 Loop 模板失败"); } finally { setPendingId(null); }
   }
 
-  async function create() {
-    if (pendingId) return;
-    setPendingId("create"); setMessage(null);
-    try {
-      const result = await request("/api/development-templates", "POST", { commandId: commandId(), spaceId, name: "未命名 Loop 模板" });
-      const templateId = typeof result.templateId === "string" ? result.templateId : typeof result.id === "string" ? result.id : null;
-      if (!templateId) throw new Error("新建 Loop 模板失败");
-      router.push(detailHref(templateId));
-    } catch (cause) { setMessage(cause instanceof Error ? cause.message : "新建 Loop 模板失败"); } finally { setPendingId(null); }
-  }
-
   async function remove(template: DevelopmentTemplateListItem) {
     if (pendingId) return;
     setPendingId(template.id); setMessage(null);
@@ -123,40 +146,123 @@ export function DevelopmentTemplateLibrary({
     } catch (cause) { setMessage(cause instanceof Error ? cause.message : "星标操作失败"); } finally { setPendingId(null); }
   }
 
-  return <div className="grid gap-5">
-    {message ? <p role="alert" className="text-sm text-[#cf222e]">{message}</p> : null}
-    <section className="border-y border-[#d0d7de] bg-white">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#d0d7de] px-4 py-3">
-        <div role="tablist" aria-label="Loop 模板分类" className="flex items-center gap-1">
-          <button role="tab" aria-selected={tab === "market"} type="button" onClick={() => setTab("market")} className={tab === "market" ? tabClass.active : tabClass.idle}>Loop 市场</button>
-          <button role="tab" aria-selected={tab === "custom"} type="button" onClick={() => setTab("custom")} className={tab === "custom" ? tabClass.active : tabClass.idle}>我的模版</button>
+  const [query, setQuery] = useState("");
+  const matchesQuery = (template: DevelopmentTemplateListItem) => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return true;
+    return [template.name, template.description ?? "", ...(template.industryTags ?? [])]
+      .some((value) => value.toLowerCase().includes(needle));
+  };
+  const marketRows = market.filter(matchesQuery);
+  const customRows = custom.filter(matchesQuery);
+  const rows = tab === "market" ? marketRows : customRows;
+  const scopeLabel = tab === "market" ? "Loop 市场" : "我的模版";
+  const sortLabel = sort === "stars" ? "星标最多" : "最新发布";
+
+  return <section className="dashboard-view-panel dashboard-template-workspace" data-template-workspace="" aria-label="模板工作区">
+    <header className="dashboard-template-toolbar">
+      <div className="dashboard-template-tabs" role="tablist" aria-label="模板范围">
+        <button type="button" role="tab" aria-label="Loop 市场" aria-selected={tab === "market"} className={tab === "market" ? "is-active" : undefined} onClick={() => setTab("market")}>
+          Loop 市场<em>{marketRows.length}</em>
+        </button>
+        <button type="button" role="tab" aria-label="我的模版" aria-selected={tab === "custom"} className={tab === "custom" ? "is-active" : undefined} onClick={() => setTab("custom")}>
+          我的模版<em>{customRows.length}</em>
+        </button>
+      </div>
+      <p className="dashboard-template-summary" role="status" aria-live="polite">
+        {scopeLabel} · {rows.length} 个模板 · {sortLabel}
+      </p>
+      <div className="dashboard-template-controls">
+        <label className="dashboard-field dashboard-field--compact dashboard-field--search">
+          <Search aria-hidden="true" />
+          <input type="search" value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder="搜索模板、行业、说明" aria-label="搜索模板" />
+        </label>
+        {tab === "market" ? (
+          <label className="dashboard-field dashboard-field--compact dashboard-template-sort">
+            <span>排序</span>
+            <select aria-label="市场排序" value={sort} onChange={(event) => setSort(event.currentTarget.value as "published" | "stars")}>
+              <option value="published">最新发布</option>
+              <option value="stars">星标最多</option>
+            </select>
+          </label>
+        ) : null}
+        <div className="dashboard-template-view" role="group" aria-label="展示方式">
+          <button type="button" className={view === "card" ? "is-active" : undefined} aria-pressed={view === "card"} aria-label="卡片" title="卡片视图" onClick={() => setView("card")}><LayoutGrid aria-hidden="true" /></button>
+          <button type="button" className={view === "list" ? "is-active" : undefined} aria-pressed={view === "list"} aria-label="列表" title="列表视图" onClick={() => setView("list")}><List aria-hidden="true" /></button>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {tab === "market" ? <label className="text-xs text-[#57606a]">排序<select aria-label="市场排序" value={sort} onChange={(event) => setSort(event.currentTarget.value as "published" | "stars")} className="ml-1 rounded border border-[#d0d7de] bg-white px-2 py-1"><option value="published">发布时间</option><option value="stars">星星数量</option></select></label> : <WorkbenchButton type="button" variant="primary" disabled={Boolean(pendingId)} onClick={create}>{pendingId === "create" ? "新建中" : "新建 Loop 模板"}</WorkbenchButton>}
-          <div className="inline-flex overflow-hidden rounded border border-[#d0d7de]" aria-label="展示方式"><button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} className="px-2 py-1 text-xs">列表</button><button type="button" aria-pressed={view === "card"} onClick={() => setView("card")} className="border-l border-[#d0d7de] px-2 py-1 text-xs">卡片</button></div>
-        </div>
-      </header>
-      {tab === "market" ? <TemplateCollection view={view} empty="当前没有公开的 Loop 模板。" templates={market} renderActions={(template) => <div className="flex flex-wrap gap-2"><WorkbenchButton type="button" size="small" disabled={Boolean(pendingId)} onClick={() => toggleStar(template)}>{starred.has(template.id) ? "★ 已星标" : "☆ 星标"} {template.starCount ?? 0}</WorkbenchButton><WorkbenchButton type="button" size="small" variant="primary" disabled={Boolean(pendingId)} onClick={() => copy(template)}>复制到我的模版</WorkbenchButton></div>} /> : <TemplateCollection view={view} empty="当前 Space 还没有我的 Loop 模版。" templates={custom} renderActions={(template) => canManage(template) ? <div className="flex flex-wrap items-center gap-3"><Link href={detailHref(template.id)} className="inline-flex min-h-7 items-center rounded-md border border-[#d0d7de] bg-white px-2.5 text-xs font-semibold text-[#24292f]">编辑</Link><button type="button" role="switch" aria-label={`${template.name}公开状态`} aria-checked={template.isPublic === true} disabled={Boolean(pendingId)} onClick={() => setVisibilityChange({ template, isPublic: !template.isPublic })} className={`inline-flex min-h-7 items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${template.isPublic ? "border-[#1f883d] bg-[#dafbe1] text-[#116329] hover:bg-[#c6f6d5]" : "border-[#d0d7de] bg-[#f6f8fa] text-[#57606a] hover:bg-[#f3f4f6]"}`}><span aria-hidden="true" className={`h-2 w-2 rounded-full ${template.isPublic ? "bg-[#1f883d]" : "bg-[#8c959f]"}`} />{template.isPublic ? "公开" : "私有"}</button><WorkbenchButton type="button" size="small" variant="danger" disabled={Boolean(pendingId)} onClick={() => remove(template)}>删除</WorkbenchButton></div> : <Link href={detailHref(template.id)} className="inline-flex min-h-7 items-center rounded-md border border-[#d0d7de] bg-white px-2.5 text-xs font-semibold text-[#24292f]">查看</Link>} />}
-    </section>
+      </div>
+    </header>
+    {message ? <p className="dashboard-toast dashboard-template-toast" role="alert">{message}</p> : null}
+    {rows.length === 0 ? (
+      <p className="dashboard-task-empty">{tab === "market" ? "当前没有公开的 Loop 模板。" : "当前 Space 还没有我的 Loop 模版。"}</p>
+    ) : (
+      <div className={view === "card" ? "dashboard-template-results dashboard-template-results--card" : "dashboard-template-results dashboard-template-results--list"} data-template-results="">
+        {view === "list" ? (
+          <div className="dashboard-template-list-head" aria-hidden="true">
+            <span>模板</span>
+            <span>版本与来源</span>
+            <span>操作</span>
+          </div>
+        ) : null}
+        {rows.map((template) => (
+          <article key={template.id} className="dashboard-template-card" data-template-card={template.id}>
+            <header>
+              <span className="dashboard-template-card__icon"><Layers3 aria-hidden="true" /></span>
+              <span>
+                <strong>{template.name}</strong>
+                <small>{template.kind} · {template.origin === "platform" ? "平台来源" : "Space 来源"}</small>
+              </span>
+              <span className={template.status === "published" ? "dashboard-status dashboard-status--positive" : template.status === "deprecated" ? "dashboard-status dashboard-status--red" : "dashboard-status dashboard-status--amber"}>
+                {template.status === "published" ? "已发布" : template.status === "deprecated" ? "已停用" : "草稿"}
+              </span>
+            </header>
+            <p>{template.description ?? "未填写说明"}</p>
+            <div className="dashboard-template-card__meta">
+              <span>revision {template.revision}</span>
+              {(template.industryTags ?? []).length ? <span>{template.industryTags!.slice(0, 2).join(" · ")}</span> : <span>未标注行业</span>}
+              <span>{template.starCount ?? 0} 星标</span>
+            </div>
+            <footer>
+              {tab === "market" ? (
+                <>
+                  <button className="dashboard-template-card__open" type="button" disabled={Boolean(pendingId)} onClick={() => void copy(template)}>
+                    复制到我的模版<ArrowRight aria-hidden="true" />
+                  </button>
+                  <button className="dashboard-icon-button" type="button" disabled={Boolean(pendingId)} aria-pressed={starred.has(template.id)} aria-label={starred.has(template.id) ? `取消星标 ${template.starCount ?? 0}` : `星标 ${template.starCount ?? 0}`} title={starred.has(template.id) ? "取消星标" : "星标"} onClick={() => void toggleStar(template)}>
+                    <Star aria-hidden="true" fill={starred.has(template.id) ? "currentColor" : "none"} />
+                  </button>
+                </>
+              ) : canManage(template) ? (
+                <>
+                  <Link className="dashboard-template-card__open" href={detailHref(template.id)}>编辑<ArrowRight aria-hidden="true" /></Link>
+                  <button className="dashboard-icon-button" type="button" role="switch" aria-checked={template.isPublic === true} disabled={Boolean(pendingId)} aria-label={`${template.name}公开状态`} title={template.isPublic ? "设为私有" : "公开到市场"} onClick={() => setVisibilityChange({ template, isPublic: !template.isPublic })}>
+                    {template.isPublic ? <Globe aria-hidden="true" /> : <Lock aria-hidden="true" />}
+                  </button>
+                  <button className="dashboard-icon-button dashboard-secondary-button--danger" type="button" disabled={Boolean(pendingId)} aria-label={`删除${template.name}`} title="删除模板" onClick={() => void remove(template)}>
+                    <Trash2 aria-hidden="true" />
+                  </button>
+                </>
+              ) : (
+                <Link className="dashboard-template-card__open" href={detailHref(template.id)}>查看<ArrowRight aria-hidden="true" /></Link>
+              )}
+            </footer>
+          </article>
+        ))}
+      </div>
+    )}
     {visibilityChange ? <VisibilityConfirmDialog change={visibilityChange} pending={pendingId === visibilityChange.template.id} onCancel={() => setVisibilityChange(null)} onConfirm={() => void updatePublic(visibilityChange.template, visibilityChange.isPublic)} /> : null}
-  </div>;
+  </section>;
 }
 
 function VisibilityConfirmDialog({ change, pending, onCancel, onConfirm }: { change: VisibilityChange; pending: boolean; onCancel: () => void; onConfirm: () => void }) {
   const title = change.isPublic ? "确认公开 Loop 模板" : "确认设为私有 Loop 模板";
-  return <div className="fixed inset-0 z-50 grid place-items-center bg-[#1f2328]/45 p-4" role="presentation">
-    <section className="w-full max-w-md rounded-lg border border-[#d0d7de] bg-white p-5 shadow-xl motion-safe:animate-[loop-dialog-in_180ms_ease-out]" role="dialog" aria-modal="true" aria-label={title}>
-      <h2 className="text-base font-semibold text-[#24292f]">{title}</h2>
-      <p className="mt-2 text-sm leading-6 text-[#57606a]">{change.isPublic ? `“${change.template.name}”将展示在 Loop 市场，其他用户可查看并复制该模版。` : `“${change.template.name}”将从 Loop 市场移除，其他用户将不能再查看或复制该模版。`}</p>
+  return <div className="fixed inset-0 z-50 grid place-items-center bg-[#17233a]/45 p-4" role="presentation">
+    <section className="w-full max-w-md rounded-lg border border-[#ccd5e1] bg-white p-5 shadow-xl motion-safe:animate-[loop-dialog-in_180ms_ease-out]" role="dialog" aria-modal="true" aria-label={title}>
+      <h2 className="text-base font-semibold text-[#17233a]">{title}</h2>
+      <p className="mt-2 text-sm leading-6 text-[#5d6b83]">{change.isPublic ? `“${change.template.name}”将展示在 Loop 市场，其他用户可查看并复制该模版。` : `“${change.template.name}”将从 Loop 市场移除，其他用户将不能再查看或复制该模版。`}</p>
       <div className="mt-5 flex justify-end gap-2"><WorkbenchButton type="button" disabled={pending} onClick={onCancel}>取消</WorkbenchButton><WorkbenchButton type="button" variant={change.isPublic ? "primary" : "danger"} disabled={pending} onClick={onConfirm}>{pending ? "处理中" : change.isPublic ? "确认公开" : "确认设为私有"}</WorkbenchButton></div>
     </section>
   </div>;
 }
 
-function TemplateCollection({ templates, empty, view, renderActions }: { templates: readonly DevelopmentTemplateListItem[]; empty: string; view: View; renderActions: (template: DevelopmentTemplateListItem) => React.ReactNode }) {
-  if (templates.length === 0) return <p className="px-4 py-8 text-sm text-[#57606a]">{empty}</p>;
-  return <div className={view === "card" ? "grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3" : "divide-y divide-[#d0d7de]"}>{templates.map((template) => <article key={template.id} data-testid="development-template-row" className={view === "card" ? "grid gap-3 rounded border border-[#d0d7de] p-4" : "grid gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"}><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-semibold text-[#24292f]">{template.name}</h3>{template.isPublic ? <StatusPill tone="success">已公开</StatusPill> : null}</div><p className="mt-1 text-xs leading-5 text-[#57606a]">{template.description ?? "未填写说明"}</p><div className="mt-2 flex flex-wrap gap-1">{(template.industryTags ?? []).map((tag) => <span key={tag} className="rounded-full bg-[#ddf4ff] px-2 py-0.5 text-[11px] text-[#0969da]">{tag}</span>)}</div><p className="mt-2 text-[11px] text-[#6e7781]">{template.kind} · ★ {template.starCount ?? 0}</p></div>{renderActions(template)}</article>)}</div>;
-}
-
-const tabClass = { active: "rounded-md bg-[#0969da] px-3 py-1.5 text-sm font-semibold text-white", idle: "rounded-md px-3 py-1.5 text-sm font-semibold text-[#57606a] hover:bg-[#f6f8fa]" };
 function commandId(): string { return typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `development-template-${Date.now().toString(36)}`; }

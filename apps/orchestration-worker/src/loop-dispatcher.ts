@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type {
   AutomationPolicyDecision,
+  HumanGateRecommendation as PlatformHumanGateRecommendation,
   LoopNodeDefinition,
 } from "@humanthread/orchestration-core";
 
@@ -19,7 +20,26 @@ type DispatchReadyNodeInput = {
   policyDecision: AutomationPolicyDecision;
   actionFingerprint?: string;
   humanGateRoutes?: HumanGateRoutes;
+  /**
+   * Aggressive Run-level opt-in frozen at start. Only a Human Gate with exactly
+   * one valid platform recommendation is adopted automatically; a missing,
+   * stale or ambiguous recommendation falls back to the human approval flow.
+   */
+  autoAdoptRecommendation?: boolean;
+  recommendation?: PlatformHumanGateRecommendation;
   now: Date;
+};
+
+type AutoAdoptRouteInput = {
+  loopRunId: string;
+  nodeRunId: string;
+  outcome: PlatformHumanGateRecommendation["outcome"];
+  selectedEdgeId: string;
+  targetNodeId?: string;
+  reasonCode: string;
+  summary: string;
+  commandId: string;
+  occurredAt: Date;
 };
 
 type ApprovalCreateInput = {
@@ -39,6 +59,12 @@ type DispatchReadyNodeDependencies<Transaction = undefined> = {
   transaction?<T>(callback: (transaction: Transaction) => Promise<T>): Promise<T>;
   createAssignment(input: DispatchReadyNodeInput): Promise<unknown>;
   createApproval(input: ApprovalCreateInput, transaction?: Transaction): Promise<unknown>;
+  /**
+   * Applies an auto-adopted Human Gate decision. The command id is derived
+   * deterministically from the NodeRun so a repeated scheduler pass replays
+   * the same orchestration command instead of routing twice.
+   */
+  routeHumanGate(input: AutoAdoptRouteInput): Promise<unknown>;
   updateNode(input: {
     loopRunId: string;
     nodeRunId: string;
@@ -60,16 +86,42 @@ export async function dispatchReadyNode<Transaction = undefined>(
   dependencies: DispatchReadyNodeDependencies<Transaction>,
 ): Promise<
   | { status: "assigned" }
+  | { status: "routed"; selectedEdgeId: string; targetNodeRunId: string | null }
   | { status: "waiting_approval"; approvalId: string; approvalType: ApprovalCreateInput["type"] }
 > {
   validateInput(input);
+  const autoAdoptedRecommendation = input.node.type === "human_gate"
+    && input.autoAdoptRecommendation === true
+    ? adoptUnambiguousRecommendation(input)
+    : null;
   // Agent code runs inside an isolated Local Agent/Linux Worker workspace.
   // Runtime authorization is owned by the platform Loop graph (for example,
   // explicit Human Gate nodes), so execution workers must not wait for a
   // second automation-grant approval.
-  const localAgentExecution = input.node.type === "agent_action"
-    && (input.node.executionTarget === "local" || input.node.executionTarget === "either");
-  if (localAgentExecution || (input.node.type !== "human_gate" && (
+  const workerExecution = (input.node.type === "agent_action"
+    && (input.node.executionTarget === "local" || input.node.executionTarget === "either"))
+    || (input.node.type === "platform_action" && input.node.executionTarget === "worker");
+  if (autoAdoptedRecommendation !== null) {
+    const route = await dependencies.routeHumanGate({
+      loopRunId: input.loopRunId,
+      nodeRunId: input.nodeRunId,
+      outcome: autoAdoptedRecommendation.outcome,
+      selectedEdgeId: autoAdoptedRecommendation.selectedEdgeId,
+      ...(autoAdoptedRecommendation.targetNodeId === undefined
+        ? {}
+        : { targetNodeId: autoAdoptedRecommendation.targetNodeId }),
+      reasonCode: autoAdoptedRecommendation.reasonCode ?? "auto_adopt_recommendation",
+      summary: autoAdoptedRecommendation.summary ?? "采用上游节点的推荐方案",
+      commandId: autoAdoptCommandId(input.nodeRunId, autoAdoptedRecommendation),
+      occurredAt: input.now,
+    });
+    return {
+      status: "routed",
+      selectedEdgeId: autoAdoptedRecommendation.selectedEdgeId,
+      targetNodeRunId: readTargetNodeRunId(route),
+    };
+  }
+  if (workerExecution || (input.node.type !== "human_gate" && (
     input.policyDecision.outcome === "allow" || input.policyDecision.outcome === "auto_approve"
   ))) {
     await dependencies.createAssignment(input);
@@ -105,6 +157,57 @@ export async function dispatchReadyNode<Transaction = undefined>(
     await callWithTransaction(dependencies.createApproval, approval, transaction);
   });
   return { status: "waiting_approval", approvalId: approval.id, approvalType: approval.type };
+}
+
+/**
+ * Auto adoption is deliberately narrow: the platform may only take over when
+ * the approval carries exactly one recommendation and that recommendation maps
+ * to a route the gate actually declared for its outcome. Anything else keeps
+ * the Human Gate in front of a person.
+ */
+function adoptUnambiguousRecommendation(input: DispatchReadyNodeInput): PlatformHumanGateRecommendation | null {
+  const recommendation = input.recommendation;
+  if (!recommendation || typeof recommendation.selectedEdgeId !== "string" || !recommendation.selectedEdgeId.trim()) {
+    return null;
+  }
+  const routes = input.humanGateRoutes;
+  if (!routes) return null;
+  const allowed = routes[recommendation.outcome];
+  if (!Array.isArray(allowed)) return null;
+  const selectedEdgeId = recommendation.targetNodeId?.trim() || recommendation.selectedEdgeId.trim();
+  // A virtual target (`decision:`) bypasses the authored route list, so it is
+  // only adopted when the recommendation carries no edge of its own.
+  if (!recommendation.targetNodeId && !allowed.includes(selectedEdgeId)) return null;
+  return {
+    outcome: recommendation.outcome,
+    selectedEdgeId,
+    ...(recommendation.targetNodeId === undefined ? {} : { targetNodeId: recommendation.targetNodeId }),
+    reasonCode: recommendation.reasonCode,
+    summary: recommendation.summary,
+  };
+}
+
+/**
+ * Auto-adoption is one logical decision, so its orchestration command id must
+ * depend only on the decision identity. A retried scheduler pass then hits the
+ * idempotency receipt instead of creating a second activation.
+ */
+function autoAdoptCommandId(nodeRunId: string, recommendation: PlatformHumanGateRecommendation): string {
+  const digest = createHash("sha256")
+    .update([
+      nodeRunId,
+      recommendation.outcome,
+      recommendation.selectedEdgeId,
+      recommendation.targetNodeId ?? "",
+    ].join("\0"))
+    .digest("hex");
+  return `loop-auto-adopt:${digest}`;
+}
+
+function readTargetNodeRunId(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const target = Reflect.get(value, "targetNodeRunId");
+  return typeof target === "string" && target.trim() ? target : null;
 }
 
 function callWithTransaction<Input, Result, Transaction>(

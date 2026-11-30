@@ -453,3 +453,41 @@ describe("planProjectLoopSyncV2", () => {
 });
 
 export type ReconciliationFixtureTypes = ProjectLoopManifest | ProjectLoopLock;
+
+it("keeps previously materialized immutable versions when switching the active binding", () => {
+  const before = catalogV2();
+  const first = planProjectLoopSyncV2({ catalog: before, previousManifest: null, previousLock: null, inventory: emptyInventory, synchronizedAt });
+  const after = catalogV2();
+  after.publishedLoops[0]!.publishedVersions.push({ ...after.publishedLoops[0]!.publishedVersions[0]!, loopVersionId: "version_3", versionNumber: 3 });
+  after.publishedLoops[0]!.latestPublishedVersionId = "version_3";
+  after.projectBindings[0]!.activeVersionId = "version_3";
+  const next = planProjectLoopSyncV2({ catalog: after, previousManifest: first.manifest, previousLock: first.lock, inventory: emptyInventory, synchronizedAt });
+  expect(next.manifest.publishedLoops[0]!.publishedVersions.map(version => version.loopVersionId)).toEqual(["version_2", "version_3"]);
+  expect(next.generatedWrites.find(file => file.path.endsWith("/loop.yaml"))?.content).toContain("loopVersionId: version_2");
+  expect(next.manifest.projectBindings[0]!.activeVersionId).toBe("version_3");
+});
+it("does not use retained history to satisfy a missing current active version", () => {
+  const before = catalogV2();
+  const first = planProjectLoopSyncV2({ catalog: before, previousManifest: null, previousLock: null, inventory: emptyInventory, synchronizedAt });
+  const unavailable = catalogV2();
+  unavailable.publishedLoops[0]!.publishedVersions = [{ ...unavailable.publishedLoops[0]!.publishedVersions[0]!, loopVersionId: "version_old", versionNumber: 1 }];
+  const next = planProjectLoopSyncV2({ catalog: unavailable, previousManifest: first.manifest, previousLock: first.lock, inventory: emptyInventory, synchronizedAt });
+  expect(next.blockingIssues.some(issue => issue.code === "active_subloop_unreachable")).toBe(true);
+});
+it("retains dependencies used exclusively by a historical root version", () => {
+  const before = catalogV2();
+  const child = { ...before.publishedLoops[0]!, loopDefinitionId: "child", latestPublishedVersionId: "version_child", publishedVersions: [{ ...before.publishedLoops[0]!.publishedVersions[0]!, loopVersionId: "version_child" }] };
+  before.publishedLoops.push(child);
+  const rootGraph = before.publishedLoops[0]!.publishedVersions[0]!.graph;
+  rootGraph.nodes[1] = { key: "develop", nodeId: "node_develop", label: "Child", type: "subloop_call", executionTarget: "platform", offlinePolicy: "online_required", responsibility: "Call child", allowedRouteTargets: ["node_end"], targetLoopDefinitionId: "child", targetLoopVersionId: "version_child", inputMapping: {}, terminalOutcomeMapping: {} };
+  const first = planProjectLoopSyncV2({ catalog: before, previousManifest: null, previousLock: null, inventory: emptyInventory, synchronizedAt });
+  const after = catalogV2();
+  after.publishedLoops[0]!.publishedVersions[0]!.loopVersionId = "version_3";
+  after.publishedLoops[0]!.publishedVersions[0]!.versionNumber = 3;
+  after.publishedLoops[0]!.latestPublishedVersionId = "version_3";
+  after.projectBindings[0]!.activeVersionId = "version_3";
+  const next = planProjectLoopSyncV2({ catalog: after, previousManifest: first.manifest, previousLock: first.lock, inventory: emptyInventory, synchronizedAt });
+  expect(next.blockingIssues).toEqual([]);
+  expect(next.manifest.publishedLoops.find(loop => loop.loopDefinitionId === "child")?.publishedVersions[0]?.loopVersionId).toBe("version_child");
+  expect(next.lock.loops.child?.state).toBe("active");
+});

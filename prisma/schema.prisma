@@ -40,6 +40,310 @@ model Company {
   workerPools        WorkerPool[]
   workerModelSites   WorkerModelSite[]
   workerImageSources WorkerImageSource[]
+  pluginTrustRoots       PluginTrustRoot[]
+  pluginPackageVersions  PluginPackageVersion[]
+  pluginInstallations    CompanyPluginInstallation[]
+}
+
+/// A company-owned HA gateway group. Archived groups retain task and usage history but leave active reads.
+model GatewayHaGroup {
+  id              String                    @id @db.Char(32)
+  companyDigest   String                    @db.Char(32)
+  displayName     String                    @db.VarChar(191)
+  status          String                    @default("standby") @db.VarChar(24)
+  endpointHints   Json
+  proxyEnabled    Boolean                   @default(true)
+  ingressEnabled  Boolean                   @default(false)
+  directEnabled   Boolean                   @default(false)
+  ingressClass    String?                   @db.VarChar(253)
+  publicHost      String?                   @db.VarChar(253)
+  tlsSecret       String?                   @db.VarChar(253)
+  proxyEndpoint   String?                   @db.VarChar(1024)
+  publicEndpoint  String?                   @db.VarChar(1024)
+  configVersion   Int                       @default(1)
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+  archivedAt      DateTime?
+  nodes           GatewayNode[]
+  bindingTokens   GatewayBindingToken[]
+  projectBindings GatewayProjectBinding[]
+  taskIntents     GatewayTaskIntent[]
+  events          GatewayEventInbox[]
+  usages          GatewayUsageProjection[]
+  workers         GatewayWorkerProjection[]
+  modelSiteProjections GatewayModelSiteProjection[]
+  credentialProjections GatewayCredentialProjection[]
+
+  @@unique([companyDigest, id])
+  @@index([companyDigest, archivedAt, status, updatedAt])
+}
+
+model GatewayTunnelRequest {
+  id               String    @id @db.Char(32)
+  gatewayId        String    @db.Char(32)
+  method           String    @db.VarChar(8)
+  path             String    @db.VarChar(2048)
+  requestHeaders   Json
+  requestBody      Bytes?    @db.LongBlob
+  responseStatus   Int?
+  responseHeaders  Json?
+  responseBody     Bytes?    @db.LongBlob
+  dispatchedAt     DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime  @default(now())
+  expiresAt        DateTime
+
+  @@index([gatewayId, completedAt, createdAt])
+  @@index([expiresAt])
+}
+
+/// Hash-only one-time registration material. The plaintext binding token is never persisted.
+model GatewayBindingToken {
+  id             String         @id @db.Char(32)
+  companyDigest  String         @db.Char(32)
+  haGroupId      String         @db.Char(32)
+  tokenHash      String         @unique @db.Char(64)
+  roleHint       String         @db.VarChar(16)
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  consumedNodeId String?        @db.Char(32)
+  createdAt      DateTime       @default(now())
+  haGroup        GatewayHaGroup @relation(fields: [haGroupId], references: [id])
+  consumedNode   GatewayNode?   @relation("GatewayConsumedBindingToken", fields: [consumedNodeId], references: [id])
+
+  @@index([companyDigest, expiresAt, consumedAt])
+  @@index([haGroupId, expiresAt, consumedAt])
+}
+
+/// Public node identity plus the last accepted signature sequence.
+model GatewayNode {
+  id                 String                    @id @db.Char(32)
+  haGroupId          String                    @db.Char(32)
+  companyDigest      String                    @db.Char(32)
+  installationDigest String                    @db.Char(32)
+  installationRef    String                    @db.VarChar(191)
+  publicKey          String                    @db.Text
+  fingerprint        String                    @db.Char(71)
+  endpoint           String?                   @db.VarChar(1024)
+  agentVersion       String?                   @db.VarChar(64)
+  imageDigest        String?                   @db.VarChar(71)
+  role               String                    @db.VarChar(16)
+  epoch              Int
+  status             String                    @default("online") @db.VarChar(16)
+  lastSequence       Int                       @default(0)
+  lastSeenAt         DateTime?
+  revokedAt          DateTime?
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+  haGroup            GatewayHaGroup            @relation(fields: [haGroupId], references: [id])
+  consumedTokens     GatewayBindingToken[]     @relation("GatewayConsumedBindingToken")
+  requestNonces      GatewayRequestNonce[]
+  events             GatewayEventInbox[]
+  workers            GatewayWorkerProjection[]
+  usages             GatewayUsageProjection[]
+  gatewayModelSiteProjections GatewayModelSiteProjection[]
+  gatewayCredentialProjections GatewayCredentialProjection[]
+
+  @@unique([companyDigest, installationDigest])
+  @@unique([companyDigest, fingerprint])
+  @@index([haGroupId, status, lastSeenAt])
+}
+
+/// Short-lived nonce registry for signed gateway requests.
+model GatewayRequestNonce {
+  id          String      @id @db.Char(32)
+  gatewayId   String      @db.Char(32)
+  nonceHash   String      @db.Char(64)
+  expiresAt   DateTime
+  createdAt   DateTime    @default(now())
+  gatewayNode GatewayNode @relation(fields: [gatewayId], references: [id])
+
+  @@unique([gatewayId, nonceHash])
+  @@index([expiresAt])
+}
+
+/// A project's opt-in route to one company HA group. The frozen task intent remains authoritative.
+model GatewayProjectBinding {
+  id              String         @id @db.Char(32)
+  companyDigest   String         @db.Char(32)
+  projectDigest   String         @db.Char(32)
+  haGroupId       String         @db.Char(32)
+  status          String         @default("active") @db.VarChar(24)
+  configVersion   Int            @default(1)
+  createdByDigest String         @db.Char(32)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  haGroup         GatewayHaGroup @relation(fields: [haGroupId], references: [id])
+
+  @@unique([projectDigest, haGroupId])
+  @@index([companyDigest, status, updatedAt])
+}
+
+/// Secret-free task material queued for one HA group.
+model GatewayTaskIntent {
+  id             String         @id @db.Char(32)
+  companyDigest  String         @db.Char(32)
+  haGroupId      String         @db.Char(32)
+  projectDigest  String         @db.Char(32)
+  taskDigest     String         @db.Char(32)
+  status         String         @default("ready") @db.VarChar(24)
+  priority       Int            @default(0)
+  intentSnapshot Json
+  availableAt    DateTime
+  claimedAt      DateTime?
+  claimedGatewayId String?      @db.Char(32)
+  completedAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  haGroup        GatewayHaGroup @relation(fields: [haGroupId], references: [id])
+
+  @@unique([taskDigest, haGroupId])
+  @@index([companyDigest, haGroupId, status, priority, availableAt])
+}
+
+/// The atomic replay boundary for gateway-originated business events.
+model GatewayEventInbox {
+  id             String         @id @db.Char(32)
+  companyDigest  String         @db.Char(32)
+  gatewayId      String         @db.Char(32)
+  haGroupId      String         @db.Char(32)
+  sequence       Int
+  idempotencyKey String         @db.VarChar(191)
+  eventType      String         @db.VarChar(96)
+  taskDigest     String?        @db.Char(32)
+  occurredAt     DateTime
+  payload        Json
+  appliedAt      DateTime
+  createdAt      DateTime       @default(now())
+  gatewayNode    GatewayNode    @relation(fields: [gatewayId], references: [id])
+  haGroup        GatewayHaGroup @relation(fields: [haGroupId], references: [id])
+
+  @@unique([gatewayId, sequence])
+  @@unique([gatewayId, idempotencyKey])
+  @@index([companyDigest, occurredAt])
+}
+
+/// Non-secret logical slot projection reported by the gateway.
+model GatewayWorkerProjection {
+  id            String         @id @db.Char(32)
+  companyDigest String         @db.Char(32)
+  gatewayId     String         @db.Char(32)
+  haGroupId     String         @db.Char(32)
+  slotDigest    String         @db.Char(32)
+  health        String         @db.VarChar(24)
+  lifecycle     String         @db.VarChar(32)
+  blockReason   String?        @db.VarChar(64)
+  taskDigest    String?        @db.Char(32)
+  agentRef      String?        @db.VarChar(191)
+  modelRouteRef String?        @db.VarChar(191)
+  projection    Json
+  observedAt    DateTime
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  gatewayNode   GatewayNode    @relation(fields: [gatewayId], references: [id])
+  haGroup       GatewayHaGroup @relation(fields: [haGroupId], references: [id])
+
+  @@unique([haGroupId, slotDigest])
+  @@index([companyDigest, health, lifecycle, observedAt])
+}
+
+/// Redacted model-site metadata owned by the local execution gateway.
+model GatewayModelSiteProjection {
+  id                String         @id @db.Char(32)
+  companyDigest     String         @db.Char(32)
+  gatewayId         String         @db.Char(32)
+  haGroupId         String         @db.Char(32)
+  siteDigest        String         @db.Char(32)
+  name              String         @db.VarChar(191)
+  provider          String         @db.VarChar(64)
+  protocol          String         @db.VarChar(32)
+  endpointHost      String         @db.VarChar(255)
+  modelCount        Int
+  models            Json           @default(dbgenerated("(json_array())"))
+  credentialVersion Int
+  health            String         @db.VarChar(24)
+  configVersion     Int
+  scopeRef          String         @db.Char(32)
+  observedAt        DateTime
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  gatewayNode       GatewayNode    @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
+  haGroup           GatewayHaGroup @relation(fields: [haGroupId], references: [id], onDelete: Cascade)
+
+  @@unique([haGroupId, siteDigest])
+  @@index([companyDigest, health, observedAt])
+}
+
+/// Redacted project credential slots owned by the local execution gateway.
+model GatewayCredentialProjection {
+  id                String         @id @db.Char(32)
+  companyDigest     String         @db.Char(32)
+  gatewayId         String         @db.Char(32)
+  haGroupId         String         @db.Char(32)
+  projectDigest     String         @db.Char(32)
+  name              String         @db.VarChar(191)
+  purpose           String         @db.VarChar(16)
+  credentialVersion Int
+  status            String         @db.VarChar(24)
+  scopeRef          String         @db.Char(32)
+  lastUsedAt        DateTime?
+  observedAt        DateTime
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  gatewayNode       GatewayNode    @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
+  haGroup           GatewayHaGroup @relation(fields: [haGroupId], references: [id], onDelete: Cascade)
+
+  @@unique([haGroupId, projectDigest, name])
+  @@index([companyDigest, projectDigest, status])
+}
+
+/// Idempotent usage and cost projection. No upstream secret or request body is stored.
+model GatewayUsageProjection {
+  id             String         @id @db.Char(32)
+  companyDigest  String         @db.Char(32)
+  gatewayId      String         @db.Char(32)
+  haGroupId      String         @db.Char(32)
+  idempotencyKey String         @unique @db.VarChar(191)
+  taskDigest     String         @db.Char(32)
+  attemptDigest  String         @db.Char(32)
+  requestDigest  String         @db.Char(32)
+  modelRef       String         @db.VarChar(191)
+  channelRef     String         @db.VarChar(191)
+  inputTokens    Int
+  outputTokens   Int
+  costMicroUsd   Int
+  measurement    String         @db.VarChar(16)
+  budgetVersion  Int
+  occurredAt     DateTime
+  createdAt      DateTime       @default(now())
+  gatewayNode    GatewayNode    @relation(fields: [gatewayId], references: [id])
+  haGroup        GatewayHaGroup @relation(fields: [haGroupId], references: [id])
+
+  @@index([companyDigest, occurredAt])
+  @@index([taskDigest, occurredAt])
+}
+
+/// Durable platform notification emitted in the same transaction as the gateway inbox projection.
+model GatewayPlatformOutbox {
+  id             String    @id @db.Char(32)
+  eventInboxId   String?   @db.Char(32)
+  haGroupId      String?   @db.Char(32)
+  companyDigest  String    @db.Char(32)
+  topic          String    @db.VarChar(96)
+  idempotencyKey String    @db.VarChar(191)
+  payload        Json
+  attempts       Int       @default(0)
+  availableAt    DateTime
+  claimedAt      DateTime?
+  claimToken     String?   @db.Char(64)
+  claimExpiresAt DateTime?
+  publishedAt    DateTime?
+  lastError      String?   @db.Text
+  createdAt      DateTime  @default(now())
+
+  @@unique([topic, idempotencyKey])
+  @@index([publishedAt, availableAt])
+  @@index([companyDigest, haGroupId])
 }
 
 model CompanyMember {
@@ -177,6 +481,8 @@ model Space {
   loopDefinitions       LoopDefinition[]
   developmentTemplates  ProjectDevelopmentTemplate[]
   automationGrants      AutomationGrant[]
+  spaceTeams            SpaceTeam[]
+  spaceTeamMemberships  SpaceTeamMembership[]
 
   @@index([type, status])
 }
@@ -246,6 +552,8 @@ model Project {
   workerPoolId                    String?                      @db.Char(32)
   workerRepositoryUrl             String?                      @db.VarChar(1024)
   workerBranchPolicy              Json?
+  /// Canonical project ResourcePolicy. workerPoolId remains a compatibility projection.
+  resourcePolicy                  Json?
   /// Provider, auth mode and verification metadata for the project Git repository. Values are never persisted here.
   repositoryConfiguration         Json?
   /// Worker image metadata; deployments always use the immutable digest.
@@ -260,6 +568,8 @@ model Project {
   /// Project-wide execution credential metadata; values are never persisted here.
   environmentConfiguration        Json?
   environmentConfigurationVersion Int                          @default(1)
+  /// Project-level MCP server metadata; credential values live in ProjectEnvironmentSecret.
+  mcpConfiguration                Json?
   version                         Int                          @default(1)
   localPath                       String?                      @db.VarChar(512)
   defaultCommand                  String?                      @db.VarChar(191)
@@ -297,6 +607,9 @@ model Project {
   taskFieldDefinitions            ProjectTaskFieldDefinition[]
   milestoneReleaseSnapshots       MilestoneReleaseSnapshot[]
   workflowInteractions            WorkflowInteraction[]
+  /// 空间团队归属。与遗留 Team 无关；回填已 15/15 完成，故为必填。
+  spaceTeamId                     String                       @db.Char(32)
+  spaceTeam                       SpaceTeam                    @relation(fields: [spaceTeamId], references: [id])
 
   @@unique([teamId, shortCode])
   @@index([teamId, name])
@@ -304,6 +617,73 @@ model Project {
   @@index([companyId, name])
   @@index([ownerUserId, name])
   @@index([workerPoolId])
+  @@index([spaceTeamId])
+}
+
+/// Project-scoped draft. The project digest is resolved from an authorized existing Project, never from form data.
+model SmartTeamDefinitionRecord {
+  id               String                   @id @db.Char(32)
+  /** 空间/公司级归属；新团队不再以项目为主作用域。 */
+  spaceId          String?                  @db.VarChar(96)
+  /** 兼容旧项目级团队；新团队为空，项目通过 SmartTeamProjectGrant 授权。 */
+  projectDigest    String?                  @db.Char(32)
+  draft            Json
+  draftRevision    Int                      @default(1)
+  publishedVersion Int                      @default(0)
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+  versions         SmartTeamVersionRecord[]
+  runs             SmartTeamRunRecord[]
+  projectGrants    SmartTeamProjectGrant[]
+
+  @@index([projectDigest, updatedAt])
+  @@index([spaceId, updatedAt])
+}
+
+/// 空间级智能团队到项目的后续授权；创建团队时不写项目。
+model SmartTeamProjectGrant {
+  id              String   @id @db.Char(32)
+  spaceId         String   @db.VarChar(96)
+  teamId          String   @db.Char(32)
+  projectDigest   String   @db.Char(32)
+  status          String   @db.VarChar(24)
+  createdByDigest String   @db.Char(32)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  team            SmartTeamDefinitionRecord @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, projectDigest])
+  @@index([spaceId, status, updatedAt])
+  @@index([projectDigest, status])
+}
+
+/// Immutable published workflow data. Only a new snapshot can change the version in use by new dispatches.
+model SmartTeamVersionRecord {
+  id             String                    @id @db.Char(32)
+  definitionId   String                    @db.Char(32)
+  version        Int
+  sourceRevision Int
+  snapshot       Json
+  createdAt      DateTime                  @default(now())
+  definition     SmartTeamDefinitionRecord @relation(fields: [definitionId], references: [id], onDelete: Restrict)
+
+  @@unique([definitionId, version])
+}
+
+/// Dedicated workflow data. Task identity is a project-scoped digest; no existing task columns are changed.
+model SmartTeamRunRecord {
+  id                   String                    @id @db.Char(32)
+  definitionId         String                    @db.Char(32)
+  taskDigest           String                    @unique @db.Char(32)
+  publishedVersion     Int
+  stateRevision        Int
+  requestChecksum      String                    @db.Char(64)
+  state                Json
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime                  @updatedAt
+  definition           SmartTeamDefinitionRecord @relation(fields: [definitionId], references: [id], onDelete: Restrict)
+
+  @@index([definitionId, createdAt])
 }
 
 /// Project-owned HumanThread managed environment secret. Values are encrypted at rest and never exposed by management reads.
@@ -1306,6 +1686,191 @@ model ToolSession {
   @@index([localDeviceId, status])
 }
 
+/// 专家能力草稿与不可变版本。新标识统一 MD5 CHAR(32)，专业说明与执行配置只引用摘要。
+model ExpertCapabilityRecord {
+  id                  String                         @id @db.Char(32)
+  spaceDigest         String                         @db.Char(32)
+  key                 String                         @db.VarChar(64)
+  name                String                         @db.VarChar(191)
+  professionalSummary String                         @db.Text
+  status              String                         @default("draft") @db.VarChar(16)
+  draftRevision       Int                            @default(1)
+  publishedVersion    Int                            @default(0)
+  definition          Json
+  agentProfileDigest  String?                        @db.Char(32)
+  sourceKind          String                         @db.VarChar(16)
+  sourceRef           String                         @db.VarChar(191)
+  sourceVersion       String?                        @db.VarChar(64)
+  createdByDigest     String                         @db.Char(32)
+  createdAt           DateTime                       @default(now())
+  updatedAt           DateTime                       @updatedAt
+  versions            ExpertCapabilityVersionRecord[]
+
+  @@unique([spaceDigest, key], map: "Capability_space_key_key")
+  @@index([spaceDigest, status, updatedAt], map: "Capability_space_status_idx")
+}
+
+/// 已发布能力的不可变快照；同一能力同一版本只能存在一份。
+model ExpertCapabilityVersionRecord {
+  id                 String                        @id @db.Char(32)
+  capabilityId       String                        @db.Char(32)
+  version            Int
+  checksum           String                        @db.Char(64)
+  definition         Json
+  agentProfileDigest String?                       @db.Char(32)
+  publishedByDigest  String                        @db.Char(32)
+  publishedAt        DateTime
+  capability         ExpertCapabilityRecord        @relation(fields: [capabilityId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  grants             ProjectCapabilityGrantRecord[]
+
+  @@unique([capabilityId, version], map: "CapabilityVersion_capability_version_key")
+}
+
+/// 项目对能力精确版本的授权；撤权按版本生效，旧请求可保留原版本引用。
+model ProjectCapabilityGrantRecord {
+  id                 String                        @id @db.Char(32)
+  projectDigest      String                        @db.Char(32)
+  capabilityId       String                        @db.Char(32)
+  capabilityVersionId String                       @db.Char(32)
+  pluginKeys         Json
+  status             String                        @default("active") @db.VarChar(16)
+  grantedByDigest    String                        @db.Char(32)
+  createdAt          DateTime                      @default(now())
+  updatedAt          DateTime                      @updatedAt
+  revokedAt          DateTime?
+  capabilityVersion  ExpertCapabilityVersionRecord @relation(fields: [capabilityVersionId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([projectDigest, capabilityId, capabilityVersionId], map: "CapabilityGrant_project_capability_version_key")
+  @@index([projectDigest, status], map: "CapabilityGrant_project_status_idx")
+}
+
+/// 专家团队名册草稿；名册按空间维护，项目授权通过能力/名册授权单独表达。
+model ExpertTeamRosterRecord {
+  id                     String                         @id @db.Char(32)
+  spaceDigest            String                         @db.Char(32)
+  key                    String                         @db.VarChar(64)
+  name                   String                         @db.VarChar(191)
+  status                 String                         @default("draft") @db.VarChar(16)
+  draftRevision          Int                            @default(1)
+  publishedVersion       Int                            @default(0)
+  draft                  Json
+  sourceSmartTeamDigest  String?                        @db.Char(32)
+  createdByDigest        String                         @db.Char(32)
+  createdAt              DateTime                       @default(now())
+  updatedAt              DateTime                       @updatedAt
+  versions               ExpertTeamRosterVersionRecord[]
+
+  @@unique([spaceDigest, key], map: "Roster_space_key_key")
+  @@index([spaceDigest, status, updatedAt], map: "Roster_space_status_idx")
+}
+
+/// 已发布名册的不可变快照；重复发布必须创建新版本。
+model ExpertTeamRosterVersionRecord {
+  id                String                  @id @db.Char(32)
+  rosterId          String                  @db.Char(32)
+  version           Int
+  checksum          String                  @db.Char(64)
+  snapshot          Json
+  publishedByDigest String                  @db.Char(32)
+  publishedAt       DateTime
+  roster            ExpertTeamRosterRecord  @relation(fields: [rosterId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  projectGrants     ExpertTeamProjectGrantRecord[]
+
+  @@unique([rosterId, version], map: "RosterVersion_roster_version_key")
+}
+
+/// 项目对名册精确版本的授权；撤权按版本生效，旧运行仍可按原版本读取。
+model ExpertTeamProjectGrantRecord {
+  id                String                        @id @db.Char(32)
+  projectDigest     String                        @db.Char(32)
+  rosterId          String                        @db.Char(32)
+  rosterVersionId   String                        @db.Char(32)
+  status            String                        @default("active") @db.VarChar(16)
+  grantedByDigest   String                        @db.Char(32)
+  createdAt         DateTime                      @default(now())
+  updatedAt         DateTime                      @updatedAt
+  revokedAt         DateTime?
+  rosterVersion     ExpertTeamRosterVersionRecord @relation(fields: [rosterVersionId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([projectDigest, rosterId, rosterVersionId], map: "RosterGrant_project_roster_version_key")
+  @@index([projectDigest, status], map: "RosterGrant_project_status_idx")
+}
+
+/// 任务/里程碑长期聊天室；目标只存摘要，权限由应用层按 Task/Milestone ACL 解析。
+model ChatRoomRecord {
+  id              String                 @id @db.Char(32)
+  kind            String                 @db.VarChar(16)
+  projectDigest   String                 @db.Char(32)
+  targetDigest    String                 @db.Char(32)
+  title           String?                @db.VarChar(191)
+  createdByDigest String?                @db.Char(32)
+  participantDigests Json?
+  taskDigests     Json?
+  lastSequence    Int                    @default(0)
+  status          String                 @default("active") @db.VarChar(16)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  messages        ChatMessageRecord[]
+  cursors         ChatReadCursorRecord[]
+  attachments     ChatAttachment[]
+
+  @@unique([kind, projectDigest, targetDigest], map: "ChatRoom_kind_project_target_key")
+  @@index([projectDigest, kind, updatedAt], map: "ChatRoom_project_kind_idx")
+}
+
+/// 消息按 room+sequence 与 room+clientMessageId 双重去重；正文与引用不跨房间投放。
+model ChatMessageRecord {
+  id                     String         @id @db.Char(32)
+  roomId                 String         @db.Char(32)
+  sequence               Int
+  clientMessageIdDigest  String         @db.Char(32)
+  authorDigest           String         @db.Char(32)
+  body                   String         @db.Text
+  /// 结构化发言人：智能团队 / 团队负责人 / 智能员工角色；人类消息为 null。
+  speaker                Json?
+  replyToId              String?        @db.Char(32)
+  quotedMessageIds       Json
+  mentionedUserDigests   Json
+  /// @ 提及的项目 / 知识库 / 智能员工；旧消息为 null。
+  mentions               Json?
+  attachmentIds          Json
+  linkedRoomIds          Json
+  createdAt              DateTime       @default(now())
+  room                   ChatRoomRecord @relation(fields: [roomId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([roomId, sequence], map: "ChatMessage_room_sequence_key")
+  @@unique([roomId, clientMessageIdDigest], map: "ChatMessage_room_client_key")
+  @@index([roomId, createdAt], map: "ChatMessage_room_created_idx")
+}
+
+/// 会话附件：图片与文件挂在消息上，供用户发送、智能员工读取。
+model ChatAttachment {
+  id           String          @id @db.Char(32)
+  roomId       String          @db.Char(32)
+  storageKey   String          @unique @db.VarChar(512)
+  originalName String          @db.VarChar(191)
+  mimeType     String          @db.VarChar(191)
+  byteSize     BigInt
+  uploadedById String          @db.Char(32)
+  deletedAt    DateTime?
+  createdAt    DateTime        @default(now())
+  room         ChatRoomRecord  @relation(fields: [roomId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([roomId, deletedAt, createdAt], map: "ChatAttachment_room_created_idx")
+}
+
+/// 每个成员在每个房间的已读位置；只允许前进。
+model ChatReadCursorRecord {
+  id           String         @id @db.Char(32)
+  roomId       String         @db.Char(32)
+  actorDigest  String         @db.Char(32)
+  lastSequence Int            @default(0)
+  updatedAt    DateTime       @updatedAt
+  room         ChatRoomRecord @relation(fields: [roomId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([roomId, actorDigest], map: "ChatCursor_room_actor_key")
+}
+
 model AgentProfile {
   id                     String     @id @db.VarChar(96)
   spaceId                String     @db.VarChar(96)
@@ -1437,15 +2002,39 @@ model WorkerModelSite {
   @@index([companyId, status, updatedAt])
 }
 
+/// 跨轮公平领取进度；排序键保留既有运行ID内容，不新增旧格式标识列。
+model WorkerClaimScanCursor {
+  id            String   @id @db.Char(32)
+  sessionDigest String   @db.Char(32)
+  filterDigest  String   @db.Char(32)
+  cursor        Json?
+  highWater     Json?
+  version       Int      @default(0)
+  updatedAt     DateTime @updatedAt
+
+  @@index([sessionDigest])
+  @@index([updatedAt])
+}
+
 model WorkerPoolSession {
   id                   String                      @id @db.Char(32)
   workerPoolId         String                      @db.Char(32)
   instanceId           String                      @db.VarChar(191)
+  /// Process generation of the Worker that currently owns this session. A new
+  /// value on re-registration means the process restarted.
+  processEpoch         String?                     @db.Char(32)
+  /// Codex profile the Worker resolved at startup, with the version it actually
+  /// runs. The runtime lives on the PVC, so these two are the only way to tell
+  /// which Codex a session used without inspecting the pod.
+  codexProfile         String?                     @db.VarChar(64)
+  codexVersion         String?                     @db.VarChar(32)
   runtime              String                      @default("docker") @db.VarChar(32)
   taskGroupName        String?                     @db.VarChar(191)
   tokenHash            String                      @db.Char(64)
   status               String                      @db.VarChar(32)
   capabilities         Json
+  resources            Json?
+  networkPolicies      Json?
   requestedConcurrency Int
   expiresAt            DateTime
   lastSeenAt           DateTime?
@@ -1496,6 +2085,122 @@ model WorkerPoolAudit {
   @@index([actorUserId, createdAt])
 }
 
+model PluginTrustRoot {
+  id              String                 @id @db.Char(32)
+  companyId       String                 @db.VarChar(64)
+  publisherId     String                 @db.VarChar(128)
+  publicKeyJwk    Json
+  fingerprint     String                 @db.Char(64)
+  notBefore       DateTime
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  status          String                 @db.VarChar(32)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  company         Company                @relation(fields: [companyId], references: [id])
+  packageVersions PluginPackageVersion[]
+
+  @@unique([companyId, fingerprint])
+  @@index([companyId, publisherId, status, expiresAt])
+}
+
+model PluginPackageVersion {
+  id              String          @id @db.Char(32)
+  companyId       String          @db.VarChar(64)
+  trustRootId     String          @db.Char(32)
+  packageId       String          @db.VarChar(191)
+  version         String          @db.VarChar(128)
+  displayName     String          @db.VarChar(191)
+  digest          String          @db.Char(71)
+  manifest        Json
+  permissions     Json
+  publisherId     String          @db.VarChar(128)
+  signatureStatus String          @db.VarChar(32)
+  signature       String          @db.Text
+  pluginArchive   Json?
+  createdAt       DateTime        @default(now())
+  company         Company         @relation(fields: [companyId], references: [id])
+  trustRoot       PluginTrustRoot @relation(fields: [trustRootId], references: [id])
+  installationVersions CompanyPluginInstallationVersion[]
+  installations   CompanyPluginInstallation[]
+
+  @@unique([companyId, packageId, version])
+  @@index([companyId, packageId, createdAt])
+  @@index([trustRootId])
+}
+
+model CompanyPluginInstallation {
+  id               String   @id @db.Char(32)
+  companyId        String   @db.VarChar(64)
+  packageId        String   @db.VarChar(191)
+  packageVersionId String   @db.Char(32)
+  displayName      String   @db.VarChar(191)
+  status           String   @db.VarChar(32)
+  revision         Int      @default(1)
+  createdByUserId  String   @db.VarChar(64)
+  updatedByUserId  String   @db.VarChar(64)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  company          Company  @relation(fields: [companyId], references: [id])
+  packageVersion   PluginPackageVersion @relation(fields: [packageVersionId], references: [id])
+  versions         CompanyPluginInstallationVersion[]
+  audits           PluginInstallationAudit[]
+  projectGrants    CompanyPluginProjectGrant[]
+
+  @@unique([companyId, packageId])
+  @@index([companyId, status, updatedAt])
+}
+
+model CompanyPluginInstallationVersion {
+  id              String   @id @db.Char(32)
+  installationId  String   @db.Char(32)
+  packageVersionId String  @db.Char(32)
+  status          String   @db.VarChar(32)
+  activatedByUserId String @db.VarChar(64)
+  activatedAt     DateTime
+  supersededAt    DateTime?
+  createdAt       DateTime @default(now())
+  installation    CompanyPluginInstallation @relation(fields: [installationId], references: [id])
+  packageVersion  PluginPackageVersion @relation(fields: [packageVersionId], references: [id])
+  projectGrants   CompanyPluginProjectGrant[]
+
+  @@unique([installationId, packageVersionId])
+  @@index([installationId, status, activatedAt])
+}
+
+model PluginInstallationAudit {
+  id             String   @id @db.Char(32)
+  installationId String   @db.Char(32)
+  actorUserId    String   @db.VarChar(64)
+  action         String   @db.VarChar(64)
+  revision       Int
+  metadata       Json
+  createdAt      DateTime @default(now())
+  installation   CompanyPluginInstallation @relation(fields: [installationId], references: [id])
+
+  @@index([installationId, createdAt])
+  @@index([actorUserId, createdAt])
+}
+
+model CompanyPluginProjectGrant {
+  id                   String   @id @db.Char(32)
+  installationId       String   @db.Char(32)
+  installationVersionId String  @db.Char(32)
+  projectId            String   @db.VarChar(64)
+  permissions          Json
+  status               String   @db.VarChar(32)
+  createdByUserId      String   @db.VarChar(64)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  revokedAt            DateTime?
+  installation         CompanyPluginInstallation @relation(fields: [installationId], references: [id])
+  installationVersion  CompanyPluginInstallationVersion @relation(fields: [installationVersionId], references: [id])
+
+  @@unique([installationId, projectId])
+  @@index([projectId, status])
+  @@index([installationVersionId])
+}
+
 model AgentRun {
   id                       String             @id @db.VarChar(96)
   projectId                String?            @db.VarChar(64)
@@ -1509,6 +2214,12 @@ model AgentRun {
   agentProfileId           String             @db.VarChar(96)
   workerId                 String?            @db.VarChar(96)
   linuxWorkerPoolSessionId String?            @db.Char(32)
+  /// Process generation that claimed this run, used to tell a reconnect apart
+  /// from a replaced Worker process.
+  workerProcessEpoch       String?            @db.Char(32)
+  /// Codex home scope the Attempt ran in. One scope is one SQLite-backed
+  /// CODEX_HOME, so the claim path refuses to run two Attempts in it at once.
+  memoryScopeKey           String?            @db.Char(32)
   workspaceId              String?            @unique @db.VarChar(96)
   status                   String             @db.VarChar(32)
   leaseGeneration          Int                @default(0)
@@ -1546,6 +2257,8 @@ model AgentRun {
   @@index([status, createdAt])
   @@index([workerId, status, leaseExpiresAt])
   @@index([linuxWorkerPoolSessionId, status, leaseExpiresAt])
+  @@index([memoryScopeKey, status, leaseExpiresAt])
+  @@index([status, leaseExpiresAt, id], map: "AgentRun_status_lease_id_idx")
 }
 
 model AgentSession {
@@ -1694,6 +2407,7 @@ model LoopRun {
   id                       String                    @id @db.VarChar(96)
   projectId                String?                   @db.VarChar(64)
   taskId                   String?                   @db.VarChar(96)
+  repairTaskId             String?                   @db.Char(32)
   engineKind               String?                   @default("legacy_bounded") @db.VarChar(32)
   loopVersionId            String?                   @db.VarChar(96)
   bindingId                String?                   @db.VarChar(96)
@@ -1742,6 +2456,7 @@ model LoopRun {
   scheduledTaskRun         ProjectScheduledTaskRun?  @relation("ProjectScheduledTaskRunLoopRun", fields: [scheduledTaskRunId], references: [id], onDelete: Restrict)
 
   @@unique([parentNodeRunId])
+  @@index([engineKind, repairTaskId, status, finishedAt, id])
   @@index([projectId, status, createdAt])
   @@index([taskId, status])
   @@index([loopVersionId, status])
@@ -1854,6 +2569,8 @@ model LoopNodeRun {
 
   @@unique([loopRunId, nodeKey, activationNo])
   @@index([loopRunId, status, createdAt])
+  @@index([status, readyAt, createdAt, id], map: "LNR_status_ready_created_id_idx")
+  @@index([status, updatedAt, id], map: "LNR_status_updated_id_idx")
 }
 
 model WorkflowInteraction {
@@ -1864,6 +2581,12 @@ model WorkflowInteraction {
   loopNodeRunId   String                          @db.VarChar(96)
   activationNo    Int
   kind            String                          @db.VarChar(32)
+  /**
+   * md5(loopNodeAttempt.id) for page interactions so a retried Attempt gets
+   * its own link. Interactions that are not bound to one Attempt keep the
+   * zero sentinel, which preserves the previous one-per-activation uniqueness.
+   */
+  attemptKey      String                          @default("00000000000000000000000000000000") @db.Char(32)
   status          String                          @db.VarChar(32)
   version         Int                             @default(1)
   messageSequence Int                             @default(0)
@@ -1880,7 +2603,7 @@ model WorkflowInteraction {
   mentions        WorkflowInteractionMention[]
   decision        WorkflowInteractionDecision?
 
-  @@unique([loopNodeRunId, activationNo, kind])
+  @@unique([loopNodeRunId, activationNo, attemptKey, kind])
   @@index([loopRunId, status, createdAt])
   @@index([projectId, taskId, createdAt])
 }
@@ -1959,6 +2682,86 @@ model WorkflowInteractionDecision {
   actorUser      User?               @relation("WorkflowInteractionDecisionActor", fields: [actorUserId], references: [id])
 
   @@index([actorUserId, createdAt])
+}
+
+/// 专家协作请求。新标识统一 MD5 CHAR(32)；Task/Project/User 只存摘要，由应用层按命名域解析。
+model CollaborationRequestRecord {
+  id                     String   @id @db.Char(32)
+  projectDigest          String   @db.Char(32)
+  /** 原始项目引用；用于把协作摘要映射回网关项目绑定，不存放可变的平台展示名。 */
+  projectRef             String?  @db.VarChar(64)
+  taskDigest             String   @db.Char(32)
+  createdByDigest        String   @db.Char(32)
+  status                 String   @default("open") @db.VarChar(24)
+  revision               Int      @default(1)
+  questionSnapshot       Json
+  expectedArtifact       Json?
+  budgetVersion          Int      @default(1)
+  budgetLimitMicroUsd    Int      @default(0)
+  budgetReservedMicroUsd Int      @default(0)
+  budgetSpentMicroUsd    Int      @default(0)
+  parentRequestId        String?  @db.Char(32)
+  decision               String?  @db.VarChar(16)
+  decisionReason         String?  @db.Text
+  decidedByDigest        String?  @db.Char(32)
+  decidedAt              DateTime?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+  attempts               CollaborationAttemptRecord[]
+  receipts               CollaborationCommandReceiptRecord[]
+
+  @@index([projectDigest, taskDigest, status, createdAt], map: "CollabRequest_project_task_status_idx")
+  @@index([taskDigest, status, createdAt], map: "CollabRequest_task_status_idx")
+  @@index([parentRequestId], map: "CollabRequest_parent_idx")
+}
+
+/// 一次专家执行尝试。并行尝试各自身份；retry 只替换同请求的旧 active 尝试。
+model CollaborationAttemptRecord {
+  id                      String                      @id @db.Char(32)
+  requestId               String                      @db.Char(32)
+  attemptNo               Int
+  actorDigest             String                      @db.Char(32)
+  capabilityVersionDigest String                      @db.Char(32)
+  executionTarget        String                      @db.VarChar(24)
+  inputSnapshot           Json?
+  modelPolicySnapshot     Json?
+  resourceRequirements    Json?
+  inputArtifactVersions   Json?
+  leaseGeneration        Int                         @default(1)
+  leaseOwnerDigest       String?                     @db.Char(32)
+  leaseExpiresAt         DateTime?
+  claimedAt              DateTime?
+  lastHeartbeatAt        DateTime?
+  status                 String                      @db.VarChar(24)
+  requestRevision        Int
+  artifactVersion        String?                     @db.VarChar(191)
+  resultFingerprint       String?                     @db.Char(64)
+  resultSnapshot          Json?
+  startedAt               DateTime
+  finishedAt              DateTime?
+  createdAt               DateTime                    @default(now())
+  updatedAt               DateTime                    @updatedAt
+  request                 CollaborationRequestRecord  @relation(fields: [requestId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([requestId, attemptNo], map: "CollabAttempt_request_attempt_key")
+  @@index([requestId, status], map: "CollabAttempt_request_status_idx")
+  @@index([status, leaseGeneration], map: "CollabAttempt_status_lease_idx")
+  @@index([status, leaseExpiresAt], map: "CollabAttempt_status_expires_idx")
+}
+
+/// 同一请求内按 commandIdDigest 去重的命令回执，保证重放不产生第二份业务结果。
+model CollaborationCommandReceiptRecord {
+  id              String                     @id @db.Char(32)
+  requestId       String                     @db.Char(32)
+  commandIdDigest String                     @db.Char(32)
+  kind            String                     @db.VarChar(24)
+  fingerprint     String                     @db.Char(64)
+  attemptId       String?                    @db.Char(32)
+  createdAt       DateTime                   @default(now())
+  request         CollaborationRequestRecord @relation(fields: [requestId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([requestId, commandIdDigest], map: "CollabReceipt_request_command_key")
+  @@index([requestId, createdAt], map: "CollabReceipt_request_created_idx")
 }
 
 model LoopNodeAttempt {
@@ -2152,6 +2955,7 @@ model ApprovalRequest {
   @@index([taskId, status])
   @@index([loopNodeRunId, status])
   @@index([automationGrantId, status])
+  @@index([type, status, expiresAt, id], map: "AR_type_status_expires_id_idx")
 }
 
 model Artifact {
@@ -2174,6 +2978,210 @@ model Artifact {
 
   @@index([taskId, type, createdAt])
   @@index([loopNodeRunId, type, createdAt])
+}
+
+model ProjectAsset {
+  id            String                @id @db.Char(32)
+  projectId     String                @db.VarChar(64)
+  name          String                @db.VarChar(191)
+  kind          String                @db.VarChar(16)
+  tags          Json
+  storageStatus String                @db.VarChar(16) @default("online")
+  createdBy     String                @db.VarChar(64)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  versions      ProjectAssetVersion[]
+  references    ProjectAssetReference[]
+
+  @@index([projectId, kind, updatedAt])
+  @@index([projectId, name])
+}
+
+model ProjectAssetVersion {
+  id         String       @id @db.Char(32)
+  assetId    String       @db.Char(32)
+  version    String       @db.VarChar(64)
+  objectKey  String       @db.VarChar(512)
+  checksum   String       @db.VarChar(128)
+  mimeType   String       @db.VarChar(191)
+  byteSize   BigInt
+  scanStatus String       @db.VarChar(16) @default("pending")
+  createdAt  DateTime     @default(now())
+  asset      ProjectAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@unique([assetId, version])
+  @@index([assetId, createdAt])
+}
+
+model ProjectAssetReference {
+  id            String       @id @db.Char(32)
+  assetId       String       @db.Char(32)
+  referenceType String       @db.VarChar(32)
+  referenceId   String       @db.VarChar(96)
+  createdAt     DateTime     @default(now())
+  asset         ProjectAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@unique([assetId, referenceType, referenceId])
+  @@index([assetId])
+}
+
+model ProjectPrototypeAsset {
+  id        String                  @id @db.Char(32)
+  projectId String                  @db.VarChar(64)
+  name      String                  @db.VarChar(191)
+  createdAt DateTime                @default(now())
+  updatedAt DateTime                @updatedAt
+  versions  ProjectPrototypeVersion[]
+
+  @@index([projectId, updatedAt])
+}
+
+model ProjectPrototypeVersion {
+  id             String                @id @db.Char(32)
+  assetId        String                @db.Char(32)
+  version        String                @db.VarChar(64)
+  entryPath      String                @db.VarChar(512)
+  objectKey      String                @db.VarChar(512)
+  checksum       String                @db.VarChar(128)
+  byteSize       BigInt
+  workerCheck    Json?
+  createdAt      DateTime              @default(now())
+  asset          ProjectPrototypeAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@unique([assetId, version])
+  @@index([assetId, createdAt])
+}
+
+model CompanyAutomation {
+  id              String                     @id @db.Char(32)
+  companyId       String                     @db.VarChar(64)
+  name            String                     @db.VarChar(191)
+  status          String                     @db.VarChar(16) @default("active")
+  workflowVersion String                     @db.VarChar(96)
+  cron            String                     @db.VarChar(96)
+  timezone        String                     @db.VarChar(64)
+  overlapPolicy   String                     @db.VarChar(24) @default("skip")
+  misfirePolicy   String                     @db.VarChar(24) @default("run-once")
+  concurrency     Int                        @default(1)
+  budget          String                     @db.VarChar(64)
+  nextRunAt       DateTime?
+  ownerUserId     String                     @db.VarChar(64)
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+  bindings        AutomationProjectBinding[]
+  occurrences     AutomationOccurrence[]
+
+  @@index([companyId, updatedAt])
+  @@index([companyId, status])
+}
+
+model AutomationProjectBinding {
+  id          String            @id @db.Char(32)
+  automationId String           @db.Char(32)
+  projectId   String            @db.VarChar(64)
+  authorized  Boolean           @default(true)
+  pool        String?           @db.VarChar(96)
+  lastResult  String?           @db.VarChar(191)
+  automation  CompanyAutomation  @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@unique([automationId, projectId])
+}
+
+model AutomationOccurrence {
+  id                 String            @id @db.Char(32)
+  automationId       String            @db.Char(32)
+  scheduledFor       DateTime
+  status             String            @db.VarChar(24)
+  affectedProjects   Int               @default(0)
+  failureSummary     String?           @db.VarChar(512)
+  runId              String?           @db.VarChar(96)
+  automation         CompanyAutomation  @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@index([automationId, scheduledFor])
+  @@index([automationId, status])
+}
+
+model RecoveryPolicy {
+  id                       String             @id @db.Char(32)
+  projectId                String             @db.VarChar(64)
+  workflowId               String?            @db.VarChar(96)
+  version                  String             @db.VarChar(64)
+  levels                   Json
+  allowedReworkRoutes      Json
+  fallbackCapabilities     Json
+  maxAttempts              Int                @default(1)
+  maxCost                  String             @db.VarChar(64)
+  maxDurationMinutes       Int                @default(30)
+  manualApprovalRequired   Boolean            @default(true)
+  frozenAt                 DateTime           @default(now())
+  createdAt                DateTime           @default(now())
+  decisions                RecoveryDecision[]
+
+  @@index([projectId, createdAt])
+  @@index([projectId, workflowId])
+}
+
+model RecoveryDecision {
+  id          String         @id @db.Char(32)
+  policyId    String         @db.Char(32)
+  runId       String?        @db.VarChar(96)
+  level       String         @db.VarChar(8)
+  disposition String         @db.VarChar(32)
+  reasonCode  String         @db.VarChar(96)
+  evidence    Json
+  nextStep    String         @db.VarChar(512)
+  actor       String         @db.VarChar(16)
+  createdAt   DateTime       @default(now())
+  policy      RecoveryPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@index([policyId, createdAt])
+}
+
+model MarketplacePlugin {
+  id             String   @id @db.Char(32)
+  name           String   @db.VarChar(191)
+  version        String   @db.VarChar(64)
+  publisher      String   @db.VarChar(191)
+  license        String   @db.VarChar(96)
+  source         String   @db.VarChar(16) @default("online")
+  trust          String   @db.VarChar(16) @default("unverified")
+  compatibility  String   @db.VarChar(64)
+  /// 目录类别：runtime_dependency（基础依赖）| business_scenario（业务场景插件）。
+  /// 用于区分技术组件与面向行业的业务能力，避免用户误判市场覆盖度。
+  catalogKind    String   @default("runtime_dependency") @db.VarChar(24)
+  /// 上架条目指向的真实包版本；种子条目为 NULL。
+  /// 上架后必须可追溯到可安装产物，否则用户装到的来源不明。
+  packageVersionId String? @db.Char(32)
+  /// 包内容摘要，与包版本一致，便于安装前核对。
+  digest         String?  @db.Char(71)
+  revokedAt      DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([name, version])
+  @@index([source, trust])
+}
+
+model MarketplaceAudit {
+  id           String   @id @db.Char(32)
+  pluginId     String   @db.Char(32)
+  action       String   @db.VarChar(24)
+  reason       String   @db.VarChar(512)
+  actorDigest  String   @db.Char(32)
+  createdAt    DateTime @default(now())
+
+  @@index([pluginId, createdAt])
+}
+
+model CompanyPluginPolicy {
+  id                 String   @id @db.Char(32)
+  companyId          String   @db.VarChar(64)
+  marketplaceEnabled Boolean  @default(false)
+  requireTrusted     Boolean  @default(true)
+  licenseAllowlist   Json
+  updatedAt          DateTime @updatedAt
+
+  @@unique([companyId])
 }
 
 model CheckResult {
@@ -2529,6 +3537,7 @@ model LiveSession {
   projectId             String?  @db.VarChar(64)
   taskId                String?  @db.VarChar(96)
   modelSiteId           String?  @db.Char(32)
+  provider              String?  @db.VarChar(32)
   model                 String?  @db.VarChar(512)
   reasoningEffort       String?  @db.VarChar(16)
   executionPolicy       String   @db.VarChar(16)
@@ -2563,4 +3572,51 @@ model LiveSession {
   @@index([targetWorkerPoolId, status, updatedAt])
   @@index([expiresAt, status])
   @@unique([loopNodeAttemptId, leaseGeneration, autoCreated])
+}
+
+/// 空间内的团队，多级树。与遗留 Team（无空间归属）无关。
+model SpaceTeam {
+  id        String   @id @db.Char(32)
+  spaceId   String   @db.VarChar(96)
+  parentId  String?  @db.Char(32)
+  name      String   @db.VarChar(191)
+  /// 物化路径，如 /<root>/<child>/；子树查询走前缀匹配，避免递归。
+  path      String   @db.VarChar(512)
+  depth     Int      @default(0)
+  status    String   @default("active") @db.VarChar(32)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  space       Space                 @relation(fields: [spaceId], references: [id])
+  parent      SpaceTeam?            @relation("SpaceTeamTree", fields: [parentId], references: [id])
+  children    SpaceTeam[]           @relation("SpaceTeamTree")
+  memberships SpaceTeamMembership[]
+  projects    Project[]
+
+  @@unique([spaceId, parentId, name])
+  @@index([spaceId, status])
+  @@index([spaceId, path])
+}
+
+/// 人与智能员工在团队中的归属。subjectKey = md5("human"|"agent", id)。
+/// 归属非必填，允许游离；且不授予任何项目权限。
+model SpaceTeamMembership {
+  id          String   @id @db.Char(32)
+  spaceId     String   @db.VarChar(96)
+  teamId      String   @db.Char(32)
+  subjectType String   @db.VarChar(16)
+  subjectKey  String   @db.Char(32)
+  /// 原 id，仅用于回查；故意不建外键，避免阻塞 User/AgentProfile 的删除语义。
+  subjectId   String   @db.VarChar(96)
+  role        String   @default("member") @db.VarChar(32)
+  status      String   @default("active") @db.VarChar(32)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  team  SpaceTeam @relation(fields: [teamId], references: [id])
+  space Space     @relation(fields: [spaceId], references: [id])
+
+  @@unique([teamId, subjectType, subjectKey])
+  @@index([spaceId, subjectType, subjectKey])
+  @@index([spaceId, teamId])
 }

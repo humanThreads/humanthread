@@ -1,5 +1,10 @@
 import { loopAuthoringGraphSchema } from "@humanthread/orchestration-core";
-import { isWorkerBranchPattern, projectLoopGroupConfigSchema } from "@humanthread/shared";
+import {
+  isWorkerBranchPattern,
+  projectLoopGroupConfigSchema,
+  projectResourcePolicySchema,
+  type AgentProvider,
+} from "@humanthread/shared";
 import { redirect } from "next/navigation";
 import {
   type ProjectWorkerResource,
@@ -94,6 +99,7 @@ function parseProjectWorkerResource(value: unknown): ProjectWorkerResource | nul
   const allowedBranches = policy.allowedBranches.filter((branch): branch is string => typeof branch === "string" && isWorkerBranchPattern(branch));
   if (allowedBranches.length === 0) return null;
   const imageRecord = asRecord(record.image, false);
+  const parsedResourcePolicy = projectResourcePolicySchema.safeParse(record.resourcePolicy);
   const image = imageRecord
     && typeof imageRecord.repository === "string"
     && typeof imageRecord.tag === "string"
@@ -110,6 +116,7 @@ function parseProjectWorkerResource(value: unknown): ProjectWorkerResource | nul
     poolId: record.poolId,
     repositoryUrl: record.repositoryUrl,
     branchPolicy: { allowedBranches },
+    ...(parsedResourcePolicy.success ? { resourcePolicy: parsedResourcePolicy.data } : {}),
     ...(image ? { image } : {}),
     ...(typeof record.imageVersionId === "string" ? { imageVersionId: record.imageVersionId } : {}),
   };
@@ -203,7 +210,7 @@ function parseBinding(
     },
     automationGrantIds: Array.isArray(record.automationGrantIds) ? record.automationGrantIds.filter((item): item is string => typeof item === "string") : [],
     allowedAgentProfileIds: Array.isArray(record.allowedAgentProfileIds) ? record.allowedAgentProfileIds.filter((item): item is string => typeof item === "string") : [],
-    allowedProviders: Array.isArray(record.allowedProviders) ? record.allowedProviders.filter((item): item is "codex" | "claude" => item === "codex" || item === "claude") : [],
+    allowedProviders: Array.isArray(record.allowedProviders) ? record.allowedProviders.filter((item): item is AgentProvider => item === "codex" || item === "deepseek" || item === "claude") : [],
     ...(workerExecution ? { workerExecution } : {}),
   }];
 }
@@ -232,13 +239,21 @@ function parseWorkerExecution(
   if (entries.length === 0 || entries.length > 96) return null;
   const parsedStages = entries.flatMap(([nodeKey, configuration]) => {
     const stage = asRecord(configuration, false);
+    const provider: AgentProvider | null = stage?.provider === undefined
+      ? "codex"
+      : stage.provider === "deepseek" || stage.provider === "claude" ? stage.provider : null;
     const siteId = stage && typeof stage.siteId === "string" && /^[a-f0-9]{32}$/u.test(stage.siteId) ? stage.siteId : null;
     const model = stage && typeof stage.model === "string" && stage.model.trim().length > 0 && stage.model.trim().length <= 191
       ? stage.model.trim()
       : null;
     const reasoningEffort = stage && isWorkerReasoningEffort(stage.reasoningEffort) ? stage.reasoningEffort : null;
-    if (!nodeKey.trim() || nodeKey.length > 96 || !siteId || !model || !reasoningEffort) return [];
-    return [[nodeKey, { siteId, model, reasoningEffort }] as const];
+    if (!nodeKey.trim() || nodeKey.length > 96 || !siteId || !model || !reasoningEffort || !provider) return [];
+    return [[nodeKey, {
+      ...(provider === "codex" ? {} : { provider }),
+      siteId,
+      model,
+      reasoningEffort,
+    }] as const];
   });
   if (parsedStages.length !== entries.length) return null;
   return {
@@ -265,13 +280,13 @@ function isWorkerReasoningEffort(value: unknown): value is WorkerReasoningEffort
 
 function parseAgentProfile(value: unknown): ProjectLoopSettingsModel["agentProfiles"] {
   const record = asRecord(value, false);
-  if (!record || typeof record.id !== "string" || typeof record.name !== "string" || (record.provider !== "codex" && record.provider !== "claude")) return [];
+  if (!record || typeof record.id !== "string" || typeof record.name !== "string" || (record.provider !== "codex" && record.provider !== "deepseek" && record.provider !== "claude")) return [];
   return [{ id: record.id, name: record.name, provider: record.provider, capabilities: Array.isArray(record.capabilities) ? record.capabilities.filter((item): item is string => typeof item === "string") : [] }];
 }
 
 function parseProviderReadiness(value: unknown): ProjectLoopSettingsModel["providerReadiness"] {
   const record = asRecord(value, false);
-  if (!record || (record.provider !== "codex" && record.provider !== "claude") || typeof record.adapterRegistered !== "boolean" || typeof record.readyRuntimeCount !== "number" || typeof record.available !== "boolean") return [];
+  if (!record || (record.provider !== "codex" && record.provider !== "deepseek" && record.provider !== "claude") || typeof record.adapterRegistered !== "boolean" || typeof record.readyRuntimeCount !== "number" || typeof record.available !== "boolean") return [];
   return [{ provider: record.provider, adapterRegistered: record.adapterRegistered, readyRuntimeCount: record.readyRuntimeCount, available: record.available, reason: typeof record.reason === "string" ? record.reason : null }];
 }
 

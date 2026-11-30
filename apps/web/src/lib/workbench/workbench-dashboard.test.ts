@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createDashboardDocumentsLoader,
   getWorkbenchDashboardData,
+  getWorkbenchDashboardHomeData,
   type WorkbenchDashboardTask,
 } from "./workbench-dashboard";
 import { filterTasksBySavedView } from "./workbench-task-analytics";
 
 function createInboxTask(input: {
   id: string;
-  status: "active" | "pending" | "blocked" | "follow_up" | "interrupted";
+  status: "active" | "pending" | "blocked" | "follow_up" | "interrupted" | "verifying";
   title: string;
   workflowTitle: string;
   projectId: string;
@@ -16,6 +18,7 @@ function createInboxTask(input: {
   localPath?: string | null;
   defaultCommand?: string | null;
   updatedAt: string;
+  ownership?: "mine" | "created" | "unassigned";
   toolSession?: {
     id: string;
     sessionType: string;
@@ -37,6 +40,7 @@ function createInboxTask(input: {
   | "displayQueueOrder"
 > {
   return {
+    ownership: input.ownership ?? "mine",
     task: {
       id: input.id,
       status: input.status,
@@ -74,6 +78,89 @@ function createInboxTask(input: {
     },
   };
 }
+
+describe("首页请求内文档loader", () => {
+  it("并发消费者仅读一次完整文档且不同用户空间请求互不共享", async () => {
+    const documents = Array.from({ length: 12 }, (_, index) => ({ id: `doc_${index}` }));
+    const load = vi.fn().mockResolvedValue(documents);
+    const firstScope = { userId: "user_1", companyId: "company_1", ownerType: "company" as const };
+    const first = createDashboardDocumentsLoader(firstScope, load);
+    const secondScope = { userId: "user_2", ownerType: "personal" as const };
+    const second = createDashboardDocumentsLoader(secondScope, load);
+    const [left, right] = await Promise.all([first(firstScope), first(firstScope)]);
+    expect(left).toHaveLength(12);
+    expect(left).toBe(right);
+    expect(load).toHaveBeenCalledTimes(1);
+    await second(secondScope);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenNthCalledWith(1, firstScope);
+    expect(load).toHaveBeenNthCalledWith(2, secondScope);
+  });
+});
+
+describe("首页有界读取与旧完整结果等价", () => {
+  it("限量窗口外的旧阻塞原因仍展示，空收件箱不水合或读时间线", async () => {
+    const task = createInboxTask({ id: "blocked_task", status: "blocked", title: "阻塞任务", workflowTitle: "旧流程", projectId: "project_1", projectName: "项目", queuePosition: 0, updatedAt: "2026-05-27T08:00:00Z" });
+    const oldEvent = { id: "old_event", taskId: task.task.id, type: "task_blocked", message: "八条窗口前的原因" };
+    const recentEvents = Array.from({ length: 8 }, (_, index) => ({ id: `new_${index}`, taskId: "other_task", type: "cli_reported", message: "更新" }));
+    const deps = {
+      listWorkbenchInboxTasks: vi.fn().mockResolvedValue([task]),
+      listWorkbenchInboxTaskProjections: vi.fn().mockResolvedValue([task]), hydrateWorkbenchInboxTasks: vi.fn().mockResolvedValue([task]),
+      getLatestWorkbenchTaskStatusMessage: vi.fn().mockResolvedValue(oldEvent.message),
+      getWorkflowTimeline: vi.fn().mockImplementation(async ({ limit }: { limit?: number }) => ({ workflow: null, events: limit ? recentEvents : [oldEvent, ...recentEvents] })),
+      getTeamOverview: vi.fn().mockResolvedValue({ team: null, members: [] }), getWorkbenchDevices: vi.fn().mockResolvedValue([]),
+      listAccessibleProjectDocuments: vi.fn().mockResolvedValue([]), listWorkbenchMcpCredentials: vi.fn().mockResolvedValue([]), getWorkbenchProjects: vi.fn().mockResolvedValue([]), getNow: () => new Date("2026-05-28T12:00:00Z"),
+    };
+    const input = { teamId: "team_1", userId: "user_owner" };
+    const oracle = await getWorkbenchDashboardData(input, deps);
+    const home = await getWorkbenchDashboardHomeData(input, deps);
+    expect(home.detail).toEqual(oracle.detail);
+    expect(home.detail?.risks.find((risk) => risk.id === "blocked")?.description).toBe(oldEvent.message);
+    expect(deps.getLatestWorkbenchTaskStatusMessage).toHaveBeenCalledWith({ workflowId: task.workflow.id, taskId: task.task.id });
+    deps.listWorkbenchInboxTaskProjections.mockResolvedValue([]);
+    deps.hydrateWorkbenchInboxTasks.mockClear(); deps.getWorkflowTimeline.mockClear();
+    const empty = await getWorkbenchDashboardHomeData(input, deps);
+    expect(empty.queueTasks).toEqual([]); expect(empty.totalInboxCount).toBe(0); expect(empty.detail).toBeNull();
+    expect(deps.getWorkflowTimeline).not.toHaveBeenCalled();
+  });
+  it("所有筛选和视图保持完整聚合与焦点口径，队列仅八条，队列外显式焦点仍可水合", async () => {
+    const tasks = Array.from({ length: 105 }, (_, index) => createInboxTask({ id: `task_${index}`, status: (["active", "pending", "blocked", "follow_up", "interrupted", "verifying"] as const)[index % 6]!, title: `任务${index}`, workflowTitle: "流程", projectId: `project_${index % 3}`, projectName: "项目", queuePosition: index, updatedAt: index % 2 ? "2026-05-27T08:00:00Z" : "2026-05-28T08:00:00Z", ownership: (["mine", "created", "unassigned"] as const)[index % 3]! }));
+    const dependencies = {
+      listWorkbenchInboxTasks: vi.fn().mockResolvedValue(tasks),
+      listWorkbenchInboxTaskProjections: vi.fn().mockResolvedValue(tasks.map(({ ownership, task, project }) => ({ ownership, task, project }))),
+      hydrateWorkbenchInboxTasks: vi.fn().mockImplementation(async ({ taskIds }: { taskIds: string[] }) => tasks.filter((task) => taskIds.includes(task.task.id))),
+      getLatestWorkbenchTaskStatusMessage: vi.fn().mockResolvedValue("历史阻塞原因"),
+      getTeamOverview: vi.fn().mockResolvedValue({ team: null, members: [] }),
+      getWorkbenchDevices: vi.fn().mockResolvedValue([]),
+      listAccessibleProjectDocuments: vi.fn().mockResolvedValue([]),
+      listWorkbenchMcpCredentials: vi.fn().mockResolvedValue([]),
+      getWorkflowTimeline: vi.fn().mockResolvedValue({ workflow: null, events: [] }),
+      getWorkbenchProjects: vi.fn().mockResolvedValue([]),
+      getNow: () => new Date("2026-05-28T12:00:00Z"),
+    };
+    for (const filterKey of ["all", "today", "overdue", "blocked", "queue", "context"]) {
+      for (const viewKey of ["time", "owner", "phase", "risk"]) {
+        for (const selectedTaskId of ["task_104", "不存在"]) {
+          const input = { teamId: "team_1", userId: "user_owner", filterKey, viewKey, selectedTaskId };
+          const oracle = await getWorkbenchDashboardData(input, dependencies);
+          const home = await getWorkbenchDashboardHomeData(input, dependencies);
+          expect(home.stats).toEqual(oracle.stats);
+          expect(home.actionSignals).toEqual(oracle.actionSignals);
+          expect(home.currentTask).toEqual(oracle.currentTask);
+          expect(home.selectedTaskId).toEqual(oracle.selectedTaskId);
+          expect(home.detail?.task).toEqual(oracle.detail?.task);
+          expect(home.queueTasks).toEqual(oracle.allTasks.filter((task) => task.ownership === "mine").slice(0, 8));
+          expect(home.totalInboxCount).toBe(105);
+          expect(home.filteredInboxCount).toBe(oracle.inboxGroups.flatMap((group) => group.tasks).length);
+          expect(home).not.toHaveProperty("allTasks");
+          expect(home).not.toHaveProperty("inboxGroups");
+        }
+      }
+    }
+    for (const [call] of dependencies.hydrateWorkbenchInboxTasks.mock.calls) expect(call.taskIds.length).toBeLessThanOrEqual(10);
+    expect(dependencies.getWorkflowTimeline).toHaveBeenCalledWith(expect.objectContaining({ limit: 8 }));
+  });
+});
 
 describe("getWorkbenchDashboardData", () => {
   it("builds overdue/blocked stats and falls back to the first visible task for the selected filter", async () => {
@@ -290,7 +377,9 @@ describe("getWorkbenchDashboardData", () => {
         total: 5,
       },
       nextAction: {
-        label: "解除阻塞并继续推进",
+        // Overdue and blocked are both true for this fixture; overdue wins the
+        // decision slot because it is the more urgent state.
+        label: "优先清理逾期事项",
       },
     });
     expect(result.detail?.risks).toEqual(
@@ -837,5 +926,55 @@ describe("getWorkbenchDashboardData", () => {
       result.allTasks.find((task) => task.task.id === "task_blocked")
         ?.displayQueueLabel,
     ).toBeNull();
+  });
+
+  it("keeps the focus card and action signals on my own tasks", async () => {
+    const listWorkbenchInboxTasks = vi.fn().mockResolvedValue([
+      createInboxTask({
+        id: "task_created_only",
+        status: "active",
+        ownership: "unassigned",
+        title: "别人负责的阻塞任务",
+        workflowTitle: "disaster 工程搭建",
+        projectId: "project_1",
+        projectName: "disaster",
+        queuePosition: 0,
+        localPath: "/repo/disaster",
+        defaultCommand: "pnpm build",
+        updatedAt: "2026-05-28T08:00:00.000Z",
+      }),
+      createInboxTask({
+        id: "task_mine",
+        status: "pending",
+        ownership: "mine",
+        title: "我负责的验收任务",
+        workflowTitle: "seedsea 账户中心",
+        projectId: "project_2",
+        projectName: "seedsea",
+        queuePosition: 0,
+        localPath: "/repo/seedsea",
+        defaultCommand: "pnpm test",
+        updatedAt: "2026-05-28T07:00:00.000Z",
+      }),
+    ]);
+
+    const result = await getWorkbenchDashboardData(
+      { teamId: "team_1", userId: "user_owner" },
+      {
+        listWorkbenchInboxTasks,
+        getTeamOverview: vi.fn().mockResolvedValue({ team: null, members: [] }),
+        getWorkbenchDevices: vi.fn().mockResolvedValue([]),
+        listAccessibleProjectDocuments: vi.fn().mockResolvedValue([]),
+        listWorkbenchMcpCredentials: vi.fn().mockResolvedValue([]),
+        getWorkflowTimeline: vi.fn().mockResolvedValue({ workflow: null, events: [] }),
+        getWorkbenchProjects: vi.fn().mockResolvedValue([]),
+        getNow: () => new Date("2026-05-28T12:00:00.000Z"),
+      },
+    );
+
+    expect(result.currentTask?.task.id).toBe("task_mine");
+    expect(result.detail?.task.task.id).toBe("task_mine");
+    expect(result.actionSignals.find((signal) => signal.key === "assigned")?.count).toBe(1);
+    expect(result.actionSignals.find((signal) => signal.key === "blocked")?.count).toBe(0);
   });
 });

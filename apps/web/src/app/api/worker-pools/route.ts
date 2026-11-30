@@ -1,15 +1,7 @@
-import { createWorkerPool, listWorkerPools } from "@humanthread/db";
-import { z } from "zod";
+import { listWorkerPools } from "@humanthread/db";
 
 import { resolveWorkbenchApiActor } from "@/lib/workbench/workbench-api-session";
 import { resolveWorkerManagementScope, resolveWorkerProjectScope } from "../../../lib/orchestration/worker-resource-scope";
-
-const createWorkerPoolSchema = z.object({
-  companyId: z.string().trim().min(1).max(64).optional(),
-  displayName: z.string().trim().min(1).max(191),
-  maxConcurrentRuns: z.number().int().positive().max(128),
-  configuration: z.record(z.string(), z.unknown()),
-}).strict();
 
 export async function GET(request: Request): Promise<Response> {
   try {
@@ -27,27 +19,13 @@ export async function GET(request: Request): Promise<Response> {
   }
 }
 
-export async function POST(request: Request): Promise<Response> {
-  try {
-    const actor = await resolveWorkbenchApiActor(request);
-    const body = createWorkerPoolSchema.parse(await request.json());
-    const managed = await resolveWorkerManagementScope({
-      userId: actor.userId,
-      ...(body.companyId === undefined ? {} : { companyId: body.companyId }),
-    });
-    const created = await createWorkerPool({
-      actorUserId: actor.userId,
-      scope: managed.scope,
-      ...(managed.companyRole === undefined ? {} : { companyRole: managed.companyRole }),
-      displayName: body.displayName,
-      maxConcurrentRuns: body.maxConcurrentRuns,
-      configuration: body.configuration,
-      now: new Date(),
-    });
-    return Response.json(created, { status: 201 });
-  } catch (error) {
-    return failure(error);
-  }
+export async function POST(_request: Request): Promise<Response> {
+  return Response.json({
+    ok: false,
+    code: "legacy_worker_path_retired",
+    error: "Worker 创建与部署已下线，请在公司管理的执行网关中管理 Worker。",
+    repairRoute: "/companies",
+  }, { status: 410 });
 }
 
 function failure(error: unknown): Response {

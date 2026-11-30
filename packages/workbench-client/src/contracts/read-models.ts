@@ -28,10 +28,107 @@ const desktopTaskSummarySchema = z.object({
   route: z.string().startsWith("/tasks/"),
 }).strict();
 
+/** Dashboard sections mirror the internal Web workbench tabs. They are
+    optional so a desktop build can still read from a deployment that has not
+    been upgraded yet; the UI falls back to an empty state per section. */
+const desktopDashboardFocusSchema = z.object({
+  projectName: z.string().min(1),
+  projectHref: z.string().startsWith("/"),
+  statusLabel: z.string().min(1),
+  statusTone: z.enum(["positive", "amber", "red", "neutral"]),
+  title: z.string().min(1),
+  taskHref: z.string().startsWith("/tasks/"),
+  meta: z.array(z.object({
+    key: z.string().min(1),
+    label: z.string().min(1),
+    value: z.string(),
+    tone: z.enum(["amber", "red"]).optional(),
+  }).strict()).max(8),
+  decisionLabel: z.string().min(1),
+  decisionCount: z.string(),
+  actions: z.array(z.object({
+    key: z.string().min(1),
+    label: z.string().min(1),
+    href: z.string().startsWith("/"),
+    tone: z.enum(["primary", "neutral", "danger"]),
+  }).strict()).max(4),
+  footerKey: z.string().min(1),
+  footerProgress: z.string(),
+  session: z.object({
+    label: z.string().min(1),
+    href: z.string().startsWith("/"),
+    tone: z.string().min(1),
+  }).strict().nullable(),
+}).strict();
+
+const desktopDashboardQueueItemSchema = z.object({
+  id: z.string().min(1),
+  state: z.enum(["waiting", "running"]),
+  title: z.string().min(1),
+  meta: z.string(),
+  owner: z.string(),
+  time: z.string(),
+  href: z.string().startsWith("/"),
+}).strict();
+
+const desktopDashboardLoopItemSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  loopName: z.string(),
+  scopeLabel: z.string(),
+  status: z.enum(["running", "waiting", "idle", "failed"]),
+  statusLabel: z.string().min(1),
+  iteration: z.string(),
+  detail: z.string(),
+  href: z.string().startsWith("/"),
+}).strict();
+
+const desktopDashboardProjectSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  href: z.string().startsWith("/"),
+  progressLabel: z.string(),
+  progressWidth: z.number().min(0).max(100),
+  risk: z.string().optional(),
+}).strict();
+
+const desktopDashboardResourceSchema = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  meta: z.string(),
+  value: z.string(),
+  load: z.number().min(0).max(100),
+  href: z.string().startsWith("/"),
+}).strict();
+
+const desktopDashboardSessionSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  meta: z.string(),
+  duration: z.string(),
+  tone: z.string().min(1),
+  href: z.string().startsWith("/"),
+}).strict();
+
+const desktopDashboardSignalSchema = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  count: z.number().int().nonnegative(),
+  tone: z.enum(["blue", "positive", "amber", "red"]),
+  href: z.string().startsWith("/"),
+}).strict();
+
 export const desktopDashboardResponseSchema = z.object({
   ok: z.literal(true),
   data: z.object({
     currentTask: desktopTaskSummarySchema.nullable(),
+    focus: desktopDashboardFocusSchema.nullable().optional(),
+    queue: z.array(desktopDashboardQueueItemSchema).optional(),
+    loops: z.array(desktopDashboardLoopItemSchema).optional(),
+    projects: z.array(desktopDashboardProjectSchema).optional(),
+    resources: z.array(desktopDashboardResourceSchema).optional(),
+    sessions: z.array(desktopDashboardSessionSchema).optional(),
+    signals: z.array(desktopDashboardSignalSchema).optional(),
     stats: z.array(z.object({
       key: z.string().min(1),
       label: z.string().min(1),

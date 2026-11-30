@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { buildAccessibleTaskWhere, prisma } from "../../../../../packages/db/src/index";
+import { normalizeAgentProvider } from "../../../../../packages/shared/src/index";
 import { projectApprovalDecisionItem } from "./approval-read-model";
 import { buildActiveApprovalWhere, expirePendingApprovals } from "./approval-visibility";
 
@@ -53,8 +54,9 @@ export function isTaskScopedRecord<T extends { taskId: string | null; task: unkn
 type AgentLoopMonitorRecord = {
   id: string;
   taskId: string | null;
-  task: { title: string } | null;
-  project: { name: string } | null;
+  task: { title: string; assigneeUserId?: string | null; createdById?: string | null } | null;
+  project: { name: string; ownerUserId?: string | null; members?: Array<{ userId: string }> } | null;
+  binding?: { createdByUserId: string } | null;
   inputSnapshot: unknown;
   status: string;
   statusReason: string | null;
@@ -65,6 +67,23 @@ type AgentLoopMonitorRecord = {
   parentLoopRun: { loopVersion: { loopDefinition: { name: string } } | null } | null;
   loopVersion: { loopDefinition: { name: string; scope: string } } | null;
 };
+
+/** A Loop/Agent run is "mine" when it belongs to a Task I own or I started the
+    project-level binding. The home queue uses this; the Agent page still lists
+    everything visible in the selected space. */
+export function isRunOwnedByViewer(input: {
+  userId: string;
+  task?: { assigneeUserId?: string | null; createdById?: string | null } | null;
+  binding?: { createdByUserId?: string | null } | null;
+  project?: { ownerUserId?: string | null; members?: Array<{ userId: string }> } | null;
+}): boolean {
+  if (input.task) {
+    return input.task.assigneeUserId === input.userId || input.task.createdById === input.userId;
+  }
+  if (input.binding?.createdByUserId === input.userId) return true;
+  if (input.project?.ownerUserId === input.userId) return true;
+  return input.project?.members?.some((member) => member.userId === input.userId) ?? false;
+}
 
 export function projectLoopMonitorItem(
   loop: AgentLoopMonitorRecord,
@@ -172,18 +191,18 @@ export async function getAgentControlPlane(input: AgentControlPlaneInput) {
   const runCursorWhere = getAgentRunCursorWhere(input.runCursor);
   const runsQuery = input.includeRuns === false
     ? Promise.resolve([])
-    : prisma.agentRun.findMany({ where: { agentProfile: { spaceId: { in: spaceIds } }, OR: [{ taskId: { not: null } }, { loopRunId: { not: null }, loopNodeRunId: { not: null } }], ...(runCursorWhere ? { AND: [runCursorWhere] } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: AGENT_RUN_PAGE_SIZE + 1, select: { id: true, taskId: true, loopRunId: true, loopNodeRunId: true, status: true, attempt: true, createdAt: true, lastHeartbeatAt: true, task: { select: { title: true } }, loopRun: { select: { task: { select: { title: true } } } }, loopNodeRun: { select: { nodeKey: true } }, agentProfile: { select: { provider: true } }, worker: { select: { name: true } } } });
+    : prisma.agentRun.findMany({ where: { agentProfile: { spaceId: { in: spaceIds } }, OR: [{ taskId: { not: null } }, { loopRunId: { not: null }, loopNodeRunId: { not: null } }], ...(runCursorWhere ? { AND: [runCursorWhere] } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: AGENT_RUN_PAGE_SIZE + 1, select: { id: true, taskId: true, loopRunId: true, loopNodeRunId: true, status: true, attempt: true, createdAt: true, lastHeartbeatAt: true, task: { select: { title: true, assigneeUserId: true, createdById: true } }, loopRun: { select: { task: { select: { title: true, assigneeUserId: true, createdById: true } }, binding: { select: { createdByUserId: true } }, project: { select: { ownerUserId: true, members: { where: { userId: input.userId, status: "active" }, take: 1, select: { userId: true } } } } } }, loopNodeRun: { select: { nodeKey: true } }, agentProfile: { select: { provider: true } }, worker: { select: { name: true } } } });
   const [profiles, workers, runs, approvals, loops] = await Promise.all([
     prisma.agentProfile.findMany({ where: { spaceId: { in: spaceIds } }, orderBy: { name: "asc" }, select: { id: true, spaceId: true, name: true, provider: true, status: true, model: true } })
       .then((rows) => rows.map((profile) => ({
         ...profile,
-        provider: profile.provider === "claude" ? "claude" as const : "codex" as const,
+        provider: normalizeAgentProvider(profile.provider),
         status: profile.status === "disabled" ? "disabled" as const : "active" as const,
       }))),
     prisma.agentWorker.findMany({ where: buildAgentWorkerWhere({ userId: input.userId, spaceIds, now }), orderBy: { name: "asc" }, select: { id: true, name: true, runtimeType: true, agentVersion: true, status: true, activeRunCount: true, maxConcurrentRuns: true, lastHeartbeatAt: true } }),
     runsQuery,
     prisma.approvalRequest.findMany({ where: { project: { spaceId: { in: spaceIds } }, ...buildActiveApprovalWhere(now) }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, type: true, status: true, projectId: true, createdAt: true, requestPayload: true, policySnapshot: true, taskId: true, task: { select: { id: true, shortId: true, title: true } }, project: { select: { name: true } }, loopRunId: true, loopRun: { select: { id: true, taskId: true, task: { select: { id: true, shortId: true, title: true } }, loopVersion: { select: { graph: true, loopDefinition: { select: { name: true } } } } } }, loopNodeRunId: true, loopNodeRun: { select: { id: true, nodeKey: true, inputSnapshot: true, artifacts: { where: { type: "review_html" }, orderBy: { createdAt: "desc" }, take: 20, select: { id: true, type: true, mimeType: true, byteSize: true, metadata: true } } } } } }),
-    prisma.loopRun.findMany({ where: buildActiveAgentLoopRunWhere(spaceIds), orderBy: { createdAt: "desc" }, take: 30, select: { id: true, taskId: true, status: true, statusReason: true, version: true, currentIteration: true, budgetSnapshot: true, inputSnapshot: true, parentLoopRunId: true, task: { select: { title: true } }, project: { select: { name: true } }, loopVersion: { select: { loopDefinition: { select: { name: true, scope: true } } } }, parentLoopRun: { select: { loopVersion: { select: { loopDefinition: { select: { name: true } } } } } } } }),
+    prisma.loopRun.findMany({ where: buildActiveAgentLoopRunWhere(spaceIds), orderBy: { createdAt: "desc" }, take: 30, select: { id: true, taskId: true, status: true, statusReason: true, version: true, currentIteration: true, budgetSnapshot: true, inputSnapshot: true, parentLoopRunId: true, task: { select: { title: true, assigneeUserId: true, createdById: true } }, project: { select: { name: true, ownerUserId: true, members: { where: { userId: input.userId, status: "active" }, take: 1, select: { userId: true } } } }, binding: { select: { createdByUserId: true } }, loopVersion: { select: { loopDefinition: { select: { name: true, scope: true } } } }, parentLoopRun: { select: { loopVersion: { select: { loopDefinition: { select: { name: true } } } } } } } }),
   ]);
   const hasMoreRuns = runs.length > AGENT_RUN_PAGE_SIZE;
   const runPage = runs.slice(0, AGENT_RUN_PAGE_SIZE);
@@ -198,10 +217,70 @@ export async function getAgentControlPlane(input: AgentControlPlaneInput) {
     workers,
     canManage,
     nextRunCursor: hasMoreRuns && runPage.length > 0 ? encodeAgentRunCursor(runPage[runPage.length - 1]!) : null,
-    runs: taskRuns.map((run) => ({ id: run.id, taskId: run.taskId ?? null, loopRunId: run.loopRunId, nodeKey: run.loopNodeRun?.nodeKey ?? null, taskTitle: run.task?.title ?? run.loopRun?.task?.title ?? "未关联任务", status: run.status, attempt: run.attempt, provider: run.agentProfile.provider, workerName: run.worker?.name ?? null, createdAt: run.createdAt, lastHeartbeatAt: run.lastHeartbeatAt })),
-    loops: loops.map((loop) => projectLoopMonitorItem(loop, loop.taskId ? latestRunsByTask.get(loop.taskId) : undefined)),
+    runs: taskRuns.map((run) => ({
+      id: run.id,
+      taskId: run.taskId ?? null,
+      loopRunId: run.loopRunId,
+      nodeKey: run.loopNodeRun?.nodeKey ?? null,
+      taskTitle: run.task?.title ?? run.loopRun?.task?.title ?? "未关联任务",
+      status: run.status,
+      attempt: run.attempt,
+      provider: run.agentProfile.provider,
+      workerName: run.worker?.name ?? null,
+      createdAt: run.createdAt,
+      lastHeartbeatAt: run.lastHeartbeatAt,
+      ownedByViewer: isRunOwnedByViewer({
+        userId: input.userId,
+        task: run.task ?? run.loopRun?.task ?? null,
+        binding: run.loopRun?.binding ?? null,
+        project: run.loopRun?.project ?? null,
+      }),
+    })),
+    loops: loops.map((loop) => ({
+      ...projectLoopMonitorItem(loop, loop.taskId ? latestRunsByTask.get(loop.taskId) : undefined),
+      ownedByViewer: isRunOwnedByViewer({
+        userId: input.userId,
+        task: loop.task,
+        binding: loop.binding ?? null,
+        project: loop.project,
+      }),
+    })),
     approvals: approvals.map(projectApprovalDecisionItem),
   };
+}
+
+/** Recently failed Loop runs still worth a retry, for the home Loop tab. The
+    Agent page keeps its own active-run monitor unchanged. */
+export async function listRecentFailedLoopRuns(input: {
+  userId: string;
+  ownerType?: "company" | "personal" | null;
+  companyId?: string | null;
+  withinHours?: number;
+  limit?: number;
+}) {
+  const spaces = await prisma.space.findMany({
+    where: buildAccessibleAgentSpaceWhere(input),
+    select: { id: true },
+  });
+  const spaceIds = spaces.map(({ id }) => id);
+  if (spaceIds.length === 0) return [];
+  const since = new Date(Date.now() - (input.withinHours ?? 72) * 3_600_000);
+  const loops = await prisma.loopRun.findMany({
+    where: {
+      OR: [
+        { taskId: { not: null }, task: { project: { spaceId: { in: spaceIds } } } },
+        { taskId: null, project: { spaceId: { in: spaceIds } } },
+      ],
+      status: { in: ["failed", "exhausted"] },
+      createdAt: { gte: since },
+    },
+    orderBy: { createdAt: "desc" },
+    take: input.limit ?? 5,
+    select: { id: true, taskId: true, status: true, statusReason: true, version: true, currentIteration: true, budgetSnapshot: true, inputSnapshot: true, parentLoopRunId: true, task: { select: { title: true, assigneeUserId: true, createdById: true } }, project: { select: { name: true, ownerUserId: true, members: { where: { userId: input.userId, status: "active" }, take: 1, select: { userId: true } } } }, binding: { select: { createdByUserId: true } }, loopVersion: { select: { loopDefinition: { select: { name: true, scope: true } } } }, parentLoopRun: { select: { loopVersion: { select: { loopDefinition: { select: { name: true } } } } } } },
+  });
+  return loops
+    .filter((loop) => isRunOwnedByViewer({ userId: input.userId, task: loop.task, binding: loop.binding ?? null, project: loop.project }))
+    .map((loop) => projectLoopMonitorItem(loop, undefined));
 }
 
 export async function listTaskAgentProfiles(input: { userId: string; taskId: string }) {

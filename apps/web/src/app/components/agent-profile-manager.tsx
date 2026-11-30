@@ -1,14 +1,14 @@
 "use client";
 
-import { Bot, Plus, Power } from "lucide-react";
+import { Plus, Power } from "lucide-react";
 import { useState } from "react";
-import { StatusPill, WorkbenchButton } from "./workbench-ui";
+import type { AgentProvider } from "@humanthread/shared";
 
 export type AgentProfileManagerItem = {
   id: string;
   spaceId: string;
   name: string;
-  provider: "codex" | "claude";
+  provider: AgentProvider;
   status: "active" | "disabled";
   model: string | null;
 };
@@ -22,7 +22,7 @@ export function AgentProfileManager({ initialProfiles, canManage, spaceId }: {
   const [creating, setCreating] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [provider, setProvider] = useState<"codex" | "claude">("codex");
+  const [provider, setProvider] = useState<AgentProvider>("codex");
   const [model, setModel] = useState("");
   const [error, setError] = useState<string | null>(null);
   const manageable = canManage && Boolean(spaceId);
@@ -67,25 +67,58 @@ export function AgentProfileManager({ initialProfiles, canManage, spaceId }: {
     }
   }
 
-  return <section className="overflow-hidden rounded-md border border-[#d0d7de] bg-white">
-    <header className="flex items-center justify-between gap-3 border-b border-[#d8dee4] px-4 py-3">
-      <h2 className="text-sm font-semibold">Profiles</h2>
-      {manageable ? <WorkbenchButton type="button" size="small" onClick={() => { setCreating((current) => !current); setError(null); }}><Plus aria-hidden="true" className="size-3.5" />新建 Profile</WorkbenchButton> : null}
+  return <section className="dashboard-view-panel" aria-label="执行配置">
+    <header>
+      <div>
+        <h2>Profiles</h2>
+        <small>执行配置 · Profile 与执行端</small>
+      </div>
+      <div className="dashboard-decision-actions">
+        <span className={profiles.some((profile) => profile.status === "active") ? "dashboard-status dashboard-status--positive" : "dashboard-status dashboard-status--neutral"}>
+          {profiles.filter((profile) => profile.status === "active").length} 个启用
+        </span>
+        {manageable ? <button className="dashboard-secondary-button" type="button" onClick={() => { setCreating((current) => !current); setError(null); }}><Plus aria-hidden="true" />新建 Profile</button> : null}
+      </div>
     </header>
-    {creating && manageable ? <form className="grid gap-3 border-b border-[#d8dee4] bg-[#f6f8fa] p-4 sm:grid-cols-3" onSubmit={(event) => { event.preventDefault(); void createProfile(); }}>
-      <label className="grid gap-1 text-xs font-semibold text-[#57606a]">Profile 名称<input aria-label="Profile 名称" value={name} onChange={(event) => setName(event.currentTarget.value)} className="h-9 rounded-md border border-[#d0d7de] bg-white px-2 text-sm font-normal text-[#24292f]" /></label>
-      <label className="grid gap-1 text-xs font-semibold text-[#57606a]">Provider<select aria-label="Provider" value={provider} onChange={(event) => setProvider(event.currentTarget.value === "claude" ? "claude" : "codex")} className="h-9 rounded-md border border-[#d0d7de] bg-white px-2 text-sm font-normal text-[#24292f]"><option value="codex">Codex</option><option value="claude">Claude</option></select></label>
-      <label className="grid gap-1 text-xs font-semibold text-[#57606a]">模型（可选）<input aria-label="模型（可选）" value={model} onChange={(event) => setModel(event.currentTarget.value)} className="h-9 rounded-md border border-[#d0d7de] bg-white px-2 text-sm font-normal text-[#24292f]" /></label>
-      <div className="flex items-end gap-2 sm:col-span-3"><WorkbenchButton type="submit" size="small" disabled={pendingId === "create" || !name.trim()}>创建 Profile</WorkbenchButton><WorkbenchButton type="button" size="small" variant="secondary" onClick={() => setCreating(false)}>取消</WorkbenchButton></div>
+    {creating && manageable ? <form className="dashboard-inline-form" onSubmit={(event) => { event.preventDefault(); void createProfile(); }}>
+      <label className="dashboard-field"><span>Profile 名称</span><input aria-label="Profile 名称" value={name} onChange={(event) => setName(event.currentTarget.value)} /></label>
+      <label className="dashboard-field"><span>Provider</span><select aria-label="Provider" value={provider} onChange={(event) => setProvider(event.currentTarget.value === "claude" ? "claude" : event.currentTarget.value === "deepseek" ? "deepseek" : "codex")}><option value="codex">Codex</option><option value="deepseek">DeepSeek</option><option value="claude">Claude</option></select></label>
+      <label className="dashboard-field"><span>模型（可选）</span><input aria-label="模型（可选）" value={model} onChange={(event) => setModel(event.currentTarget.value)} /></label>
+      <div className="dashboard-decision-actions">
+        <button className="dashboard-primary-button" type="submit" disabled={pendingId === "create" || !name.trim()}>创建 Profile</button>
+        <button className="dashboard-secondary-button" type="button" onClick={() => setCreating(false)}>取消</button>
+      </div>
     </form> : null}
-    {error ? <p role="alert" className="border-b border-[#d8dee4] px-4 py-2 text-xs text-[#cf222e]">{error}</p> : null}
-    <div className="divide-y divide-[#d8dee4]">
-      {profiles.map((profile) => <div key={profile.id} className="flex items-center justify-between gap-4 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3"><Bot className="size-4 shrink-0 text-[#59636e]" /><div className="min-w-0"><div className="break-words text-sm font-medium">{profile.name}</div><div className="mt-0.5 text-xs text-[#59636e]">{profile.provider}{profile.model ? ` · ${profile.model}` : ""}</div></div></div>
-        <div className="flex shrink-0 items-center gap-2"><StatusPill tone={profile.status === "active" ? "success" : "default"}>{profile.status}</StatusPill>{manageable && profile.spaceId === spaceId ? <WorkbenchButton type="button" size="small" variant="secondary" disabled={pendingId === profile.id} onClick={() => void setStatus(profile)}><Power aria-hidden="true" className="size-3.5" />{profile.status === "active" ? `停用 ${profile.name}` : `启用 ${profile.name}`}</WorkbenchButton> : null}</div>
-      </div>)}
-      {profiles.length === 0 ? <p className="px-4 py-6 text-sm text-[#59636e]">当前 Space 没有 Agent Profile。</p> : null}
-    </div>
+    {error ? <p role="alert" className="dashboard-toast">{error}</p> : null}
+    {profiles.length === 0 ? <p className="dashboard-task-empty">当前 Space 没有 Agent Profile。</p> : (
+      <div className="dashboard-card-list">
+        {profiles.map((profile, index) => (
+          <article key={profile.id}>
+            {/* The reviewed list alternates the avatar tint starting from the
+                plain signal tone. */}
+            <span className={`dashboard-avatar${index % 3 === 1 ? " dashboard-avatar--blue" : index % 3 === 2 ? " dashboard-avatar--amber" : ""}`}>
+              {profile.name.slice(0, 1).toUpperCase()}
+            </span>
+            <span>
+              <strong>{profile.name}</strong>
+              <small>{profile.provider === "deepseek" ? "DeepSeek" : profile.provider === "claude" ? "Claude" : "OpenAI"}{profile.model ? ` · ${profile.model}` : ""}</small>
+            </span>
+            <span className="dashboard-profile-actions">
+              <span className={profile.status === "active" ? "dashboard-status dashboard-status--positive" : "dashboard-status dashboard-status--neutral"}>
+                {profile.status === "active" ? "启用" : "停用"}
+              </span>
+              {/* Machine-readable status stays in the DOM for tooling and tests. */}
+              <span className="sr-only" aria-hidden="true">{profile.status}</span>
+              {manageable && profile.spaceId === spaceId ? (
+                <button className="dashboard-icon-button" type="button" disabled={pendingId === profile.id} aria-label={profile.status === "active" ? `停用 ${profile.name}` : `启用 ${profile.name}`} title={profile.status === "active" ? "停用" : "启用"} onClick={() => void setStatus(profile)}>
+                  <Power aria-hidden="true" />
+                </button>
+              ) : null}
+            </span>
+          </article>
+        ))}
+      </div>
+    )}
   </section>;
 }
 

@@ -17,9 +17,9 @@ const EMPTY_CATALOG: ReleaseCatalog = {
 };
 
 /**
- * Private deployments do not run their own release catalog. Their download
- * entry points follow this redirect to the official site instead of rendering
- * an empty catalog.
+ * Private deployments do not run their own release catalog. The shell links
+ * their download entries to the official site; this guard covers direct
+ * navigation and bookmarks to `/downloads` as well.
  */
 export function resolveDownloadsPageRedirect(
   env: Record<string, string | undefined>,
@@ -45,7 +45,7 @@ export default async function DownloadsPage() {
     <WorkbenchShell
       activeKey="agents"
       title="客户端下载"
-      subtitle="从已验证的发行目录获取 Desktop、Android 和 Agent CLI。"
+      subtitle="桌面客户端、移动端与命令行工具，全部来自已验证的发行目录。"
       loginEmail={session.loginEmail}
       {...getWorkbenchShellLoginProps(session)}
       actions={<WorkbenchButton href="/">返回工作台</WorkbenchButton>}

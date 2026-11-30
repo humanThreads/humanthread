@@ -66,6 +66,7 @@ describe("document revisions API", () => {
     expect(vi.mocked(listWorkbenchDocumentRevisions)).toHaveBeenCalledWith({
       documentId: "doc_project_1_readme",
       userId: "user_owner",
+      includeContent: false,
     });
   });
 });

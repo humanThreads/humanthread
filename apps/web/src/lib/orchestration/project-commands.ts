@@ -1,6 +1,6 @@
 import type { OrchestrationActor } from "@humanthread/shared";
 import type { Prisma } from "@prisma/client";
-import { assertCanWriteProject, executeIdempotentCommand, prisma } from "../../../../../packages/db/src/index";
+import { assertCanWriteProject, executeIdempotentCommand, listLiveWorkerInstancesForProject, prisma } from "../../../../../packages/db/src/index";
 import { createEventEnvelope } from "../../../../../packages/orchestration-core/src/contracts";
 import { resolveRequiredAcceptanceChecks } from "../../../../../packages/orchestration-core/src/acceptance";
 import { OrchestrationValidationError, transitionProject } from "../../../../../packages/orchestration-core/src/project";
@@ -22,6 +22,13 @@ interface ProjectCommandDependencies {
   authorize(input: { userId: string; projectId: string }): Promise<unknown>;
   loadProject(projectId: string): Promise<ProjectSnapshot | null>;
   listMilestones(projectId: string): Promise<Array<{ id: string; status: string }>>;
+  /**
+   * Worker instances still alive for this project's pool. Completing or
+   * archiving a project while an execution is running would leave that run
+   * attached to a terminal project, so both commands refuse until the pool is
+   * quiet.
+   */
+  listLiveWorkerInstances(projectId: string): Promise<Array<{ instanceId: string; lastSeenAt: Date | null }>>;
   execute(input: {
     commandId: string;
     correlationId: string;
@@ -57,6 +64,7 @@ const defaultDependencies: ProjectCommandDependencies = {
     where: { projectId },
     select: { id: true, status: true },
   }),
+  listLiveWorkerInstances: (projectId) => listLiveWorkerInstancesForProject({ projectId }),
   execute: async (input) => executeIdempotentCommand({
     command: {
       commandId: input.commandId,
@@ -198,7 +206,19 @@ export async function activateProject(input: CommandInput, dependencies: Project
   });
 }
 
-async function transitionSimpleProject(command: "pause" | "resume", input: CommandInput, dependencies: ProjectCommandDependencies) {
+async function assertNoLiveWorkerInstances(
+  input: { projectId: string; status: string },
+  dependencies: ProjectCommandDependencies,
+): Promise<void> {
+  const live = await dependencies.listLiveWorkerInstances(input.projectId);
+  if (live.length === 0) return;
+  throw Object.assign(
+    new Error(`该项目的 Worker 仍有 ${live.length} 个存活实例，请先停掉后再完成或关闭项目`),
+    { code: "worker_instances_alive", instances: live.map((instance) => instance.instanceId) },
+  );
+}
+
+async function transitionSimpleProject(command: "pause" | "resume" | "cancel", input: CommandInput, dependencies: ProjectCommandDependencies) {
   const project = await loadAuthorizedProject(input, dependencies);
   const next = transitionProject({ project, command });
   return dependencies.execute({
@@ -207,13 +227,26 @@ async function transitionSimpleProject(command: "pause" | "resume", input: Comma
     actor: input.actor,
     projectId: input.projectId,
     expectedVersion: input.expectedVersion,
-    eventType: `project.${command}d`,
+    // `project.${command}d` would read "cancelld" for cancel, so the past
+    // tense is spelled out per command.
+    eventType: command === "cancel" ? "project.cancelled" : `project.${command}d`,
     result: { projectId: input.projectId, status: next.status, version: next.version },
   });
 }
 
 export const pauseProject = (input: CommandInput, dependencies: ProjectCommandDependencies = defaultDependencies) => transitionSimpleProject("pause", input, dependencies);
 export const resumeProject = (input: CommandInput, dependencies: ProjectCommandDependencies = defaultDependencies) => transitionSimpleProject("resume", input, dependencies);
+
+/**
+ * Walking away from a project is a lifecycle decision like pausing, but it is
+ * terminal. It shares the pause/resume path except that a live Worker pool also
+ * blocks it, exactly like completion and archiving.
+ */
+export async function cancelProject(input: CommandInput, dependencies: ProjectCommandDependencies = defaultDependencies) {
+  const project = await loadAuthorizedProject(input, dependencies);
+  await assertNoLiveWorkerInstances({ projectId: input.projectId, status: project.status }, dependencies);
+  return transitionSimpleProject("cancel", input, dependencies);
+}
 
 export async function completeProject(input: CommandInput & {
   /**
@@ -244,6 +277,7 @@ export async function completeProject(input: CommandInput & {
       "complete",
     );
   }
+  await assertNoLiveWorkerInstances({ projectId: input.projectId, status: project.status }, dependencies);
   const next = transitionProject({
     project,
     command: "complete",
@@ -268,6 +302,7 @@ export async function completeProject(input: CommandInput & {
 
 export async function archiveProject(input: CommandInput, dependencies: ProjectCommandDependencies = defaultDependencies) {
   const project = await loadAuthorizedProject(input, dependencies);
+  await assertNoLiveWorkerInstances({ projectId: input.projectId, status: project.status }, dependencies);
   const next = transitionProject({ project, command: "archive" });
   return dependencies.execute({
     commandId: input.commandId,

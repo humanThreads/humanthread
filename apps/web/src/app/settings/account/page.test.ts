@@ -8,10 +8,10 @@ vi.mock("../../../lib/workbench/workbench-route-auth", () => ({
         userId: "user_owner",
         teamId: "team_1",
       },
-      loginEmail: "alice@example.com",
+      loginEmail: "caoty@luckydcms.com",
       account: {
-        name: "Alice",
-        email: "alice@example.com",
+        name: "Caoty",
+        email: "caoty@luckydcms.com",
         status: "active",
         avatarUrl: "/uploads/avatars/user_owner/avatar.png",
         avatarUpdatedAt: new Date("2026-05-22T08:00:00.000Z"),
@@ -27,8 +27,8 @@ vi.mock("../../../lib/workbench/workbench-route-auth", () => ({
 
 vi.mock("../../../lib/workbench/workbench-settings", () => ({
   getWorkbenchAccountSettings: vi.fn().mockResolvedValue({
-    name: "Alice",
-    email: "alice@example.com",
+    name: "Caoty",
+    email: "caoty@luckydcms.com",
     status: "active",
     avatarUrl: "/uploads/avatars/user_owner/avatar.png",
     avatarUpdatedAt: new Date("2026-05-22T08:00:00.000Z"),
@@ -41,8 +41,8 @@ vi.mock("../../../lib/workbench/workbench-settings-context", () => ({
   getWorkbenchSettingsContext: vi.fn().mockResolvedValue({
     user: {
       id: "user_owner",
-      name: "Alice",
-      email: "alice@example.com",
+      name: "Caoty",
+      email: "caoty@luckydcms.com",
       avatarUrl: "/uploads/avatars/user_owner/avatar.png",
       status: "active",
     },
@@ -95,7 +95,7 @@ describe("Account settings page", () => {
     const markup = renderToStaticMarkup(await pageModule.default());
 
     expect(markup).toContain("上传头像");
-    expect(markup).toContain("打开上传弹窗");
+    expect(markup).toContain("选择头像文件");
     expect(markup).toContain("开始上传");
     expect(markup).not.toContain("保存头像");
   });

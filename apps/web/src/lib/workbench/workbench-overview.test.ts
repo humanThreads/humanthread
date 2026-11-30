@@ -1,5 +1,28 @@
 import { describe, expect, it, vi } from "vitest";
-import { getWorkbenchOverview } from "./workbench-overview";
+import { getWorkbenchOverview, getWorkbenchNotificationOverview } from "./workbench-overview";
+
+describe("通知窄投影", () => {
+  it("只读取legacy当前任务和全量时间线，不读取团队设备且不跨请求复用", async () => {
+    const getCurrentTaskForUser = vi.fn().mockResolvedValue({ currentTask: { workflow: { id: "legacy_1" } } });
+    const getWorkflowTimeline = vi.fn().mockResolvedValue({ workflow: null, events: [] });
+    const input = { teamId: "team_1", userId: "user_1", companyId: "company_1", ownerType: "company" as const };
+    const dependencies = { getCurrentTaskForUser, getWorkflowTimeline };
+    await getWorkbenchNotificationOverview(input, dependencies);
+    await getWorkbenchNotificationOverview({ ...input, userId: "user_2" }, dependencies);
+    expect(getCurrentTaskForUser).toHaveBeenNthCalledWith(1, input);
+    expect(getCurrentTaskForUser).toHaveBeenNthCalledWith(2, { ...input, userId: "user_2" });
+    expect(getWorkflowTimeline).toHaveBeenCalledTimes(2);
+    expect(getWorkflowTimeline).toHaveBeenCalledWith({ workflowId: "legacy_1" });
+  });
+
+  it("没有legacy当前任务时不加载时间线", async () => {
+    const getWorkflowTimeline = vi.fn();
+    expect(await getWorkbenchNotificationOverview({ teamId: "team_1", userId: "user_1" }, {
+      getCurrentTaskForUser: vi.fn().mockResolvedValue({ currentTask: null }), getWorkflowTimeline,
+    })).toEqual({ currentTask: null, timeline: { workflow: null, events: [] } });
+    expect(getWorkflowTimeline).not.toHaveBeenCalled();
+  });
+});
 
 describe("getWorkbenchOverview", () => {
   it("loads current task, team overview and workflow timeline for the current workflow", async () => {
@@ -35,8 +58,8 @@ describe("getWorkbenchOverview", () => {
           },
           assignee: {
             id: "user_owner",
-            name: "alice",
-            email: "alice@example.com",
+            name: "caoty",
+            email: "caoty@example.com",
             status: "active",
             lastSeenAt: null,
           },
@@ -65,13 +88,13 @@ describe("getWorkbenchOverview", () => {
           id: "project_1",
           name: "HumanThread",
           description: "HumanThread 主项目",
-          localPath: "/Users/alice/IdeaProjects/humanThread",
+          localPath: "/Users/caoty/IdeaProjects/humanThread",
           defaultCommand: "codex",
         },
         assignee: {
           id: "user_owner",
-          name: "alice",
-          email: "alice@example.com",
+          name: "caoty",
+          email: "caoty@example.com",
           status: "active",
           lastSeenAt: null,
         },
@@ -86,8 +109,8 @@ describe("getWorkbenchOverview", () => {
         {
           user: {
             id: "user_owner",
-            name: "alice",
-            email: "alice@example.com",
+            name: "caoty",
+            email: "caoty@example.com",
             status: "active",
             lastSeenAt: null,
           },
@@ -99,7 +122,7 @@ describe("getWorkbenchOverview", () => {
     const getWorkbenchDevices = vi.fn().mockResolvedValue([
       {
         id: "device_mac_1",
-        name: "agent-macbook",
+        name: "caoty-macbook",
         platform: "macos",
         lastSeenAt: new Date("2026-05-19T00:04:00.000Z"),
         status: "authorized",
@@ -107,7 +130,7 @@ describe("getWorkbenchOverview", () => {
         revokedAt: null,
         user: {
           id: "user_owner",
-          name: "alice",
+          name: "caoty",
         },
       },
     ]);

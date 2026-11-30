@@ -1,5 +1,5 @@
 import { listAccessibleProjectDocuments } from "./workbench-documents";
-import { getWorkbenchOverview } from "./workbench-overview";
+import { getWorkbenchNotificationOverview } from "./workbench-overview";
 import {
   buildWorkbenchNotificationFeed,
   collectWorkbenchNotificationIds,
@@ -13,12 +13,12 @@ export interface WorkbenchNotificationSummaryInput {
   companyId?: string;
   ownerType?: "company" | "personal";
   now?: Date;
-  dependencies?: {
-    getWorkbenchOverview: typeof getWorkbenchOverview;
+  dependencies?: Partial<{
+    getWorkbenchOverview: typeof getWorkbenchNotificationOverview;
     listAccessibleProjectDocuments: typeof listAccessibleProjectDocuments;
     listAccessibleLoopNotificationIntents: typeof listAccessibleLoopNotificationIntents;
     getReadNotificationIds: typeof getReadWorkbenchNotificationIds;
-  };
+  }>;
 }
 
 export interface WorkbenchNotificationSummaryResult {
@@ -47,11 +47,12 @@ export function summarizeWorkbenchNotifications(input: {
 export async function getWorkbenchNotificationSummary(
   input: WorkbenchNotificationSummaryInput,
 ): Promise<WorkbenchNotificationSummaryResult> {
-  const dependencies = input.dependencies ?? {
-    getWorkbenchOverview,
+  const dependencies = {
+    getWorkbenchOverview: getWorkbenchNotificationOverview,
     listAccessibleProjectDocuments,
     listAccessibleLoopNotificationIntents,
     getReadNotificationIds: getReadWorkbenchNotificationIds,
+    ...input.dependencies,
   };
 
   const [overview, documents, loopNotifications] = await Promise.all([

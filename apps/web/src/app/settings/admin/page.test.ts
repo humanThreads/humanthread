@@ -13,10 +13,10 @@ vi.mock("../../../lib/workbench/workbench-route-auth", () => ({
         userId: "user_admin",
         teamId: "team_1",
       },
-      loginEmail: "alice@example.com",
+      loginEmail: "caotingyi@luckydcms.com",
       account: {
-        name: "alice",
-        email: "alice@example.com",
+        name: "Caotingyi",
+        email: "caotingyi@luckydcms.com",
         status: "active",
         isSiteAdmin: true,
         avatarUrl: null,
@@ -45,6 +45,13 @@ vi.mock("../../../lib/storage/storage-settings", () => ({
   getStorageSettings: vi.fn().mockResolvedValue(null),
 }));
 
+vi.mock("../../../lib/local-gateway/release-config", () => ({
+  getGatewayReleaseConfig: vi.fn().mockResolvedValue({
+    imageReference: `registry.internal/humanthread/local-gateway@sha256:${"a".repeat(64)}`,
+    imageDigest: `sha256:${"a".repeat(64)}`,
+  }),
+}));
+
 vi.mock("../../../lib/workbench/workbench-companies", () => ({
   getWorkbenchCompanyFilters: vi.fn().mockResolvedValue([
     { key: "personal", label: "个人空间", companyId: null, ownerType: "personal", spaceId: "space_personal" },
@@ -53,7 +60,7 @@ vi.mock("../../../lib/workbench/workbench-companies", () => ({
 
 vi.mock("../../../lib/workbench/workbench-settings-context", () => ({
   getWorkbenchSettingsContext: vi.fn().mockResolvedValue({
-    user: { id: "user_admin", name: "alice", email: "alice@example.com", avatarUrl: null, status: "active" },
+    user: { id: "user_admin", name: "Caotingyi", email: "caotingyi@luckydcms.com", avatarUrl: null, status: "active" },
     companies: [],
     isSiteAdmin: true,
   }),
@@ -90,10 +97,14 @@ describe("Admin settings page", () => {
   it("renders only the selected settings tab", async () => {
     const storageMarkup = renderToStaticMarkup(await pageModule.default({ searchParams: Promise.resolve({ tab: "storage" }) }));
     const imageMarkup = renderToStaticMarkup(await pageModule.default({ searchParams: Promise.resolve({ tab: "worker-images" }) }));
+    const gatewayMarkup = renderToStaticMarkup(await pageModule.default({ searchParams: Promise.resolve({ tab: "gateway-release" }) }));
 
     expect(storageMarkup).toContain("文件存储");
     expect(storageMarkup).not.toContain('name="siteBaseUrl"');
     expect(imageMarkup).toContain("平台 Worker 镜像目录");
     expect(imageMarkup).not.toContain('aria-label="本地存储路径"');
+    expect(gatewayMarkup).toContain("网关安装镜像");
+    expect(gatewayMarkup).toContain("registry.internal/humanthread/local-gateway@sha256:");
+    expect(gatewayMarkup).not.toContain("平台 Worker 镜像目录");
   });
 });

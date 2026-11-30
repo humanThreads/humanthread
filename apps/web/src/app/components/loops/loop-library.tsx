@@ -77,40 +77,40 @@ export function LoopCreateButton({
         新建 Loop
       </WorkbenchButton>
       {open ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-[#24292f66] p-4" role="presentation">
-          <section className="w-full max-w-lg rounded-md border border-[#d0d7de] bg-white shadow-xl" role="dialog" aria-modal="true" aria-label="新建 Loop">
-            <header className="flex items-center justify-between border-b border-[#d0d7de] px-4 py-3">
-              <h2 className="text-sm font-semibold text-[#24292f]">新建 Loop</h2>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-[#17233a66] p-4" role="presentation">
+          <section className="w-full max-w-lg rounded-md border border-[#ccd5e1] bg-white shadow-xl" role="dialog" aria-modal="true" aria-label="新建 Loop">
+            <header className="flex items-center justify-between border-b border-[#ccd5e1] px-4 py-3">
+              <h2 className="text-sm font-semibold text-[#17233a]">新建 Loop</h2>
               <button type="button" className="grid h-7 w-7 place-items-center" onClick={() => setOpen(false)} aria-label="关闭新建 Loop">
                 <X aria-hidden="true" className="h-4 w-4" />
               </button>
             </header>
             <div className="grid gap-4 px-4 py-4">
-              <label className="text-xs font-medium text-[#57606a]">
+              <label className="text-xs font-medium text-[#5d6b83]">
                 Space
-                <select value={spaceId} onChange={(event) => setSpaceId(event.currentTarget.value)} className="mt-1 w-full rounded-md border border-[#d0d7de] bg-white px-2 py-2 text-sm text-[#24292f]">
+                <select value={spaceId} onChange={(event) => setSpaceId(event.currentTarget.value)} className="mt-1 w-full rounded-md border border-[#ccd5e1] bg-white px-2 py-2 text-sm text-[#17233a]">
                   {spaces.map((space) => <option key={space.id} value={space.id}>{space.label}</option>)}
                 </select>
               </label>
-              <label className="text-xs font-medium text-[#57606a]">
+              <label className="text-xs font-medium text-[#5d6b83]">
                 Loop 级别
-                <select aria-label="Loop 级别" value={scope} onChange={(event) => setScope(event.currentTarget.value === "project" ? "project" : "task")} className="mt-1 w-full rounded-md border border-[#d0d7de] bg-white px-2 py-2 text-sm text-[#24292f]">
+                <select aria-label="Loop 级别" value={scope} onChange={(event) => setScope(event.currentTarget.value === "project" ? "project" : "task")} className="mt-1 w-full rounded-md border border-[#ccd5e1] bg-white px-2 py-2 text-sm text-[#17233a]">
                   <option value="task">任务级 Loop</option>
                   <option value="project">项目级 Loop</option>
                 </select>
               </label>
-              <label className="text-xs font-medium text-[#57606a]">
+              <label className="text-xs font-medium text-[#5d6b83]">
                 Loop 名称
-                <input aria-label="Loop 名称" value={name} maxLength={191} onChange={(event) => setName(event.currentTarget.value)} className="mt-1 w-full rounded-md border border-[#d0d7de] px-3 py-2 text-sm text-[#24292f] outline-none focus:border-[#1f883d] focus:ring-2 focus:ring-[#1f883d22]" />
+                <input aria-label="Loop 名称" value={name} maxLength={191} onChange={(event) => setName(event.currentTarget.value)} className="mt-1 w-full rounded-md border border-[#ccd5e1] px-3 py-2 text-sm text-[#17233a] outline-none focus:border-[#1f883d] focus:ring-2 focus:ring-[#1f883d22]" />
               </label>
-              <label className="text-xs font-medium text-[#57606a]">
+              <label className="text-xs font-medium text-[#5d6b83]">
                 说明
-                <textarea value={description} maxLength={10_000} rows={3} onChange={(event) => setDescription(event.currentTarget.value)} className="mt-1 w-full rounded-md border border-[#d0d7de] px-3 py-2 text-sm text-[#24292f] outline-none focus:border-[#1f883d] focus:ring-2 focus:ring-[#1f883d22]" />
+                <textarea value={description} maxLength={10_000} rows={3} onChange={(event) => setDescription(event.currentTarget.value)} className="mt-1 w-full rounded-md border border-[#ccd5e1] px-3 py-2 text-sm text-[#17233a] outline-none focus:border-[#1f883d] focus:ring-2 focus:ring-[#1f883d22]" />
               </label>
-              <p className="text-xs leading-5 text-[#6e7781]">初始草稿为“开始 → 结束”，人工确认节点可按需添加。</p>
+              <p className="text-xs leading-5 text-[#5d6b83]">初始草稿为“开始 → 结束”，人工确认节点可按需添加。</p>
               {error ? <p role="alert" className="text-xs text-[#cf222e]">{error}</p> : null}
             </div>
-            <footer className="flex justify-end gap-2 border-t border-[#d0d7de] px-4 py-3">
+            <footer className="flex justify-end gap-2 border-t border-[#ccd5e1] px-4 py-3">
               <WorkbenchButton type="button" size="small" onClick={() => setOpen(false)}>取消</WorkbenchButton>
               <WorkbenchButton type="button" size="small" variant="primary" disabled={pending || !spaceId || !name.trim()} onClick={createDraft}>
                 {pending ? "创建中" : "创建草稿"}

@@ -108,6 +108,12 @@ function execResultSchema(): Record<string, unknown> {
       issueType: { type: "string", minLength: 1, maxLength: 96, pattern: "^[A-Z][A-Z0-9_]*$" },
       summary: { type: "string", minLength: 1, maxLength: 4_000 },
       confidence: { type: "number", minimum: 0, maximum: 1 },
+      /*
+       * Optional return target for a blocked stage. The runtime accepts any
+       * non-start node in the frozen Run snapshot, so the default forward line
+       * never has to be widened with a hand-drawn feedback edge.
+       */
+      suggestedRoute: { type: "string", minLength: 1, maxLength: 96 },
       evidence: { type: "array", maxItems: 100, uniqueItems: true, items: artifactReference },
       artifacts: { type: "array", maxItems: 100, uniqueItems: true, items: artifactReference },
       checkpoint: {

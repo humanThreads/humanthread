@@ -8,7 +8,7 @@ import {
 import { SettingsFormActions } from "../../components/settings-form";
 
 const INITIAL_STATE: WorkbenchSettingsActionState = { ok: false };
-const INPUT_CLASS = "h-10 rounded-md border border-[#8c959f] bg-white px-3 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10";
+const INPUT_CLASS = "h-10 rounded-md border border-[#97a5b7] bg-white px-3 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10";
 
 export function PasswordForm({
   action = changeWorkbenchPasswordStateAction,
@@ -45,9 +45,9 @@ export function PasswordForm({
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-4 md:max-w-xl">
-      <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
-        当前密码
+    <form onSubmit={submit} className="dashboard-settings-form">
+      <label className="dashboard-field dashboard-field--wide">
+        <span>当前密码</span>
         <input
           type="password"
           name="currentPassword"
@@ -58,8 +58,8 @@ export function PasswordForm({
         />
         {state.fieldErrors?.currentPassword ? <span role="alert" className="text-xs text-[#cf222e]">{state.fieldErrors.currentPassword}</span> : null}
       </label>
-      <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
-        新密码
+      <label className="dashboard-field dashboard-field--wide">
+        <span>新密码</span>
         <input
           type="password"
           name="newPassword"
@@ -71,8 +71,8 @@ export function PasswordForm({
         />
         {state.fieldErrors?.newPassword ? <span role="alert" className="text-xs text-[#cf222e]">{state.fieldErrors.newPassword}</span> : null}
       </label>
-      <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
-        确认新密码
+      <label className="dashboard-field dashboard-field--wide">
+        <span>确认新密码</span>
         <input
           type="password"
           name="confirmPassword"

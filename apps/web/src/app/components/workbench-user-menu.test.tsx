@@ -24,12 +24,12 @@ afterEach(() => {
 describe("WorkbenchUserMenu", () => {
   it("renders only personal identity and account-owned actions", async () => {
     const user = userEvent.setup();
-    render(<WorkbenchUserMenu name="Alice" email="alice@example.com" />);
+    render(<WorkbenchUserMenu name="Caoty" email="caoty@luckydcms.com" />);
 
     await user.click(screen.getByRole("button", { name: "打开账号菜单" }));
 
-    expect(screen.getByText("Alice")).toBeTruthy();
-    expect(screen.getByText("alice@example.com")).toBeTruthy();
+    expect(screen.getByText("Caoty")).toBeTruthy();
+    expect(screen.getByText("caoty@luckydcms.com")).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "设置中心" }).getAttribute("href")).toBe("/settings");
     expect(screen.getByRole("menuitem", { name: "下载本地 Agent" }).getAttribute("href")).toBe("/downloads");
     expect(screen.getByRole("menuitem", { name: "帮助中心" }).getAttribute("href")).toBe("/help");
@@ -43,7 +43,7 @@ describe("WorkbenchUserMenu", () => {
 
   it("supports keyboard opening, Escape dismissal, and trigger focus restoration", async () => {
     const user = userEvent.setup();
-    render(<WorkbenchUserMenu name="Alice" email="alice@example.com" />);
+    render(<WorkbenchUserMenu name="Caoty" email="caoty@luckydcms.com" />);
 
     const trigger = screen.getByRole("button", { name: "打开账号菜单" });
     trigger.focus();
@@ -60,7 +60,7 @@ describe("WorkbenchUserMenu", () => {
     const user = userEvent.setup();
     render(
       <div>
-        <WorkbenchUserMenu name="Alice" email="alice@example.com" />
+        <WorkbenchUserMenu name="Caoty" email="caoty@luckydcms.com" />
         <button type="button">页面操作</button>
       </div>,
     );
@@ -77,7 +77,7 @@ describe("WorkbenchUserMenu", () => {
     render(
       <WorkbenchUserMenu
         name={longName}
-        email="very-long-delivery-account@example.com"
+        email="very-long-delivery-account@luckydcms.example.com"
         avatarSrc="/uploads/avatars/user_owner/avatar.png?v=1747900800000"
       />,
     );
@@ -85,7 +85,7 @@ describe("WorkbenchUserMenu", () => {
     expect(screen.getByRole("img", { name: longName }).getAttribute("src")).toContain("/uploads/avatars/user_owner/avatar.png");
     await user.click(screen.getByRole("button", { name: "打开账号菜单" }));
     expect(screen.getByText(longName).className).toContain("truncate");
-    expect(screen.getByText("very-long-delivery-account@example.com").className).toContain("truncate");
+    expect(screen.getByText("very-long-delivery-account@luckydcms.example.com").className).toContain("truncate");
   });
 
   it("locks logout while the server action is pending", async () => {
@@ -94,7 +94,7 @@ describe("WorkbenchUserMenu", () => {
     logoutAction.mockImplementation(() => new Promise<void>((resolve) => {
       resolveLogout = resolve;
     }));
-    render(<WorkbenchUserMenu name="Alice" email="alice@example.com" />);
+    render(<WorkbenchUserMenu name="Caoty" email="caoty@luckydcms.com" />);
 
     await user.click(screen.getByRole("button", { name: "打开账号菜单" }));
     await user.click(screen.getByRole("menuitem", { name: "退出登录" }));

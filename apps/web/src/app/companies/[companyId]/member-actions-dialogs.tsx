@@ -34,7 +34,7 @@ const DEFAULT_ACTIONS = {
   transfer: transferWorkbenchCompanyOwnershipAction,
 } satisfies Record<MemberActionType, MemberAction>;
 
-const INPUT_CLASS = "h-10 rounded-md border border-[#8c959f] bg-white px-3 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10 disabled:bg-[#f6f8fa]";
+const INPUT_CLASS = "h-10 rounded-md border border-[#97a5b7] bg-white px-3 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10 disabled:bg-[#f2f5fa]";
 
 const ACTION_META: Record<MemberActionType, { title: string; description: string }> = {
   invite: { title: "邀请成员", description: "输入成员邮箱并指定其在当前公司的角色。" },
@@ -111,14 +111,14 @@ export function CompanyMemberActionsDialogs({
 
       <Dialog.Root open={Boolean(openAction)} onOpenChange={(next) => !next && close()}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-[#1f2328]/45" />
-          <Dialog.Content className="fixed inset-x-4 top-1/2 z-50 max-h-[calc(100vh-32px)] -translate-y-1/2 overflow-y-auto rounded-lg border border-[#d0d7de] bg-white shadow-[0_24px_60px_rgba(31,35,40,0.24)] outline-none sm:left-1/2 sm:w-[min(92vw,560px)] sm:-translate-x-1/2">
-            <div className="flex items-start gap-3 border-b border-[#d8dee4] px-5 py-4">
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-[#17233a]/45" />
+          <Dialog.Content className="fixed inset-x-4 top-1/2 z-50 max-h-[calc(100vh-32px)] -translate-y-1/2 overflow-y-auto rounded-lg border border-[#ccd5e1] bg-white shadow-[0_24px_60px_rgba(31,35,40,0.24)] outline-none sm:left-1/2 sm:w-[min(92vw,560px)] sm:-translate-x-1/2">
+            <div className="flex items-start gap-3 border-b border-[#dde4ee] px-5 py-4">
               <div className="min-w-0 flex-1">
-                <Dialog.Title className="text-base font-semibold text-[#24292f]">{meta?.title}</Dialog.Title>
-                <Dialog.Description className="mt-1 text-sm leading-5 text-[#57606a]">{meta?.description}</Dialog.Description>
+                <Dialog.Title className="text-base font-semibold text-[#17233a]">{meta?.title}</Dialog.Title>
+                <Dialog.Description className="mt-1 text-sm leading-5 text-[#5d6b83]">{meta?.description}</Dialog.Description>
               </div>
-              <Dialog.Close disabled={pending} className="grid h-8 w-8 place-items-center rounded-md text-[#57606a] hover:bg-[#f6f8fa] disabled:opacity-50" aria-label={`关闭${meta?.title ?? "成员操作"}`}>
+              <Dialog.Close disabled={pending} className="grid h-8 w-8 place-items-center rounded-md text-[#5d6b83] hover:bg-[#f2f5fa] disabled:opacity-50" aria-label={`关闭${meta?.title ?? "成员操作"}`}>
                 <X size={17} aria-hidden="true" />
               </Dialog.Close>
             </div>
@@ -128,24 +128,24 @@ export function CompanyMemberActionsDialogs({
                 <input type="hidden" name="companyId" value={companyId} />
                 {openAction === "invite" ? (
                   <>
-                    <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">成员邮箱
+                    <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">成员邮箱
                       <input name="email" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} disabled={pending} className={INPUT_CLASS} />
                     </label>
-                    <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">成员角色
+                    <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">成员角色
                       <select name="role" value={inviteRole} onChange={(event) => setInviteRole(event.target.value)} disabled={pending} className={INPUT_CLASS}>
                         {COMPANY_MEMBER_ROLE_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
                       </select>
                     </label>
                   </>
                 ) : (
-                  <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">{openAction === "transfer" ? "新 owner" : "成员"}
+                  <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">{openAction === "transfer" ? "新 owner" : "成员"}
                     <select name={openAction === "transfer" ? "targetMemberId" : "memberId"} value={memberId} onChange={(event) => setMemberId(event.target.value)} disabled={pending} className={INPUT_CLASS}>
                       {members.map((member) => <option key={member.id} value={member.id}>{member.user.name} · {member.role}</option>)}
                     </select>
                   </label>
                 )}
                 {openAction === "role" ? (
-                  <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">角色
+                  <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">角色
                     <select name="role" value={role} onChange={(event) => setRole(event.target.value)} disabled={pending} className={INPUT_CLASS}>
                       {COMPANY_MEMBER_ROLE_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
                     </select>
@@ -153,13 +153,13 @@ export function CompanyMemberActionsDialogs({
                 ) : null}
                 {openAction === "transfer" ? (
                   <div className="grid gap-1.5">
-                    <label htmlFor="company-owner-confirmation" className="text-sm font-semibold text-[#24292f]">输入公司名称确认</label>
+                    <label htmlFor="company-owner-confirmation" className="text-sm font-semibold text-[#17233a]">输入公司名称确认</label>
                     <input id="company-owner-confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} disabled={pending} className={INPUT_CLASS} />
-                    <span className="text-xs font-normal text-[#57606a]">请输入 {companyName}</span>
+                    <span className="text-xs font-normal text-[#5d6b83]">请输入 {companyName}</span>
                   </div>
                 ) : null}
                 {state.formError ? <div role="alert" className="text-sm font-medium text-[#cf222e]">{state.formError}</div> : null}
-                <div className="flex justify-end gap-2 border-t border-[#d8dee4] pt-4">
+                <div className="flex justify-end gap-2 border-t border-[#dde4ee] pt-4">
                   <WorkbenchButton type="button" variant="ghost" disabled={pending} onClick={close}>取消</WorkbenchButton>
                   <WorkbenchButton
                     type="submit"

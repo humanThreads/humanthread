@@ -5,11 +5,13 @@ import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { createAgentRunRecord } from "./agent-orchestration";
 import { createPrismaRuntime, type PrismaRuntime } from "./prisma-runtime";
+import { databaseQueryObserver } from "./query-observability";
+import { observeMariaDbAdapterFactory } from "./observed-mariadb-adapter";
 
 const PRISMA_LOG_LEVELS = ["warn", "error"] as const;
 const MARIADB_POOL_DEFAULTS = {
   allowPublicKeyRetrieval: "true",
-  connectionLimit: "10",
+  connectionLimit: "100",
   minimumIdle: "1",
   connectTimeout: "3000",
   acquireTimeout: "10000",
@@ -28,7 +30,7 @@ const agentRunIdentityExtension = Prisma.defineExtension({
     $allModels: {
       $allOperations({ model, operation, args, query }) {
         assertNoNestedAgentRunCreation(model, operation, args);
-        return query(args);
+        return databaseQueryObserver.measure(model, operation, () => query(args));
       },
     },
     agentRun: {
@@ -165,7 +167,7 @@ export function createPrismaClientOptions(
   }
 
   return {
-    adapter: new PrismaMariaDb(createMariaDbConnectionString(normalizedDatabaseUrl)),
+    adapter: observeMariaDbAdapterFactory(new PrismaMariaDb(createMariaDbConnectionString(normalizedDatabaseUrl))),
     log: [...PRISMA_LOG_LEVELS],
   };
 }

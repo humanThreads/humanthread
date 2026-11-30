@@ -1,0 +1,11 @@
+{
+  "name": "@humanthread/example-remote-health-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Credential-optional remote_connector example: calls an external HTTPS endpoint",
+  "scripts": {
+    "test": "node --test test.mjs",
+    "validate": "pnpm --filter @humanthread/plugin-sdk build && node ../../../packages/plugin-sdk/dist/cli.js validate ."
+  }
+}

@@ -6,7 +6,7 @@
 
 - [主框架](./主框架.md)
 - [Web 模块](./web/README.md)
-- [Local Agent 模块](../local-agent-electron-migration.md)
+- [Local Agent 模块](./local-agent/README.md)
 - [编排模块](./编排/README.md)
 - [同步模块](./同步/README.md)
 - [数据模块](./数据/README.md)

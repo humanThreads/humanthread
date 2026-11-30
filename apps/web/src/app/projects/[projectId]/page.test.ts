@@ -29,8 +29,7 @@ describe("Project detail page", () => {
   it("keeps project detail sections stable", () => {
     expect(PROJECT_DETAIL_SECTION_TITLES).toEqual([
       "项目目标",
-      "交付阶段",
-      "里程碑",
+      "交付路线图",
       "任务队列",
       "项目资源",
     ]);

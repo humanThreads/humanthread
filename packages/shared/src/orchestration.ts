@@ -30,6 +30,8 @@ export type OrchestrationAggregateType =
   | "loop_node"
   | "loop_effect"
   | "workflow_interaction"
+  /** Worker Pool session: process generation, reconnect and replacement signals. */
+  | "worker_pool_session"
   | "notification"
   | "knowledge";
 

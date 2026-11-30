@@ -56,6 +56,7 @@ export function LiveSessionTerminal(props: {
   const [targetOnline, setTargetOnline] = useState(false);
   const [controller, setController] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [socketError, setSocketError] = useState<string | null>(null);
   const [size, setSize] = useState({ cols: 120, rows: 36 });
 
   useEffect(() => {
@@ -115,6 +116,7 @@ export function LiveSessionTerminal(props: {
       socket.send(JSON.stringify({ type: "control.resize", rows: terminal.rows, cols: terminal.cols }));
     };
     void (async () => {
+      setSocketError(null);
       const ticketResponse = await fetch(`/api/live-sessions/${encodeURIComponent(props.session.id)}/ticket`, { method: "POST" });
       const ticketBody = await ticketResponse.json() as { ok?: boolean; result?: { ticket?: { token?: string } }; error?: string };
       const token = ticketBody.result?.ticket?.token;
@@ -163,6 +165,13 @@ export function LiveSessionTerminal(props: {
       };
       socket.onclose = () => {
         if (disposed) return;
+        // A history route has no executor left to reconnect to. Retrying it
+        // produces the endless loading loop users saw on finished Worker
+        // sessions; the relay has already replayed its available journal.
+        if (props.session.history === true) {
+          setStatus("closed");
+          return;
+        }
         const attempt = reconnectAttemptRef.current;
         if (attempt < 5) {
           reconnectAttemptRef.current = attempt + 1;
@@ -173,23 +182,55 @@ export function LiveSessionTerminal(props: {
         }
       };
       socket.onerror = () => setStatus("error");
+      const handleControlMessage = (raw: string) => {
+        try {
+          const message = JSON.parse(raw) as {
+            type?: string;
+            targetOnline?: unknown;
+            sequences?: { first?: unknown; last?: unknown };
+            error?: unknown;
+          };
+          if (message.type === "control.claimed") {
+            setController(true);
+            return;
+          }
+          if (message.type === "control.released") {
+            setController(false);
+            return;
+          }
+          if (message.type === "server.error") {
+            setSocketError(typeof message.error === "string" ? message.error : "Relay 拒绝了终端连接");
+            return;
+          }
+          if (message.type === "server.hello" || message.type === "server.state") {
+            if (typeof message.targetOnline === "boolean") setTargetOnline(message.targetOnline);
+            const first = message.sequences?.first;
+            const last = message.sequences?.last;
+            const shouldReplayHistory = message.type === "server.hello"
+              && props.session.history === true
+              && typeof first === "number"
+              && typeof last === "number"
+              && Number.isSafeInteger(first)
+              && Number.isSafeInteger(last)
+              && last >= first
+              && last > 0
+              && socket?.readyState === WebSocket.OPEN;
+            // The relay only keeps a bounded in-memory tail. A late history
+            // viewer must ask the Worker's durable journal for the rest.
+            if (shouldReplayHistory) {
+              socket!.send(JSON.stringify({ type: "control.replay", afterSequence: 0 }));
+            }
+          }
+        } catch {
+          // Relay control frames are JSON; malformed frames are ignored.
+        }
+      };
       socket.onmessage = (event) => {
         if (typeof event.data !== "string") {
           terminal?.write(new Uint8Array(event.data as ArrayBuffer));
           return;
         }
-        try {
-          const message = JSON.parse(event.data) as { type?: string };
-          if (message.type === "control.claimed") setController(true);
-          if (message.type === "control.released") setController(false);
-          if ((message.type === "server.hello" || message.type === "server.state") && typeof (message as { targetOnline?: unknown }).targetOnline === "boolean") {
-            const online = (message as { targetOnline: boolean }).targetOnline;
-            setTargetOnline(online);
-            if (online) claimControlOnce();
-          }
-        } catch {
-          // Relay control frames are JSON; malformed frames are ignored.
-        }
+        handleControlMessage(event.data);
       };
     })().catch((caught: unknown) => {
       if (disposed) return;
@@ -219,7 +260,10 @@ export function LiveSessionTerminal(props: {
   // showing "waiting for the executor" over its log is misleading. The relay
   // still serves the recorded journal, which is what the user came to read.
   const history = props.session.history === true;
-  const waitingForTarget = !history && (props.session.status === "starting" || !targetOnline);
+  // The relay's `server.hello` is authoritative. The platform row can remain
+  // `starting` for a few seconds after the Worker socket is already open, and
+  // showing the full-canvas overlay until a manual reload hid a working TUI.
+  const waitingForTarget = !history && !targetOnline;
   const relayLabel = status === "online"
     ? "Relay 已连接"
     : status === "closed"
@@ -229,40 +273,40 @@ export function LiveSessionTerminal(props: {
         : "正在连接 Relay";
   const controlLabel = history ? "历史日志" : waitingForTarget ? "等待执行端" : controller ? "释放控制" : "接管控制";
 
-  return <section className="tui-terminal-shell" aria-label={`在线终端 ${props.session.id}`}>
-    <header className="tui-terminal-header">
-      <div className="tui-terminal-title">
-        <span className="tui-session-mark"><Terminal aria-hidden="true" size={16} /></span>
+  return <section className="dashboard-live__terminal tui-terminal-shell" aria-label={`在线终端 ${props.session.id}`}>
+    <header className="dashboard-live__terminal-head tui-terminal-header">
+      <div className="dashboard-live__terminal-title tui-terminal-title">
+        <span className="dashboard-live__session-mark tui-session-mark"><Terminal aria-hidden="true" size={16} /></span>
         <div>
-          <div className="tui-title-row">
+          <div className="dashboard-live__title-row tui-title-row">
             <h2>{props.session.targetDisplayName}</h2>
-            <span className="tui-status-pill" data-tone={history ? "history" : status === "online" ? "success" : "danger"}>
+            <span className="dashboard-live__pill tui-status-pill" data-tone={history ? "history" : status === "online" ? "success" : "danger"}>
               {history ? "历史" : status === "online" ? "运行中" : status === "connecting" ? "连接中" : status === "closed" ? "已断开" : "连接失败"}
             </span>
           </div>
           <p>{props.session.kind === "agent" ? "Agent" : "Worker"} · {props.session.targetDisplayName} · {props.session.model?.model ?? "默认模型"}</p>
         </div>
       </div>
-      <div className="tui-terminal-actions">
-        {props.onOpenSessions ? <button className="tui-icon-button tui-mobile-only" aria-label="打开会话列表" onClick={props.onOpenSessions} type="button">
+      <div className="dashboard-live__actions tui-terminal-actions">
+        {props.onOpenSessions ? <button className="dashboard-icon-button tui-icon-button tui-mobile-only" aria-label="打开会话列表" onClick={props.onOpenSessions} type="button">
           <MenuIcon aria-hidden="true" size={16} />
         </button> : null}
-        {props.onOpenContext ? <button className="tui-icon-button tui-context-trigger" aria-label="打开执行上下文" onClick={props.onOpenContext} type="button">
+        {props.onOpenContext ? <button className="dashboard-icon-button tui-icon-button tui-context-trigger" aria-label="打开执行上下文" onClick={props.onOpenContext} type="button">
           <PanelRight aria-hidden="true" size={16} />
         </button> : null}
-        <button className="tui-toolbar-button" data-primary="true" disabled={history || waitingForTarget} onClick={toggleControl} type="button">
+        <button className="dashboard-secondary-button tui-toolbar-button" data-primary="true" disabled={history || waitingForTarget} onClick={toggleControl} type="button">
           {history ? <FileTextIcon aria-hidden="true" size={14} /> : controller ? <UserIcon aria-hidden="true" size={14} /> : <ShieldCheck aria-hidden="true" size={14} />}
           {controlLabel}
         </button>
-        <button className="tui-toolbar-button" onClick={() => setRetryKey((value) => value + 1)} type="button">
+        <button className="dashboard-secondary-button tui-toolbar-button" onClick={() => setRetryKey((value) => value + 1)} type="button">
           <RefreshCwIcon aria-hidden="true" size={14} />重新连接
         </button>
-        {props.onClose ? <button className="tui-icon-button tui-close-button" aria-label="关闭会话" onClick={props.onClose} type="button">
+        {props.onClose ? <button className="dashboard-icon-button tui-icon-button tui-close-button" aria-label="关闭会话" onClick={props.onClose} type="button">
           <XIcon aria-hidden="true" size={16} />
         </button> : null}
       </div>
     </header>
-    <div className="tui-terminal-statusbar">
+    <div className="dashboard-live__statusbar tui-terminal-statusbar">
       <span className="tui-connection-state" data-online={String(status === "online")}><WifiIcon aria-hidden="true" size={14} /> {relayLabel}</span>
       <span><RadioIcon aria-hidden="true" size={13} /> {history ? "执行端 已结束" : `执行端 ${targetOnline ? "在线" : "离线"}`}</span>
       <span data-warning={String(!controller)}><ShieldCheck aria-hidden="true" size={13} /> {controller ? "你持有控制权" : "只读观察模式"}</span>
@@ -270,16 +314,16 @@ export function LiveSessionTerminal(props: {
       <span><ActivityIcon aria-hidden="true" size={13} /> journal {props.session.journal.status}</span>
       <span>seq {props.session.journal.lastSequence.toLocaleString("en-US")}</span>
     </div>
-    <div className="tui-terminal-canvas">
-      <div className="tui-terminal-host" ref={hostRef} />
-      {waitingForTarget ? <div className="tui-terminal-waiting" role="status">
+    <div className="dashboard-live__canvas tui-terminal-canvas">
+      <div className="dashboard-live__host tui-terminal-host" ref={hostRef} />
+      {waitingForTarget ? <div className="dashboard-live__waiting tui-terminal-waiting" role="status">
         <RefreshCwIcon aria-hidden="true" size={20} />
         <strong>等待执行端接入</strong>
         <span>只有 Agent 设备或 Worker Pool 连接到执行网关后，终端才会输出并可输入。</span>
       </div> : null}
-      {error ? <p className="tui-terminal-error" role="alert">{error}</p> : null}
+      {error || socketError ? <p className="tui-terminal-error" role="alert">{error ?? socketError}</p> : null}
     </div>
-    <footer className="tui-terminal-footer">
+    <footer className="dashboard-live__footer tui-terminal-footer">
       <span><CommandIcon aria-hidden="true" size={13} /> 输入直接进入 PTY</span>
       <span>{size.cols} × {size.rows}</span>
       <span>UTF-8</span>

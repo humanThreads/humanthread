@@ -51,7 +51,7 @@ describe("issueAgentBindingCode", () => {
 
     const result = await issueAgentBindingCode(
       {
-        email: "  alice@example.com  ",
+        email: "  Caoty@LuckyDCMS.com  ",
       },
       {
         loadUser,
@@ -60,7 +60,7 @@ describe("issueAgentBindingCode", () => {
     );
 
     expect(loadUser).toHaveBeenCalledWith({
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
     });
     expect(result.userId).toBe("user_owner");
   });

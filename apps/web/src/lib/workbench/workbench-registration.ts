@@ -315,7 +315,7 @@ export async function sendWorkbenchRegistrationVerificationEmail(input: {
 
   try {
     await smtpRead(socket);
-    await smtpCommand(socket, `EHLO humanthread.example.com`);
+    await smtpCommand(socket, `EHLO humanthread.cn`);
     await smtpCommand(socket, "AUTH LOGIN");
     await smtpCommand(socket, encodeBase64(smtp.username));
     await smtpCommand(socket, encodeBase64(smtp.password));

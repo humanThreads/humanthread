@@ -175,3 +175,19 @@ describe("document detail API", () => {
     });
   });
 });
+
+import { getDatabaseRoute as routeContext } from "@humanthread/db";
+import { resolveWorkbenchApiActor as contextActor } from "@/lib/workbench/workbench-api-session";
+
+it("GET使用固定模板覆盖异步鉴权且错误响应后恢复上下文", async () => {
+  const seen: string[] = [];
+  vi.mocked(contextActor).mockImplementationOnce(async () => {
+    seen.push(routeContext()); await Promise.resolve(); seen.push(routeContext());
+    throw new Error("Workbench API authentication required");
+  });
+  const response = await GET(new Request("http://localhost/api/private-id?token=redacted"), { params: Promise.resolve({ documentId: "secret-document" }) });
+  expect(response).toBeInstanceOf(Response);
+  expect(response.status).toBe(401);
+  expect(seen).toEqual(["GET /api/documents/[documentId]", "GET /api/documents/[documentId]"]);
+  expect(routeContext()).toBe("background");
+});

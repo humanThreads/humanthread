@@ -1,0 +1,204 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: humanthread-web
+  namespace: humanthread-smart-team-test
+  labels:
+    app: humanthread
+    component: web
+    environment: test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: humanthread
+      component: web
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: humanthread
+        component: web
+        environment: test
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: harbor-registry
+      securityContext:
+        fsGroup: 1001
+      containers:
+        - name: humanthread-web
+          image: __IMAGE__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - secretRef:
+                name: humanthread-secrets
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: NEXT_TELEMETRY_DISABLED
+              value: "1"
+            - name: HOSTNAME
+              value: 0.0.0.0
+            - name: PORT
+              value: "3000"
+            - name: HUMANTHREAD_ORCHESTRATION_READS
+              value: "true"
+            - name: HUMANTHREAD_ORCHESTRATION_DISPATCH
+              value: "true"
+            - name: HUMANTHREAD_ORCHESTRATION_LOOP
+              value: "true"
+            - name: HUMANTHREAD_USER_TASKS_READS
+              value: "true"
+            - name: HUMANTHREAD_USER_TASKS_WRITES
+              value: "true"
+            - name: HUMANTHREAD_LOOP_GRAPH_V1
+              value: "true"
+            - name: HUMANTHREAD_LOOP_FAILURE_SHADOW
+              value: "true"
+            - name: HUMANTHREAD_LOOP_FAILURE_ENFORCED
+              value: "false"
+            - name: HUMANTHREAD_SMART_TEAM_MANUAL_TRIAL_PROJECT_IDS
+              value: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          volumeMounts:
+            - name: app-data
+              mountPath: /app/apps/web/public/uploads
+              subPath: uploads
+            - name: app-data
+              mountPath: /app/apps/web/public/downloads
+              subPath: downloads
+            - name: app-data
+              mountPath: /app/apps/web/storage/document-attachments
+              subPath: document-attachments
+            - name: app-data
+              mountPath: /app/apps/web/storage/task-attachments
+              subPath: task-attachments
+            - name: app-data
+              mountPath: /app/apps/web/storage/loop-review-artifacts
+              subPath: loop-review-artifacts
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/health/db
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: app-data
+          emptyDir:
+            sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: humanthread-web
+  namespace: humanthread-smart-team-test
+  labels:
+    app: humanthread
+    component: web
+    environment: test
+spec:
+  type: ClusterIP
+  selector:
+    app: humanthread
+    component: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: humanthread-orchestration-worker
+  namespace: humanthread-smart-team-test
+  labels:
+    app: humanthread
+    component: orchestration-worker
+    environment: test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: humanthread
+      component: orchestration-worker
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: humanthread
+        component: orchestration-worker
+        environment: test
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: harbor-registry
+      containers:
+        - name: orchestration-worker
+          image: __IMAGE__
+          imagePullPolicy: IfNotPresent
+          command: ["node", "apps/orchestration-worker/dist/index.js"]
+          envFrom:
+            - secretRef:
+                name: humanthread-secrets
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: HUMANTHREAD_ORCHESTRATION_POLL_MS
+              value: "1000"
+            - name: HUMANTHREAD_ORCHESTRATION_DISPATCH
+              value: "false"
+            - name: HUMANTHREAD_ORCHESTRATION_LOOP
+              value: "true"
+            - name: HUMANTHREAD_ORCHESTRATION_SCHEDULED_TASKS
+              value: "false"
+            - name: HUMANTHREAD_TASK_REMINDERS
+              value: "false"
+            - name: HUMANTHREAD_LOOP_GRAPH_V1
+              value: "true"
+            - name: HUMANTHREAD_LOOP_FAILURE_SHADOW
+              value: "true"
+            - name: HUMANTHREAD_LOOP_FAILURE_ENFORCED
+              value: "false"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            capabilities:
+              drop: ["ALL"]

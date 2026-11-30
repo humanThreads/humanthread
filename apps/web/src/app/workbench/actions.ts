@@ -64,7 +64,7 @@ async function buildServerActionRequest(path: string): Promise<Request> {
   const protocol = requestHeaders.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
   const host = requestHeaders.get("x-forwarded-host")?.split(",")[0]?.trim()
     || requestHeaders.get("host")?.trim()
-    || "localhost:3000";
+    || "www.humanthread.cn";
   return new Request(`${protocol}://${host}${path}`, { headers: requestHeaders });
 }
 

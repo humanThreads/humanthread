@@ -197,9 +197,9 @@ export function LoopAttemptLiveStream({
 
   return <section className="min-w-0 px-4 py-4" aria-label="实时执行">
     <PhaseSummary attempt={attempt} />
-    {state.kind === "loading" ? <p className="mt-3 text-sm text-[#57606a]">正在连接实时执行…</p> : null}
+    {state.kind === "loading" ? <p className="mt-3 text-sm text-[#5d6b83]">正在连接实时执行…</p> : null}
     {state.kind === "unavailable" ? (
-      <p className="mt-3 text-sm text-[#57606a]">{unavailableCopy(state.code)}</p>
+      <p className="mt-3 text-sm text-[#5d6b83]">{unavailableCopy(state.code)}</p>
     ) : null}
     {state.kind === "ready" && state.result.mode !== "phase" ? (
       <div className="mt-3 min-h-48 overflow-hidden rounded-md border border-[#0d1117] bg-[#0d1117]" aria-label="只读 Codex TUI">
@@ -213,23 +213,23 @@ function PhaseSummary({ attempt }: { attempt: Attempt }) {
   const phase = attempt.executionPhase;
   if (!phase) {
     return (
-      <p className="text-sm text-[#57606a]" role="status">
+      <p className="text-sm text-[#5d6b83]" role="status">
         无阶段记录。该尝试创建于实时执行能力上线前，或尚未上报首个阶段。
       </p>
     );
   }
   return (
-    <div className="min-w-0 border border-[#d0d7de] bg-[#f6f8fa] px-3 py-2.5">
+    <div className="min-w-0 border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-2.5">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Radio aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#0969da]" />
-        <span className="min-w-0 break-all text-sm font-semibold text-[#24292f]">{phase.phase}</span>
-        <span className="shrink-0 rounded-full border border-[#d0d7de] bg-white px-2 py-0.5 text-[11px] font-medium text-[#57606a]">
+        <span className="min-w-0 break-all text-sm font-semibold text-[#17233a]">{phase.phase}</span>
+        <span className="shrink-0 rounded-full border border-[#ccd5e1] bg-white px-2 py-0.5 text-[11px] font-medium text-[#5d6b83]">
           {PHASE_LABELS[phase.phase] ?? phase.status}
         </span>
-        <span className="shrink-0 text-xs font-medium text-[#57606a]">{STATUS_LABELS[phase.status]}</span>
+        <span className="shrink-0 text-xs font-medium text-[#5d6b83]">{STATUS_LABELS[phase.status]}</span>
         {phase.code ? <span className="min-w-0 break-all text-xs text-[#cf222e]">{phase.code}</span> : null}
       </div>
-      {phase.summary ? <p className="mt-1.5 break-words text-xs leading-5 text-[#57606a]">{phase.summary}</p> : null}
+      {phase.summary ? <p className="mt-1.5 break-words text-xs leading-5 text-[#5d6b83]">{phase.summary}</p> : null}
     </div>
   );
 }

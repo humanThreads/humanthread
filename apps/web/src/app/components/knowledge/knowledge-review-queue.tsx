@@ -84,14 +84,14 @@ export function KnowledgeReviewQueue({
         const approving = pending === `${batch.batchId}:approve`;
         const rejecting = pending === `${batch.batchId}:reject`;
         return (
-          <section key={batch.batchId} className="grid gap-3 rounded-lg border border-[#d0d7de] bg-white p-4">
+          <section key={batch.batchId} className="grid gap-3 rounded-lg border border-[#ccd5e1] bg-white p-4">
             <header className="grid gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="mr-auto text-sm font-semibold text-[#24292f]">知识候选批次</h3>
+                <h3 className="mr-auto text-sm font-semibold text-[#17233a]">知识候选批次</h3>
                 <StatusPill tone="warning">{STATUS_LABELS[batch.status] ?? batch.status}</StatusPill>
-                <span className="text-xs text-[#57606a]">进度 {batch.progress}%</span>
+                <span className="text-xs text-[#5d6b83]">进度 {batch.progress}%</span>
               </div>
-              <dl className="grid gap-1 text-xs text-[#57606a]">
+              <dl className="grid gap-1 text-xs text-[#5d6b83]">
                 <div className="flex flex-wrap gap-1"><dt className="font-medium">batchId</dt><dd className="break-all font-mono">{batch.batchId}</dd></div>
                 <div className="flex flex-wrap gap-1"><dt className="font-medium">jobId</dt><dd className="break-all font-mono">{batch.jobId}</dd></div>
                 <div className="flex flex-wrap gap-1"><dt className="font-medium">submissionId</dt><dd className="break-all font-mono">{batch.submissionId}</dd></div>
@@ -100,14 +100,14 @@ export function KnowledgeReviewQueue({
 
             <ul className="grid gap-2">
               {batch.items.map((item) => (
-                <li key={item.id} className="grid gap-1 rounded-md border border-[#eaeef2] p-3">
+                <li key={item.id} className="grid gap-1 rounded-md border border-[#e6ecf5] p-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="mr-auto text-sm font-medium text-[#24292f]">{item.title}</span>
+                    <span className="mr-auto text-sm font-medium text-[#17233a]">{item.title}</span>
                     <StatusPill tone="blue">{item.entryType}</StatusPill>
-                    <span className="text-xs text-[#57606a]">置信度 {(item.confidence * 100).toFixed(0)}%</span>
+                    <span className="text-xs text-[#5d6b83]">置信度 {(item.confidence * 100).toFixed(0)}%</span>
                   </div>
-                  <p className="break-all font-mono text-[11px] text-[#57606a]">{item.stableKey}</p>
-                  <p className="text-xs leading-5 text-[#57606a]">{item.summary}</p>
+                  <p className="break-all font-mono text-[11px] text-[#5d6b83]">{item.stableKey}</p>
+                  <p className="text-xs leading-5 text-[#5d6b83]">{item.summary}</p>
                   {item.decisionReason ? (
                     <p className="text-[11px] leading-5 text-[#9a6700]">审核原因：{item.decisionReason}</p>
                   ) : null}
@@ -115,8 +115,8 @@ export function KnowledgeReviewQueue({
               ))}
             </ul>
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-[#d8dee4] pt-3">
-              <span className="mr-auto text-xs text-[#57606a]">待审核 {reviewable.length} 条，共 {batch.items.length} 条</span>
+            <div className="flex flex-wrap items-center gap-2 border-t border-[#dde4ee] pt-3">
+              <span className="mr-auto text-xs text-[#5d6b83]">待审核 {reviewable.length} 条，共 {batch.items.length} 条</span>
               <WorkbenchButton
                 type="button"
                 size="small"

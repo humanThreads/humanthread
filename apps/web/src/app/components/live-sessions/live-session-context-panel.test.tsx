@@ -23,7 +23,7 @@ const session = {
   status: "running" as const,
   controlState: "controller" as const,
   journal: { status: "ready" as const, retentionDays: 30, firstSequence: 0, lastSequence: 42 },
-  model: { siteId: "c".repeat(32), siteName: "mc", model: "gpt-5.6-terra", label: "GPT-5.6 Terra", reasoningEffort: "high" as const },
+  model: { provider: "codex" as const, siteId: "c".repeat(32), siteName: "mc", model: "gpt-5.6-terra", label: "GPT-5.6 Terra", reasoningEffort: "high" as const },
   createdAt: "2026-09-24T00:00:00.000Z",
   updatedAt: "2026-09-24T00:00:00.000Z",
 };

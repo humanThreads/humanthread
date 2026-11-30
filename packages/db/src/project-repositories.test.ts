@@ -111,14 +111,34 @@ describe("project repository persistence", () => {
     expect(JSON.stringify(state.project)).not.toContain("token-value");
   });
 
-  it("rejects private repository hosts outside the configured allowlist before persistence", async () => {
+  it("saves a private repository host without asking the platform to reach it", async () => {
+    // 用户的私仓在内网、平台在公网时，出站校验永远无法满足；保存只是把地址
+    // 与凭证记下来，不需要平台先能访问这台机器。真正的拉取由内网 Worker 完成。
     const state = fixture();
     await expect(saveProjectRepositoryConfiguration({
       ...baseConfiguration,
       repositoryUrl: "https://git.internal.example/acme/repo.git",
       provider: "private",
       privateBaseUrl: "https://git.internal.example",
-    }, { ...state.dependencies, privateHostAllowlist: ["git.allowed.example"] })).rejects.toMatchObject({ code: "private_host_not_allowed" });
+    }, state.dependencies)).resolves.toEqual({ projectId: PROJECT_ID, version: 4 });
+    expect(state.project).toMatchObject({
+      workerRepositoryUrl: "https://git.internal.example/acme/repo.git",
+      repositoryConfiguration: {
+        provider: "private",
+        privateBaseUrl: "https://git.internal.example",
+        verification: { status: "pending_verification" },
+      },
+    });
+  });
+
+  it("still rejects a private base url that does not match the repository host", async () => {
+    const state = fixture();
+    await expect(saveProjectRepositoryConfiguration({
+      ...baseConfiguration,
+      repositoryUrl: "https://git.internal.example/acme/repo.git",
+      provider: "private",
+      privateBaseUrl: "https://git.other.example",
+    }, state.dependencies)).rejects.toMatchObject({ code: "private_host_not_allowed" });
     expect(state.project.version).toBe(3);
   });
 

@@ -23,7 +23,7 @@ import { DocumentMarkdownRenderer } from "../document-markdown-renderer";
 
 const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), {
   ssr: false,
-  loading: () => <div className="h-full min-h-0 bg-[#f6f8fa]" aria-label="Markdown 编辑器加载中" />,
+  loading: () => <div className="h-full min-h-0 bg-[#f2f5fa]" aria-label="Markdown 编辑器加载中" />,
 });
 
 export const TASK_EDITOR_MODES = ["rich", "preview", "source"] as const;
@@ -37,6 +37,11 @@ export interface TaskEditorProps {
   contentMarkdown: string;
   version: number;
   canEdit: boolean;
+  /**
+   * `page` keeps the outer task-detail panel as the only scroll owner. `panel`
+   * keeps the editor self-scrolling for the fixed-height side drawer.
+   */
+  layout?: "page" | "panel";
   onSaved?(result: { version: number; contentMarkdown: string }): void;
 }
 
@@ -69,8 +74,8 @@ function ModeButton({
       aria-pressed={active}
       onClick={onClick}
       className={active
-        ? "grid h-8 w-8 place-items-center border border-[#8c959f] bg-white text-[#24292f] first:rounded-l-md last:rounded-r-md"
-        : "grid h-8 w-8 place-items-center border-y border-r border-[#d0d7de] bg-[#f6f8fa] text-[#57606a] first:rounded-l-md first:border-l last:rounded-r-md hover:bg-white"}
+        ? "grid h-8 w-8 place-items-center border border-[#97a5b7] bg-white text-[#17233a] first:rounded-l-md last:rounded-r-md"
+        : "grid h-8 w-8 place-items-center border-y border-r border-[#ccd5e1] bg-[#f2f5fa] text-[#5d6b83] first:rounded-l-md first:border-l last:rounded-r-md hover:bg-white"}
     >
       {icon}
     </button>
@@ -92,7 +97,7 @@ function ToolbarButton({ label, active = false, onClick, children }: {
       onClick={onClick}
       className={active
         ? "grid h-8 w-8 place-items-center rounded-md bg-[#dbeafe] text-[#0969da]"
-        : "grid h-8 w-8 place-items-center rounded-md text-[#57606a] hover:bg-[#f3f4f6] hover:text-[#24292f]"}
+        : "grid h-8 w-8 place-items-center rounded-md text-[#5d6b83] hover:bg-[#f3f4f6] hover:text-[#17233a]"}
     >
       {children}
     </button>
@@ -105,8 +110,10 @@ export function TaskEditor({
   contentMarkdown,
   version: initialVersion,
   canEdit,
+  layout = "panel",
   onSaved,
 }: TaskEditorProps) {
+  const pageLayout = layout === "page";
   const [draft, setDraft] = useState(contentMarkdown);
   const [version, setVersion] = useState(initialVersion);
   const [mode, setMode] = useState<TaskEditorMode>(canEdit ? "rich" : "preview");
@@ -191,7 +198,7 @@ export function TaskEditor({
   if (!draft.trim()) {
     return (
       <section className="grid h-full min-h-0 place-items-center px-5 py-8 text-center" aria-label={`${title}正文`}>
-        <p className="text-sm text-[#57606a]">暂无任务正文</p>
+        <p className="text-sm text-[#5d6b83]">暂无任务正文</p>
       </section>
     );
   }
@@ -207,8 +214,8 @@ export function TaskEditor({
   }
 
   return (
-    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-white" aria-label={`${title}正文编辑器`}>
-      <div className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-[#d0d7de] px-3 py-1.5">
+    <section className={pageLayout ? "dashboard-task-editor dashboard-task-editor--page flex min-w-0 flex-col" : "dashboard-task-editor flex h-full min-h-0 min-w-0 flex-col overflow-hidden"} aria-label={`${title}正文编辑器`}>
+      <div className="dashboard-task-editor__toolbar flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-[#ccd5e1] px-3 py-1.5">
         <div className="inline-flex min-w-0 items-center gap-1" aria-label="富文本工具栏">
           {mode === "rich" && editor ? (
             <>
@@ -235,22 +242,22 @@ export function TaskEditor({
             title="保存任务正文"
             disabled={isPending}
             onClick={() => startTransition(() => void saveTask())}
-            className="grid h-8 w-8 place-items-center rounded-md bg-[#1f883d] text-white hover:bg-[#1a7f37] disabled:opacity-60"
+            className="grid h-8 w-8 place-items-center rounded-md bg-[#0969da] text-white hover:bg-[#0550ae] disabled:opacity-60"
           >
             <Save size={16} />
           </button>
         </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 overflow-hidden">
-        <div data-task-editor-scroll className="h-full min-h-0 overflow-y-auto overscroll-contain">
+      <div className={pageLayout ? "dashboard-task-editor__body grid min-h-0" : "dashboard-task-editor__body grid min-h-0 flex-1 overflow-hidden"}>
+        <div data-task-editor-scroll className={pageLayout ? "min-h-0" : "h-full min-h-0 overflow-y-auto overscroll-contain"}>
           {mode === "rich" ? <EditorContent editor={editor} className="min-h-full" /> : null}
           {mode === "preview" ? <div className="mx-auto max-w-[860px] px-5 py-4"><DocumentMarkdownRenderer markdown={draft} /></div> : null}
           {mode === "source" ? (
             <CodeMirror
               aria-label="任务 Markdown 正文"
               value={draft}
-              height="100%"
+              height={pageLayout ? "auto" : "100%"}
               extensions={[markdown()]}
               onChange={updateDraft}
               basicSetup={{ lineNumbers: true, foldGutter: true }}
@@ -261,7 +268,7 @@ export function TaskEditor({
         </div>
       </div>
 
-      <div className="flex min-h-9 shrink-0 items-center justify-between gap-3 border-t border-[#d0d7de] bg-[#f6f8fa] px-3 text-xs text-[#57606a]">
+      <div className="dashboard-task-editor__footer flex min-h-9 shrink-0 items-center justify-between gap-3 border-t border-[#ccd5e1] bg-[#f2f5fa] px-3 text-xs text-[#5d6b83]">
         <span className="truncate">Markdown · v{version}</span>
         {message ? <span role={message.startsWith("已保存") ? "status" : "alert"}>{message}</span> : null}
       </div>

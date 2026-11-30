@@ -71,6 +71,46 @@ describe("MCP workflow interaction tools", () => {
     expect(requestRuntimeIntervention.mock.calls[0]?.[0]).not.toHaveProperty("loopRunId", "caller_run");
   });
 
+  it("passes an automation suggested route through a runtime intervention", async () => {
+    /*
+     * A Worker may discover that the stage must return upstream before it can
+     * legally continue. That is an automation decision, not a question for a
+     * person; the route must travel with the intervention so the platform can
+     * re-route the Run instead of parking it on human review.
+     */
+    const requestRuntimeIntervention = vi.fn().mockResolvedValue({
+      interactionId: "runtime_interaction_1",
+      status: "routed",
+      version: 1,
+      recovered: false,
+    });
+    const resolveActiveAttemptIdentity = vi.fn().mockResolvedValue({
+      agentRunId: "agent_run_1",
+      loopRunId: "loop_run_1",
+      loopNodeRunId: "node_run_1",
+      loopNodeAttemptId: "loop_attempt_1",
+    });
+
+    await expect(dispatchMcpWorkflowInteractionTool({
+      tool: "request_workflow_intervention",
+      actorUserId: "user_assignee",
+      arguments: {
+        commandId: "cmd_intervention_route",
+        loopNodeAttemptId: "loop_attempt_1",
+        reason: "审计为 REVISE，必须返回 WRITE_CHAPTER",
+        suggestedRoute: "WRITE_CHAPTER",
+      },
+    }, { requestRuntimeIntervention, resolveActiveAttemptIdentity } as never)).resolves.toMatchObject({
+      interactionId: "runtime_interaction_1",
+      status: "routed",
+    });
+
+    expect(requestRuntimeIntervention).toHaveBeenCalledWith(expect.objectContaining({
+      loopNodeAttemptId: "loop_attempt_1",
+      suggestedRoute: "WRITE_CHAPTER",
+    }));
+  });
+
   it("opens a requirement interaction as the credential's delegated Agent", async () => {
     const openRequirementConversation = vi.fn().mockResolvedValue({
       interactionId: "interaction_1",
@@ -95,6 +135,7 @@ describe("MCP workflow interaction tools", () => {
         loopNodeAttemptId: "loop_attempt_1",
         body: "是否只支持单项目？",
         answers: {},
+        reviewPages: [{ relativePath: "generated/reviews/plan.html", content: "<h1>规划</h1>" }],
       },
     }, { openRequirementConversation, resolveActiveAttemptIdentity })).resolves.toMatchObject({
       interactionId: "interaction_1",
@@ -108,6 +149,7 @@ describe("MCP workflow interaction tools", () => {
       actor: { type: "agent", id: "mcp:user_assignee", runId: "agent_run_1" },
       loopNodeRunId: "node_run_1",
       expectedLoopRunId: "loop_run_1",
+      reviewPages: [{ relativePath: "generated/reviews/plan.html", content: "<h1>规划</h1>" }],
     }));
     expect(resolveActiveAttemptIdentity).toHaveBeenCalledWith("loop_attempt_1");
   });

@@ -255,6 +255,13 @@ export function projectPlatformLoopGraphV2(graph: LoopGraphV2): PlatformLoopGrap
       if (!responsibility) {
         throw validationError(`Loop node ${node.key} responsibility is required`);
       }
+      /*
+       * Default forward destinations. This deliberately stays the authored
+       * out-edges instead of enumerating every legal return target: the Router
+       * may return to any non-start node in the frozen snapshot, and deriving
+       * that from the node set keeps a hundred-node flow from carrying tens of
+       * thousands of redundant target strings.
+       */
       const allowedRouteTargets = parsed.edges
         .filter((edge) => edge.source === node.key)
         .map((edge) => {
@@ -335,6 +342,14 @@ function projectLegacyNode(node: LoopNodeDefinition): Record<string, unknown> {
     offlinePolicy: node.offlinePolicy,
   };
   if (node.requiredCapabilities !== undefined) projected.requiredCapabilities = [...node.requiredCapabilities];
+  if (node.workerRequirements !== undefined) {
+    projected.workerRequirements = {
+      ...node.workerRequirements,
+      assetKinds: [...node.workerRequirements.assetKinds],
+      secretScopes: [...node.workerRequirements.secretScopes],
+      networkTargets: node.workerRequirements.networkTargets.map((target) => ({ ...target })),
+    };
+  }
 
   switch (node.type) {
     case "agent_action":

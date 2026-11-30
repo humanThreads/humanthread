@@ -244,18 +244,21 @@ export async function heartbeatAgentRun(input: {
   return { leaseExpiresAt };
 }
 
-const ACTIVE_AGENT_RUN_STATUSES = ["claimed", "starting", "running", "waiting_approval"] as const;
+const ACTIVE_AGENT_RUN_STATUSES = ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] as const;
 
 export async function invalidateLoopRunAgentLeases(input: {
-  tx: Pick<Prisma.TransactionClient, "agentRun" | "agentWorker">;
+  tx: Pick<Prisma.TransactionClient, "agentRun" | "agentWorker" | "outboxMessage">;
   loopRunId: string;
-  reason: "pause" | "cancel";
+  reason: "pause" | "cancel" | "superseded";
+  loopNodeRunId?: string;
   now: Date;
 }): Promise<{ invalidated: number; releasedCapacity: number }> {
+  const revocableStatuses = ["queued", ...ACTIVE_AGENT_RUN_STATUSES];
   const activeRuns = await input.tx.agentRun.findMany({
     where: {
       loopRunId: input.loopRunId,
-      status: { in: [...ACTIVE_AGENT_RUN_STATUSES] },
+      ...(input.loopNodeRunId ? { loopNodeRunId: input.loopNodeRunId } : {}),
+      status: { in: revocableStatuses },
     },
     select: { id: true, workerId: true, leaseGeneration: true },
   });
@@ -267,19 +270,39 @@ export async function invalidateLoopRunAgentLeases(input: {
         id: run.id,
         loopRunId: input.loopRunId,
         leaseGeneration: run.leaseGeneration,
-        status: { in: [...ACTIVE_AGENT_RUN_STATUSES] },
+        status: { in: revocableStatuses },
       },
       data: {
         status: input.reason === "pause" ? "orphaned" : "cancelled",
         leaseGeneration: run.leaseGeneration + 1,
         leaseExpiresAt: input.now,
-        exitReason: input.reason === "pause" ? "loop_paused" : "loop_cancelled",
-        ...(input.reason === "cancel" ? { finishedAt: input.now } : {}),
+        exitReason: input.reason === "pause" ? "loop_paused" : input.reason === "cancel" ? "loop_cancelled" : "loop_execution_superseded",
+        ...(input.reason !== "pause" ? { finishedAt: input.now } : {}),
         version: { increment: 1 },
       },
     });
     if (updated.count !== 1) continue;
     invalidated += 1;
+    /*
+     * Pausing turns an active AgentRun into an orphan. Without the recovery
+     * signal its NodeRun can remain `running` forever after the Worker has
+     * already been told to stop. Emit the same idempotent recovery intent as
+     * worker-process supersession so pause/resume converges exactly once.
+     */
+    if (input.reason === "pause") {
+      await input.tx.outboxMessage.upsert({
+        where: { id: `recover:${run.id}` },
+        create: {
+          id: `recover:${run.id}`,
+          topic: "run.recover",
+          aggregateType: "loop",
+          aggregateId: input.loopRunId,
+          payload: { loopRunId: input.loopRunId, runId: run.id, reason: "orphaned" },
+          availableAt: input.now,
+        },
+        update: {},
+      });
+    }
     if (run.workerId) releasedByWorker.set(run.workerId, (releasedByWorker.get(run.workerId) ?? 0) + 1);
   }
 

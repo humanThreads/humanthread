@@ -69,6 +69,54 @@ describe("Worker TUI session", () => {
     ]);
   });
 
+  it("does not report a deliberate stop as a startup failure", async () => {
+    // Worker cleanup stops the PTY itself. The host then reports exitCode null,
+    // which previously surfaced as `provider_tui_start_failed` on every normal
+    // run and made a healthy assignment look degraded to operators.
+    const root = await mkdtemp(join(tmpdir(), "humanthread-worker-tui-"));
+    roots.push(root);
+    const exits: Array<{ exitCode: number | null }> = [];
+    const session = createWorkerTuiSession({
+      sessionId: "e".repeat(32),
+      journal: new LiveSessionJournal({ rootDirectory: join(root, "journal") }),
+      connector: {
+        start: vi.fn(async () => undefined),
+        heartbeat: vi.fn(async () => undefined),
+        close: vi.fn(async () => undefined),
+        state: () => "online",
+        publish: vi.fn(async () => undefined),
+        publishPhase: vi.fn(async () => undefined),
+        attachInputHandlers: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+        attachPageCallbackHandler: vi.fn(),
+        attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
+      },
+      host: {
+        spawn: vi.fn(async () => ({
+          handle: "handle",
+          threadId: "thread_1",
+          cwd: join(root, "cwd"),
+          kill: vi.fn(async () => undefined),
+          exit: Promise.resolve(),
+        })),
+        write: vi.fn(async () => undefined),
+        resize: vi.fn(async () => undefined),
+      },
+      onExit: (info) => exits.push({ exitCode: info.exitCode }),
+    });
+
+    await session.start({ threadId: "thread_1", cwd: join(root, "cwd") });
+    await session.stop();
+
+    expect(exits).toEqual([]);
+    expect(session.state()).toBe("detached");
+  });
+
   it("forwards PTY output deltas from the app-server to the session", async () => {
     const root = await mkdtemp(join(tmpdir(), "humanthread-worker-tui-"));
     roots.push(root);
@@ -86,9 +134,14 @@ describe("Worker TUI session", () => {
         publish: vi.fn(async (bytes) => { published.push(bytes); }),
         publishPhase: vi.fn(async () => undefined),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: createWorkerCodexTuiHost({
         client: {
@@ -124,9 +177,14 @@ describe("Worker TUI session", () => {
         publish: vi.fn(),
         publishPhase: vi.fn(),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: createWorkerCodexTuiHost({
         client: {
@@ -168,9 +226,14 @@ describe("Worker TUI session", () => {
         publish: vi.fn(),
         publishPhase: vi.fn(),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: {
         async spawn() {
@@ -216,9 +279,14 @@ describe("Worker TUI session", () => {
         publish: vi.fn(async (bytes) => { published.push(bytes); }),
         publishPhase: vi.fn(async () => undefined),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: {
         spawn: vi.fn(async (input) => {
@@ -264,9 +332,14 @@ describe("Worker TUI session", () => {
         publish: vi.fn(),
         publishPhase: vi.fn(),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: {
         spawn: vi.fn(async (input) => ({
@@ -316,9 +389,14 @@ describe("Worker TUI output safety", () => {
         }),
         publishPhase: vi.fn(async () => undefined),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: createWorkerCodexTuiHost({
         client: {
@@ -368,9 +446,14 @@ describe("Worker TUI output safety", () => {
         publish: vi.fn(async (bytes) => { published.push(bytes); }),
         publishPhase: vi.fn(async () => undefined),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: createWorkerCodexTuiHost({
         client: {
@@ -580,9 +663,14 @@ describe("Worker TUI launch", () => {
         publish: vi.fn(async () => undefined),
         publishPhase: vi.fn(async () => undefined),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: createWorkerCodexTuiHost({
         client: {
@@ -635,9 +723,14 @@ describe("Worker TUI launch", () => {
         publish: vi.fn(async () => undefined),
         publishPhase: vi.fn(async () => undefined),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: createWorkerCodexTuiHost({
         client: {
@@ -690,9 +783,14 @@ describe("Worker TUI launch", () => {
         publish: vi.fn(async () => undefined),
         publishPhase: vi.fn(async () => undefined),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: createWorkerCodexTuiHost({
         client: {
@@ -737,9 +835,14 @@ describe("Worker TUI retry wait semantics", () => {
         publish: vi.fn(async () => undefined),
         publishPhase: vi.fn(async () => undefined),
         attachInputHandlers: vi.fn(),
-      attachReplayHandler: vi.fn(),
-      publishReplayChunk: vi.fn(),
-      publishReplayState: vi.fn(),
+        attachReplayHandler: vi.fn(),
+        attachPageProxyHandler: vi.fn(),
+      attachPageCallbackHandler: vi.fn(),
+      attachPageRegisterHandler: vi.fn(),
+        publishReplayChunk: vi.fn(),
+        publishReplayState: vi.fn(),
+        publishPageCallback: vi.fn(),
+        publishPageCallbackAck: vi.fn(),
       },
       host: createWorkerCodexTuiHost({
         client: {

@@ -2,14 +2,18 @@
 name: HumanThread Public Web
 description: A delivery dispatch system where one visible thread connects context, execution, and human confirmation.
 colors:
-  signal-green: "#1f883d"
-  signal-ink: "#f7faf8"
-  dispatch-paper: "#f4f7f5"
-  raised-paper: "#fbfcfb"
-  graphite: "#17201c"
-  steel-text: "#5d6963"
-  track-line: "#cbd3cf"
-  strong-line: "#9ba8a1"
+  signal-blue: "#0969da"
+  signal-strong: "#0550ae"
+  signal-ink: "#fbfdff"
+  dispatch-paper: "#eef3fa"
+  raised-paper: "#fbfdff"
+  graphite: "#17233a"
+  steel-text: "#5d6b83"
+  track-line: "#ccd5e1"
+  soft-line: "#dde4ee"
+  strong-line: "#97a5b7"
+  glass-fill: "rgba(255, 255, 255, 0.46)"
+  glass-border: "rgba(255, 255, 255, 0.92)"
 typography:
   display:
     fontFamily: "Geist Sans, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
@@ -80,7 +84,7 @@ spacing:
   section: "80px"
 components:
   button-primary:
-    backgroundColor: "{colors.signal-green}"
+    backgroundColor: "{colors.signal-blue}"
     textColor: "{colors.signal-ink}"
     rounded: "{rounded.control}"
     padding: "11px 17px"
@@ -101,9 +105,14 @@ components:
 
 Public HumanThread surfaces borrow the precision of operational dispatch charts:
 time, actors, context, and state form one legible coordinate system. The visual
-world is light, exact, and work-focused, but it is not another boxed enterprise
-dashboard. A visible signal thread proves how work moves between people, Agents,
-documents, and approval states.
+world is a cool, pale-blue glass workbench: exact and work-focused, but not
+another boxed enterprise dashboard. A visible signal thread proves how work
+moves between people, Agents, documents, and approval states.
+
+The 2026M10 glass language is the committed replacement for the earlier green
+dispatch-paper seed. Public pages, the Workbench shell, the help center and the
+deep product screens share one palette, one glass material and one radius
+scale.
 
 This seed governs public brand and product-explanation surfaces. Authenticated
 Workbench pages keep their denser Operate-mode components while sharing the
@@ -112,36 +121,46 @@ sequence, not a layer of perpetual decoration.
 
 **Key Characteristics:**
 
-- Cool dispatch-paper fields with graphite notation.
-- One signal-green route that always represents active progress or action.
-- Asymmetric compositions built on explicit tracks and stages.
-- Sparse depth, clipped panels, and low-radius controls.
+- Pale-blue fields (`#eef3fa`) with graphite notation (`#17233a`).
+- One signal-blue route (`#0969da`) that always represents active progress or
+  primary action.
+- Translucent glass panels over the tinted field, with a thin white border and
+  one soft shadow; the material separates layers without adding boxes.
+- Low-radius controls (8px) and panels (14px), with 4px-based spacing rhythm.
 - Motion that explains ownership, handoff, waiting, and completion.
 
 ## Colors
 
-The palette is restrained: cool neutrals carry the system and signal green is
-reserved for the active delivery thread and primary action.
+The palette is restrained: cool neutrals carry the system and signal blue is
+reserved for the active delivery thread and primary action. Success, warning and
+danger keep their own semantic colors and never borrow the signal blue.
 
 ### Primary
 
-- **Signal Green** (`#1f883d`): the active route, primary action, confirmed
-  progress, and keyboard focus. It is never ambient decoration.
+- **Signal Blue** (`#0969da`): the active route, primary action, selection and
+  keyboard focus. It is never ambient decoration. Hover and pressed states use
+  signal-strong (`#0550ae`).
 
 ### Neutral
 
-- **Dispatch Paper** (`#f4f7f5`): the main public-page field.
-- **Raised Paper** (`#fbfcfb`): navigation and the few surfaces that need
-  separation from the graph.
-- **Graphite** (`#17201c`): primary copy, route labels, and decisive controls.
-- **Steel Text** (`#5d6963`): explanatory copy and secondary metadata.
-- **Track Line** (`#cbd3cf`): structural rules, axes, and inactive routes.
+- **Dispatch Paper** (`#eef3fa`): the field behind every page and panel.
+- **Raised Paper** (`#fbfdff`): opaque controls and the few surfaces that must
+  sit above the glass layer.
+- **Graphite** (`#17233a`): primary copy, route labels, and decisive controls.
+- **Steel Text** (`#5d6b83`): explanatory copy and secondary metadata.
+- **Track Line** (`#ccd5e1`): structural rules, axes, and inactive routes;
+  soft-line (`#dde4ee`) is used inside panels and strong-line (`#97a5b7`) for
+  hover borders.
+- **Glass** (`rgba(255,255,255,0.46)`, border `rgba(255,255,255,0.92)`, blur
+  28px / saturation 165%): the shared material for the top bar, navigation rail
+  and panels.
 
 Dark preference uses the same hierarchy with a charcoal field, muted steel
-tracks, off-white text, and the recognizable signal green.
+tracks, off-white text, and the recognizable signal blue.
 
-**The Signal Has Meaning Rule.** Green identifies a current route, action, focus,
-or confirmed state. If an element has none of those meanings, it stays neutral.
+**The Signal Has Meaning Rule.** Blue identifies a current route, action, focus,
+selection or pressed state. If an element has none of those meanings it stays
+neutral; completed and approved states use the semantic success green instead.
 
 ## Typography
 
@@ -252,13 +271,15 @@ cards.
 - **Do** use native document order and a complete static route as the reduced-
   motion experience.
 - **Do** keep product demonstrations truthful and label authored sample data.
-- **Do** use solid fields and spacing to preserve copy contrast over diagrams.
+- **Do** use glass for structure (top bar, rail, panels) and opaque raised
+  surfaces for dense data, so contrast survives over the tinted field.
+- **Do** keep the 4px spacing rhythm and the 8px / 14px radius pair.
 
 ### Don't:
 
 - **Don't** turn the public page into a wall of equal feature cards.
-- **Don't** use gradients, glows, glass, or dark terminal motifs as shorthand for
-  AI capability.
+- **Don't** use gradients, glows, or decorative glass as shorthand for AI
+  capability; the glass material carries hierarchy, not meaning.
 - **Don't** add route lines, status lights, or timetable notation without a real
   product meaning.
 - **Don't** animate continuously once the delivery sequence has been understood.

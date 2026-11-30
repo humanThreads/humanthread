@@ -10,7 +10,9 @@ import { validateJsonSchemaValue } from "@humanthread/orchestration-core";
 import {
   branchDevelopmentConfigSchema,
   buildProjectLoopGroupConfig,
+  normalizeProjectMcpConfiguration,
   projectLoopGroupConfigSchema,
+  type ProjectMcpConfiguration,
   type ProjectLoopGroupConfig,
 } from "@humanthread/shared";
 import { deriveProjectShortCode, validateProjectShortCode } from "../tasks/task-business-fields";
@@ -55,13 +57,36 @@ interface ProjectCreateDb {
 
 interface ProjectUpdateDb {
   project: {
-    findFirst(input: unknown): Promise<{ id: string; teamId?: string; spaceId?: string | null; shortCode?: string | null; version: number; developmentTemplateKey?: string | null; developmentTemplateVersion?: number | null; developmentTemplateConfig?: unknown; environmentConfigurationVersion?: number } | null>;
+    findFirst(input: unknown): Promise<{
+      id: string;
+      teamId?: string;
+      spaceId?: string | null;
+      shortCode?: string | null;
+      version: number;
+      ownerType?: string;
+      ownerUserId?: string | null;
+      companyId?: string | null;
+      developmentTemplateKey?: string | null;
+      developmentTemplateVersion?: number | null;
+      developmentTemplateConfig?: unknown;
+      environmentConfigurationVersion?: number;
+    } | null>;
     updateMany(input: unknown): Promise<{ count: number }>;
   };
+  workerPool?: { findFirst(input: unknown): Promise<{ id: string } | null> };
   agentProfile?: ProjectCreateDb["agentProfile"];
   loopVersion?: ProjectCreateDb["loopVersion"];
-  projectLoopBinding?: { createMany(input: unknown): Promise<{ count: number }>; upsert?(input: unknown): Promise<unknown> };
-  $transaction?<T>(callback: (tx: { project: ProjectUpdateDb["project"]; projectLoopBinding: { createMany?(input: unknown): Promise<{ count: number }>; upsert?(input: unknown): Promise<unknown> } }) => Promise<T>): Promise<T>;
+  projectLoopBinding?: {
+    createMany?(input: unknown): Promise<{ count: number }>;
+    upsert?(input: unknown): Promise<unknown>;
+    findFirst?(input: unknown): Promise<{ id: string; loopDefinitionId?: string } | null>;
+    updateMany?(input: unknown): Promise<{ count: number }>;
+  };
+  $transaction?<T>(callback: (tx: {
+    project: ProjectUpdateDb["project"];
+    projectLoopBinding: NonNullable<ProjectUpdateDb["projectLoopBinding"]>;
+    loopVersion?: ProjectUpdateDb["loopVersion"];
+  }) => Promise<T>): Promise<T>;
 }
 
 export async function updateWorkbenchProjectRepositoryConfiguration(input: {
@@ -98,12 +123,51 @@ export async function updateWorkbenchProjectWorkerPool(input: {
   if (!/^[a-f0-9]{32}$/u.test(input.workerPoolId)) throw validationError("Worker Pool 标识无效");
   const dependencies = input.dependencies ?? { assertCanWriteProject, db: prisma as unknown as ProjectUpdateDb };
   await dependencies.assertCanWriteProject({ userId: input.userId, projectId: input.projectId });
+  if (!dependencies.db.workerPool) throw validationError("Worker Pool storage is unavailable");
+  const project = await dependencies.db.project.findFirst({
+    where: { id: input.projectId },
+    select: { id: true, ownerType: true, ownerUserId: true, companyId: true },
+  });
+  if (!project || !isValidWorkerResourceScope(project)) throw validationError("Project Worker resource scope is invalid");
+  const pool = await dependencies.db.workerPool.findFirst({
+    where: {
+      id: input.workerPoolId,
+      ownerType: project.ownerType,
+      ownerUserId: project.ownerUserId,
+      companyId: project.companyId,
+      status: "active",
+      revokedAt: null,
+    },
+    select: { id: true },
+  });
+  if (!pool) throw Object.assign(new Error("Worker Pool 不可用"), { code: "authorization_denied" });
+  const run = async (tx: Pick<ProjectUpdateDb, "project">) => {
+    const updated = await tx.project.updateMany({
+      where: { id: input.projectId, version: input.expectedVersion },
+      data: { workerPoolId: input.workerPoolId, version: { increment: 1 } },
+    });
+    if (updated.count !== 1) throw Object.assign(new Error("Project changed while updating Worker Pool"), { code: "version_conflict" });
+    return { projectId: input.projectId, version: input.expectedVersion + 1 };
+  };
+  if (dependencies.db.$transaction) {
+    return dependencies.db.$transaction(run as never);
+  }
   const updated = await dependencies.db.project.updateMany({
     where: { id: input.projectId, version: input.expectedVersion },
     data: { workerPoolId: input.workerPoolId, version: { increment: 1 } },
   });
   if (updated.count !== 1) throw Object.assign(new Error("Project changed while updating Worker Pool"), { code: "version_conflict" });
   return { projectId: input.projectId, version: input.expectedVersion + 1 };
+}
+
+function isValidWorkerResourceScope(project: {
+  ownerType?: string;
+  ownerUserId?: string | null;
+  companyId?: string | null;
+}): project is { ownerType: "personal" | "company"; ownerUserId: string | null; companyId: string | null } {
+  if (project.ownerType === "personal") return Boolean(project.ownerUserId) && !project.companyId;
+  if (project.ownerType === "company") return !project.ownerUserId && Boolean(project.companyId);
+  return false;
 }
 
 export async function createWorkbenchProject(input: {
@@ -430,6 +494,61 @@ function projectLoopBindingRow(input: {
   };
 }
 
+async function syncDefaultTaskLoopBinding(
+  tx: {
+    projectLoopBinding?: {
+      findFirst?(input: unknown): Promise<{ id: string; loopDefinitionId?: string } | null>;
+      updateMany?(input: unknown): Promise<{ count: number }>;
+    };
+    loopVersion?: ProjectUpdateDb["loopVersion"];
+  },
+  projectId: string,
+  config: ProjectLoopGroupConfig,
+): Promise<void> {
+  const bindings = tx.projectLoopBinding;
+  if (!bindings?.findFirst || !bindings.updateMany) return;
+  const versions = await tx.loopVersion?.findMany?.({
+    where: { id: config.defaultTaskLoopVersionId, status: "published" },
+    select: { id: true, loopDefinitionId: true },
+  });
+  const version = versions?.[0];
+  if (!version?.loopDefinitionId) return;
+
+  const roleBinding = await bindings.findFirst({
+    where: { projectId, bindingRole: "task_development", status: "enabled" },
+    orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+    select: { id: true, loopDefinitionId: true },
+  });
+  if (roleBinding) {
+    // Only advance the version inside the same Loop definition. A different
+    // definition means the configured default and the live binding disagree;
+    // leave both untouched rather than silently reassigning the binding.
+    if (roleBinding.loopDefinitionId !== version.loopDefinitionId) return;
+    await bindings.updateMany({
+      where: { id: roleBinding.id, status: "enabled" },
+      data: { activeVersionId: version.id, version: { increment: 1 } },
+    });
+    return;
+  }
+
+  const unbound = await bindings.findFirst({
+    where: {
+      projectId,
+      loopDefinitionId: version.loopDefinitionId,
+      activeVersionId: version.id,
+      bindingRole: null,
+      status: "enabled",
+    },
+    orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+    select: { id: true },
+  });
+  if (!unbound) return;
+  await bindings.updateMany({
+    where: { id: unbound.id, status: "enabled" },
+    data: { bindingRole: "task_development" },
+  });
+}
+
 function validationError(message: string, issues?: unknown[]) {
   return Object.assign(new Error(message), { code: "validation_failed", ...(issues?.length ? { issues } : {}) });
 }
@@ -469,6 +588,31 @@ export async function updateWorkbenchProject(input: {
   });
   if (updated.count !== 1) throw Object.assign(new Error("Project changed while updating short code"), { code: "version_conflict" });
   return { projectId: input.projectId, shortCode, version: input.expectedVersion + 1 };
+}
+
+/**
+ * Saves the non-sensitive part of the project MCP configuration. Secret values
+ * never travel through this command: the configuration only references
+ * `ProjectEnvironmentSecret` names, which are written through the existing
+ * environment-secret endpoint.
+ */
+export async function updateWorkbenchProjectMcpConfiguration(input: {
+  userId: string;
+  projectId: string;
+  expectedVersion: number;
+  configuration: unknown;
+  dependencies?: { assertCanWriteProject: typeof assertCanWriteProject; db: ProjectUpdateDb };
+}): Promise<{ projectId: string; version: number; configuration: ProjectMcpConfiguration }> {
+  if (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 1) throw validationError("Project version is invalid");
+  const configuration = normalizeProjectMcpConfiguration(input.configuration);
+  const dependencies = input.dependencies ?? { assertCanWriteProject, db: prisma as unknown as ProjectUpdateDb };
+  await dependencies.assertCanWriteProject({ userId: input.userId, projectId: input.projectId });
+  const updated = await dependencies.db.project.updateMany({
+    where: { id: input.projectId, version: input.expectedVersion },
+    data: { mcpConfiguration: configuration, version: { increment: 1 } },
+  });
+  if (updated.count !== 1) throw Object.assign(new Error("Project changed while updating MCP configuration"), { code: "version_conflict" });
+  return { projectId: input.projectId, version: input.expectedVersion + 1, configuration };
 }
 
 export async function updateWorkbenchProjectEnvironmentConfiguration(input: {
@@ -560,11 +704,28 @@ export async function updateWorkbenchProjectLoopGroupConfig(input: {
   const project = await dependencies.db.project.findFirst({ where: { id: input.projectId }, select: { id: true, version: true } });
   if (!project) throw Object.assign(new Error("Project not found"), { code: "not_found" });
   if (project.version !== input.expectedVersion) throw Object.assign(new Error("Project changed while updating Loop configuration"), { code: "version_conflict" });
-  const updated = await dependencies.db.project.updateMany({
-    where: { id: input.projectId, version: input.expectedVersion },
-    data: { loopGroupConfig: parsed.data, version: { increment: 1 } },
+  const update = async (tx: {
+    project: { updateMany(input: unknown): Promise<{ count: number }> };
+    projectLoopBinding?: {
+      createMany?(input: unknown): Promise<{ count: number }>;
+      findFirst?(input: unknown): Promise<{ id: string; loopDefinitionId?: string } | null>;
+      updateMany?(input: unknown): Promise<{ count: number }>;
+    };
+    loopVersion?: ProjectUpdateDb["loopVersion"];
+  }) => {
+    const updated = await tx.project.updateMany({
+      where: { id: input.projectId, version: input.expectedVersion },
+      data: { loopGroupConfig: parsed.data, version: { increment: 1 } },
+    });
+    if (updated.count !== 1) throw Object.assign(new Error("Project changed while updating Loop configuration"), { code: "version_conflict" });
+    await syncDefaultTaskLoopBinding(tx, input.projectId, parsed.data);
+  };
+  if (dependencies.db.$transaction) await dependencies.db.$transaction(update);
+  else await update({
+    project: dependencies.db.project,
+    ...(dependencies.db.projectLoopBinding ? { projectLoopBinding: dependencies.db.projectLoopBinding } : {}),
+    ...(dependencies.db.loopVersion ? { loopVersion: dependencies.db.loopVersion } : {}),
   });
-  if (updated.count !== 1) throw Object.assign(new Error("Project changed while updating Loop configuration"), { code: "version_conflict" });
   return { projectId: input.projectId, version: input.expectedVersion + 1, loopGroupConfig: parsed.data };
 }
 

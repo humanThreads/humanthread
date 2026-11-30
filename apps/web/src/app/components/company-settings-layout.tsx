@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { Boxes, Building2, ChevronDown, Mail, Menu, ServerCog, UsersRound, X } from "lucide-react";
+import { Building2, ChevronDown, ChevronRight, Mail, Menu, RadioTower, UsersRound, X } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type {
@@ -9,7 +9,7 @@ import type {
   WorkbenchSettingsContext,
 } from "../../lib/workbench/workbench-settings-context";
 
-export type CompanySettingsNavKey = "overview" | "members" | "integrations" | "workers" | "worker-images";
+export type CompanySettingsNavKey = "overview" | "members" | "integrations" | "gateways" | "plugins" | "automations" | "marketplace";
 
 function CompanyNavigation({
   activeKey,
@@ -25,16 +25,16 @@ function CompanyNavigation({
       ? [{ key: "integrations" as const, label: "公司集成", href: `/companies/${context.company.id}/integrations`, icon: Mail }]
       : []),
     ...(context.membership.canManageIntegrations
-      ? [{ key: "workers" as const, label: "Linux Worker", href: `/companies/${context.company.id}/workers`, icon: ServerCog }]
-      : []),
-    ...(context.membership.canManageIntegrations
-      ? [{ key: "worker-images" as const, label: "Worker 镜像", href: `/companies/${context.company.id}/worker-images`, icon: Boxes }]
+      // 指向可写的运维页；旧 /companies/:id/gateways 只做只读重定向，写操作全在运维页。
+      ? [{ key: "gateways" as const, label: "执行网关", href: `/companies/${context.company.id}/gateway-operations`, icon: RadioTower }]
       : []),
   ];
 
   return (
-    <nav aria-label="公司设置导航" className="grid gap-1">
-      {items.map((item) => {
+    <nav aria-label="公司设置导航" className="dashboard-settings-nav__links">
+      <div className="dashboard-settings-nav__group">
+        <span>公司</span>
+        {items.map((item) => {
         const Icon = item.icon;
         const active = item.key === activeKey;
         return (
@@ -42,15 +42,14 @@ function CompanyNavigation({
             key={item.key}
             href={item.href}
             aria-current={active ? "page" : undefined}
-            className={active
-              ? "flex min-h-9 items-center gap-2 rounded-md bg-[#f6f8fa] px-3 text-sm font-semibold text-[#24292f] ring-1 ring-inset ring-[#d0d7de]"
-              : "flex min-h-9 items-center gap-2 rounded-md px-3 text-sm font-medium text-[#57606a] hover:bg-[#f6f8fa] hover:text-[#24292f]"}
           >
             <Icon size={16} aria-hidden="true" />
             {item.label}
+            {active ? <ChevronRight className="dashboard-settings-nav__caret" size={14} aria-hidden="true" /> : null}
           </Link>
         );
       })}
+      </div>
     </nav>
   );
 }
@@ -63,19 +62,21 @@ function CompanyIdentity({
   companies: WorkbenchSettingsContext["companies"];
 }) {
   return (
-    <div className="grid gap-3 border-b border-[#d8dee4] pb-4">
-      <div className="min-w-0">
-        <div className="truncate text-sm font-semibold text-[#24292f]">{context.company.name}</div>
-        <div className="mt-1 text-xs text-[#57606a]">当前角色：{context.membership.role}</div>
-      </div>
-      <details className="group">
-        <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md border border-[#d0d7de] bg-white px-3 text-xs font-semibold text-[#24292f]">
+    <div className="dashboard-settings-nav__group">
+      <span>当前公司</span>
+      <Link href={`/companies/${context.company.id}`} aria-current="page">
+        <Building2 size={16} aria-hidden="true" />
+        {context.company.name}
+        <em className="dashboard-settings-nav__role">{context.membership.role}</em>
+      </Link>
+      <details>
+        <summary className="dashboard-settings-nav__switch">
           切换公司
           <ChevronDown className="ml-auto transition-transform group-open:rotate-180 motion-reduce:transition-none" size={14} aria-hidden="true" />
         </summary>
-        <div className="mt-2 grid gap-1 border-l border-[#d8dee4] pl-2">
+        <div>
           {companies.map((company) => (
-            <Link key={company.id} href={`/companies/${company.id}`} className="rounded-md px-2 py-2 text-xs font-medium text-[#57606a] hover:bg-[#f6f8fa] hover:text-[#24292f]">
+            <Link key={company.id} href={`/companies/${company.id}`}>
               {company.name} · {company.role}
             </Link>
           ))}
@@ -91,11 +92,13 @@ function CompanySettingsSidebar({ activeKey, context, companies }: {
   companies: WorkbenchSettingsContext["companies"];
 }) {
   return (
-    <div className="grid gap-4">
+    <>
       <CompanyIdentity context={context} companies={companies} />
       <CompanyNavigation activeKey={activeKey} context={context} />
-      <Link href="/settings/companies" className="px-3 text-xs font-semibold text-[#0969da] hover:underline">返回公司列表</Link>
-    </div>
+      <div className="dashboard-settings-nav__group">
+        <Link href="/settings/companies" className="dashboard-settings-link">返回公司列表</Link>
+      </div>
+    </>
   );
 }
 
@@ -111,33 +114,43 @@ export function CompanySettingsLayout({
   children?: ReactNode;
 }) {
   return (
-    <div className="grid min-w-0 gap-5 lg:grid-cols-[224px_minmax(0,1fr)]">
-      <aside className="hidden border-r border-[#d8dee4] pr-4 lg:block">
-        <CompanySettingsSidebar activeKey={activeKey} context={context} companies={companies} />
+    <div className="dashboard-settings-layout" data-settings-workspace="">
+      <aside className="dashboard-view-panel dashboard-settings-nav" data-settings-nav="">
+        <div className="dashboard-settings-nav__desktop">
+          <CompanySettingsSidebar activeKey={activeKey} context={context} companies={companies} />
+        </div>
       </aside>
       <div className="lg:hidden">
         <Dialog.Root>
           <Dialog.Trigger asChild>
-            <button type="button" className="flex min-h-10 w-full items-center gap-2 rounded-md border border-[#d0d7de] bg-white px-3 text-left text-sm font-semibold text-[#24292f]">
+            <button type="button" className="dashboard-filter-button">
               <Menu size={17} aria-hidden="true" />
-              {context.company.name} · {context.membership.role}
-              <ChevronDown className="ml-auto" size={15} aria-hidden="true" />
+              <span>{context.company.name} · {context.membership.role}</span>
+              <ChevronRight className="ml-auto" size={16} aria-hidden="true" />
             </button>
           </Dialog.Trigger>
           <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-50 bg-[#1f2328]/40" />
-            <Dialog.Content className="fixed inset-y-0 left-0 z-50 w-[min(88vw,320px)] overflow-y-auto border-r border-[#d0d7de] bg-white p-4 shadow-xl outline-none">
-              <div className="mb-4 flex items-center justify-between">
-                <Dialog.Title className="text-base font-semibold">公司设置</Dialog.Title>
-                <Dialog.Close className="grid h-8 w-8 place-items-center rounded-md text-[#57606a] hover:bg-[#f6f8fa]" aria-label="关闭公司设置导航"><X size={17} /></Dialog.Close>
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-[#17233a]/40 motion-reduce:transition-none" />
+            <Dialog.Content className="dashboard-settings-drawer">
+              <div className="dashboard-settings-drawer__head">
+                <div>
+                  <Dialog.Title>公司设置</Dialog.Title>
+                  <Dialog.Description>切换公司和公司设置页面</Dialog.Description>
+                </div>
+                <Dialog.Close className="dashboard-icon-button" aria-label="关闭公司设置导航"><X size={17} aria-hidden="true" /></Dialog.Close>
               </div>
-              <Dialog.Description className="sr-only">切换公司和公司设置页面</Dialog.Description>
-              <CompanySettingsSidebar activeKey={activeKey} context={context} companies={companies} />
+              <Dialog.Close asChild>
+                <div>
+                  <CompanySettingsSidebar activeKey={activeKey} context={context} companies={companies} />
+                </div>
+              </Dialog.Close>
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>
       </div>
-      <div className="min-w-0">{children}</div>
+      <section className="dashboard-view-panel dashboard-settings-body" data-settings-body="">
+        <div className="dashboard-settings-page">{children}</div>
+      </section>
     </div>
   );
 }

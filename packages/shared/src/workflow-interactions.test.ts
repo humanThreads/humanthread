@@ -5,8 +5,10 @@ import {
   workflowInteractionCommandSchema,
   workflowInteractionDiscussionStateSchema,
   workflowInteractionMessageInputSchema,
+  workflowInteractionKindSchema,
   workflowInteractionPolicySchema,
   workflowInteractionSpeakerDelegationSchema,
+  workflowInteractionStatusSchema,
   workflowInteractionViewSchema,
 } from "./workflow-interactions";
 
@@ -143,6 +145,12 @@ describe("workflow interaction contracts", () => {
       confirmRoles: [],
       structuredFields: [],
     }).success).toBe(false);
+  });
+
+  it("accepts the TUI page interaction kind and its submitted terminal status", () => {
+    expect(workflowInteractionKindSchema.parse("tui_page_interaction")).toBe("tui_page_interaction");
+    expect(workflowInteractionStatusSchema.parse("submitted")).toBe("submitted");
+    expect(workflowInteractionKindSchema.parse("runtime_intervention")).toBe("runtime_intervention");
   });
 
   it("requires command id and an exact expected version", () => {

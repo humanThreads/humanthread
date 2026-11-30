@@ -15,8 +15,8 @@ describe("coding Loop feedback exhaustion E2E", () => {
 
     expect(result.run).toMatchObject({
       status: "exhausted",
-      repeatCount: 2,
-      stopReason: "max_repeat_count_exhausted",
+      repeatCount: 1,
+      stopReason: "edge_max_traversals_exhausted",
     });
     expect(result.approvals).toEqual([]);
     expect(result.nodeActivations.filter((node) => node.nodeKey === "code")).toHaveLength(3);

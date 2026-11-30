@@ -1,0 +1,15 @@
+{
+  "name": "@humanthread/example-video-trim-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Credential-free example extension node for the HumanThread plugin SDK",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "pretest": "pnpm build",
+    "test": "node --test test.mjs",
+    "validate": "pnpm --filter @humanthread/plugin-sdk build && node ../../../packages/plugin-sdk/dist/cli.js validate .",
+    "preplugin:pack": "pnpm build",
+    "plugin:pack": "pnpm --filter @humanthread/plugin-sdk build && node ../../../packages/plugin-sdk/dist/cli.js pack . --output ../../../artifacts/video-trim.htplugin"
+  }
+}

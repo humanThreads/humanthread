@@ -18,7 +18,7 @@ describe("POST /api/workbench/company-logo", () => {
 
   it("stores the uploaded company logo and redirects back to the company page", async () => {
     vi.mocked(resolveWorkbenchSession).mockResolvedValue({
-      loginEmail: "alice@example.com",
+      loginEmail: "caoty@luckydcms.com",
       selectedUserId: null,
       webSessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       context: {
@@ -67,7 +67,7 @@ describe("POST /api/workbench/company-logo", () => {
 
   it("prefers forwarded host headers when redirecting behind ingress", async () => {
     vi.mocked(resolveWorkbenchSession).mockResolvedValue({
-      loginEmail: "alice@example.com",
+      loginEmail: "caoty@luckydcms.com",
       selectedUserId: null,
       webSessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       context: {
@@ -91,7 +91,7 @@ describe("POST /api/workbench/company-logo", () => {
         body: formData,
         headers: {
           cookie: "ht_workbench_session=signed",
-          "x-forwarded-host": "example.com",
+          "x-forwarded-host": "internal.example.com",
           "x-forwarded-proto": "https",
         },
       }),
@@ -99,7 +99,7 @@ describe("POST /api/workbench/company-logo", () => {
 
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe(
-      "https://example.com/companies/company_1?logo=updated",
+      "https://internal.example.com/companies/company_1?logo=updated",
     );
   });
 });

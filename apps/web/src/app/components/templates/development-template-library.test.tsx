@@ -3,7 +3,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DevelopmentTemplateLibrary } from "./development-template-library";
+import { DevelopmentTemplateCreateButton, DevelopmentTemplateLibrary } from "./development-template-library";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, refresh: vi.fn() }) }));
@@ -55,17 +55,29 @@ describe("DevelopmentTemplateLibrary", () => {
     expect(screen.getByRole("button", { name: "列表" }).getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("creates a blank editable development template from the library", async () => {
+  it("adds a scan header when the list view is selected", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<DevelopmentTemplateLibrary spaceId="space_1" templates={templates} marketTemplates={[templates[0]]} />);
+
+    await user.click(screen.getByRole("button", { name: "列表" }));
+
+    expect(container.querySelector(".dashboard-template-results--list")).toBeTruthy();
+    expect(container.querySelector(".dashboard-template-list-head")?.textContent).toContain("模板");
+  });
+
+  it("keeps a single create action when my templates is open", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       ok: true,
       result: { id: "space/new-template" },
     }), { status: 201, headers: { "content-type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
-    render(<DevelopmentTemplateLibrary spaceId="space_1" spaceKey="company/acme" templates={templates} />);
+    render(<><DevelopmentTemplateCreateButton spaceId="space_1" spaceKey="company/acme" /><DevelopmentTemplateLibrary spaceId="space_1" spaceKey="company/acme" templates={templates} /></>);
 
     await user.click(screen.getByRole("tab", { name: "我的模版" }));
-    await user.click(screen.getByRole("button", { name: "新建 Loop 模板" }));
+    expect(screen.queryByRole("button", { name: "新建 Loop 模板" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /新建.*模板/u })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "新建模板" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       "/api/development-templates",
@@ -75,6 +87,18 @@ describe("DevelopmentTemplateLibrary", () => {
       spaceId: "space_1",
       name: "未命名 Loop 模板",
     });
+    expect(push).toHaveBeenCalledWith("/templates/development/space%2Fnew-template?space=company%2Facme");
+  });
+
+  it("keeps the page-level template create action available before opening my templates", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, result: { id: "space/new-template" } }), { status: 201, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DevelopmentTemplateCreateButton spaceId="space_1" spaceKey="company/acme" />);
+
+    await user.click(screen.getByRole("button", { name: "新建模板" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/development-templates", expect.objectContaining({ method: "POST" })));
     expect(push).toHaveBeenCalledWith("/templates/development/space%2Fnew-template?space=company%2Facme");
   });
 

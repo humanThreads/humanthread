@@ -7,15 +7,15 @@ vi.mock("../../../../lib/workbench/workbench-route-auth", () => ({
   requireWorkbenchSession: vi.fn().mockResolvedValue({
     session: {
       context: { userId: "user_1", teamId: "team_1" },
-      loginEmail: "alice@example.com",
-      account: { name: "Alice", email: "alice@example.com", status: "active", avatarUrl: null, avatarUpdatedAt: null, isSiteAdmin: false },
+      loginEmail: "caoty@luckydcms.com",
+      account: { name: "Caoty", email: "caoty@luckydcms.com", status: "active", avatarUrl: null, avatarUpdatedAt: null, isSiteAdmin: false },
     },
   }),
 }));
 
 vi.mock("../../../../lib/workbench/workbench-settings-context", () => ({
   getWorkbenchSettingsContext: vi.fn().mockResolvedValue({
-    user: { id: "user_1", name: "Alice", email: "alice@example.com", avatarUrl: null, status: "active" },
+    user: { id: "user_1", name: "Caoty", email: "caoty@luckydcms.com", avatarUrl: null, status: "active" },
     companies: [{ id: "company_1", name: "HumanThread", logoUrl: null, role: "owner", canManage: true }],
     isSiteAdmin: false,
   }),

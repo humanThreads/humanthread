@@ -14,13 +14,20 @@ import {
 } from "./workbench-ui";
 
 describe("workbench UI primitives", () => {
-  it("generates GitHub-like button variants", () => {
-    expect(getWorkbenchButtonClassName({ variant: "primary" })).toContain(
-      "bg-[#1f883d]",
-    );
-    expect(getWorkbenchButtonClassName({ variant: "danger" })).toContain(
-      "text-[#cf222e]",
-    );
+  it("generates 2026M10 glass button variants", () => {
+    const primary = getWorkbenchButtonClassName({ variant: "primary" });
+    const secondary = getWorkbenchButtonClassName({ variant: "secondary" });
+    const danger = getWorkbenchButtonClassName({ variant: "danger" });
+
+    expect(primary).toContain("dashboard-primary-button");
+    expect(primary).not.toContain("bg-[#0969da]");
+    expect(primary).not.toContain("hover:bg-[#0550ae]");
+    expect(primary).not.toContain("text-white");
+    expect(secondary).toContain("dashboard-secondary-button");
+    expect(secondary).not.toContain("bg-white/60");
+    expect(secondary).not.toContain("text-[#17233a]");
+    expect(danger).toContain("dashboard-secondary-button--danger");
+    expect(danger).not.toContain("text-[#cf222e]");
     expect(getWorkbenchButtonClassName({ size: "small" })).toContain("px-2.5");
   });
 
@@ -60,5 +67,27 @@ describe("workbench UI primitives", () => {
     expect(markup).toContain("暂无项目");
     expect(markup).toContain("已授权");
     expect(markup).toContain("个人空间");
+    // Panels/KPIs/empty states now use the reviewed workbench classes.
+    expect(markup).toContain("dashboard-view-panel");
+    expect(markup).toContain("dashboard-stat");
+    expect(markup).toContain("dashboard-empty");
+  });
+
+  it("maps status pills onto the reviewed dashboard-status tones", () => {
+    const tones = {
+      default: "dashboard-status--neutral",
+      success: "dashboard-status--positive",
+      danger: "dashboard-status--red",
+      warning: "dashboard-status--amber",
+      blue: "dashboard-status--blue",
+    } as const;
+
+    for (const [tone, expected] of Object.entries(tones)) {
+      const markup = renderToStaticMarkup(
+        createElement(StatusPill, { tone: tone as keyof typeof tones }, "状态"),
+      );
+      expect(markup).toContain("dashboard-status");
+      expect(markup).toContain(expected);
+    }
   });
 });

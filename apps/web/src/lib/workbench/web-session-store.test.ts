@@ -5,6 +5,7 @@ import {
   hashWebSessionToken,
   listActiveWebSessions,
   resolveActiveWebSession,
+  resolveActiveWebSessionIdentity,
   revokeOtherWebSessions,
   revokeWebSession,
 } from "./web-session-store";
@@ -31,6 +32,38 @@ function activeRow(overrides: Record<string, unknown> = {}) {
 }
 
 describe("web session store", () => {
+  const identityUser = { id: "user_1", teamId: "team_1", name: "Owner", email: "owner@example.com", status: "active", lastSeenAt: past, avatarUrl: null, avatarUpdatedAt: null, isSiteAdmin: false };
+  it("身份入口单次session select返回account/team，不另读用户/默认context且每调用重验", async () => {
+    const findUnique = vi.fn().mockResolvedValue(activeRow({ user: identityUser, lastSeenAt: now }));
+    const updateMany = vi.fn();
+    const input = { token: "token", now, db: { webSession: { findUnique, updateMany } } };
+    await expect(resolveActiveWebSessionIdentity(input)).resolves.toEqual({ userId: "user_1", webSessionId: "a".repeat(32), email: "owner@example.com", teamId: "team_1", account: { id: identityUser.id, name: identityUser.name, email: identityUser.email, status: identityUser.status, lastSeenAt: identityUser.lastSeenAt, avatarUrl: null, avatarUpdatedAt: null, isSiteAdmin: false } });
+    expect(findUnique).toHaveBeenCalledTimes(1);
+    expect(findUnique.mock.calls[0]?.[0].select.user.select).toMatchObject({ id: true, teamId: true, name: true, email: true, status: true, avatarUrl: true, avatarUpdatedAt: true, isSiteAdmin: true });
+    expect(updateMany).not.toHaveBeenCalled();
+    findUnique.mockResolvedValue(activeRow({ user: identityUser, revokedAt: now }));
+    await expect(resolveActiveWebSessionIdentity(input)).resolves.toBeNull();
+    expect(findUnique).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    ["missing", null], ["inactive", { status: "revoked" }], ["revoked", { revokedAt: now }],
+    ["expired", { expiresAt: now }], ["disabled", { user: { ...identityUser, status: "disabled" } }],
+    ["no email", { user: { ...identityUser, email: null } }],
+  ])("身份入口拒绝%s且不touch", async (_label, overrides) => {
+    const findUnique = vi.fn().mockResolvedValue(overrides === null ? null : activeRow({ user: identityUser, ...overrides }));
+    const updateMany = vi.fn();
+    await expect(resolveActiveWebSessionIdentity({ token: "token", now, db: { webSession: { findUnique, updateMany } } })).resolves.toBeNull();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+  it("身份入口保留touch节流且不吞数据库异常", async () => {
+    const findUnique = vi.fn().mockResolvedValue(activeRow({ user: identityUser }));
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    await resolveActiveWebSessionIdentity({ token: "token", now, db: { webSession: { findUnique, updateMany } } });
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany.mock.calls[0]?.[0].where).toMatchObject({ status: "active", revokedAt: null, lastSeenAt: { lte: new Date(now.getTime() - 300_000) } });
+    const error = new Error("database unavailable"); findUnique.mockRejectedValue(error);
+    await expect(resolveActiveWebSessionIdentity({ token: "token", now, db: { webSession: { findUnique, updateMany } } })).rejects.toBe(error);
+  });
   it("persists only the token hash and returns the raw token once", async () => {
     const create = vi.fn().mockImplementation(({ data }) => ({
       ...data,
@@ -44,7 +77,7 @@ describe("web session store", () => {
       request: new Request("http://localhost:3000/login", {
         headers: {
           "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140.0",
-          "x-forwarded-for": "203.0.113.8, 10.0.0.2",
+          "x-forwarded-for": "203.0.113.8, 192.0.2.10",
         },
       }),
       generateToken: () => token,

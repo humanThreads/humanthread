@@ -272,13 +272,13 @@ export function LoopEditor({ initial, api: suppliedApi }: { initial: LoopEditorI
   return (
     <div
       data-loop-editor-layout="true"
-      className="grid h-full min-h-0 grid-cols-1 grid-rows-[auto_minmax(360px,1fr)_auto_minmax(180px,auto)_auto] border-y border-[#d0d7de] bg-[#f6f8fa] md:grid-cols-[minmax(0,7fr)_minmax(260px,3fr)] md:grid-rows-[48px_minmax(0,1fr)_auto_auto]"
+      className="grid h-full min-h-0 grid-cols-1 grid-rows-[auto_minmax(360px,1fr)_auto_minmax(180px,auto)_auto] border-y border-[#ccd5e1] bg-[#f2f5fa] md:grid-cols-[minmax(0,7fr)_minmax(260px,3fr)] md:grid-rows-[48px_minmax(0,1fr)_auto_auto]"
     >
-      <div className="flex min-h-12 flex-wrap items-center gap-2 border-b border-[#d0d7de] bg-white px-3 py-2 md:col-span-2 md:py-0">
+      <div className="flex min-h-12 flex-wrap items-center gap-2 border-b border-[#ccd5e1] bg-white px-3 py-2 md:col-span-2 md:py-0">
         <div className="mr-1 hidden min-w-0 lg:block">
-          <div className="max-w-48 truncate text-xs font-semibold text-[#24292f]">{initial.definition.name}</div>
-          <div className="text-xs text-[#6e7781]">草稿 r{draftRevision}</div>
-          <div className="text-xs text-[#6e7781]">{scopeLabel}{readOnly ? " · 平台内置" : ""}</div>
+          <div className="max-w-48 truncate text-xs font-semibold text-[#17233a]">{initial.definition.name}</div>
+          <div className="text-xs text-[#5d6b83]">草稿 r{draftRevision}</div>
+          <div className="text-xs text-[#5d6b83]">{scopeLabel}{readOnly ? " · 平台内置" : ""}</div>
         </div>
         {readOnly ? null : <div className="relative">
           <WorkbenchButton type="button" size="small" onClick={() => setMenuOpen((open) => !open)} aria-expanded={menuOpen}>
@@ -286,13 +286,13 @@ export function LoopEditor({ initial, api: suppliedApi }: { initial: LoopEditorI
             添加节点
           </WorkbenchButton>
           {menuOpen ? (
-            <div className="absolute left-0 top-9 z-20 grid w-44 border border-[#d0d7de] bg-white p-1 shadow-lg" role="menu">
+            <div className="absolute left-0 top-9 z-20 grid w-44 border border-[#ccd5e1] bg-white p-1 shadow-lg" role="menu">
               {NODE_CATALOG.filter((item) => item.type !== "subloop_call" || initial.definition.scope === "project").map((item) => (
                 <button
                   key={item.type}
                   type="button"
                   role="menuitem"
-                  className="px-2 py-1.5 text-left text-xs text-[#24292f] hover:bg-[#f6f8fa] disabled:text-[#8c959f]"
+                  className="px-2 py-1.5 text-left text-xs text-[#17233a] hover:bg-[#f2f5fa] disabled:text-[#97a5b7]"
                   disabled={item.type === "start" || item.type === "end" || (item.type === "subloop_call" && (initial.subloopOptions?.length ?? 0) === 0)}
                   title={item.type === "subloop_call" && (initial.subloopOptions?.length ?? 0) === 0 ? "当前没有可用的已发布任务级 Loop" : undefined}
                   onClick={() => {
@@ -308,7 +308,7 @@ export function LoopEditor({ initial, api: suppliedApi }: { initial: LoopEditorI
         </div>}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
           {notice ? (
-            <span role={notice.tone === "error" ? "alert" : "status"} className={notice.tone === "error" ? "text-xs text-[#cf222e]" : "text-xs text-[#57606a]"}>
+            <span role={notice.tone === "error" ? "alert" : "status"} className={notice.tone === "error" ? "text-xs text-[#cf222e]" : "text-xs text-[#5d6b83]"}>
               {notice.text}
             </span>
           ) : dirty ? <span className="text-xs text-[#9a6700]">未保存</span> : null}
@@ -350,13 +350,13 @@ export function LoopEditor({ initial, api: suppliedApi }: { initial: LoopEditorI
           onPaneClick={() => setSelection(null)}
           {...(readOnly ? {} : { onConnect: (connection: Connection) => changeGraph((current) => connectNodes(current, connection)) })}
         >
-          <Background gap={16} size={1} color="#d8dee4" />
+          <Background gap={16} size={1} color="#dde4ee" />
           <Controls showInteractive={false} />
         </ReactFlow>
       </div>
-      <section aria-label="版本历史" className="border-t border-[#d0d7de] bg-white px-4 py-3 md:col-span-2 md:row-start-3">
-        <h2 className="text-xs font-semibold text-[#24292f]">版本历史</h2>
-        <p className="mt-1 text-xs leading-5 text-[#57606a]">仅影响后续新运行；已创建的运行继续使用各自的不可变快照。</p>
+      <section aria-label="版本历史" className="border-t border-[#ccd5e1] bg-white px-4 py-3 md:col-span-2 md:row-start-3">
+        <h2 className="text-xs font-semibold text-[#17233a]">版本历史</h2>
+        <p className="mt-1 text-xs leading-5 text-[#5d6b83]">仅影响后续新运行；已创建的运行继续使用各自的不可变快照。</p>
         <ol className="mt-3 grid gap-2">
           {initial.versions.flatMap((value) => {
             if (!value || typeof value !== "object" || Array.isArray(value)) return [];
@@ -364,7 +364,7 @@ export function LoopEditor({ initial, api: suppliedApi }: { initial: LoopEditorI
             const versionId = typeof version.id === "string" ? version.id : null;
             if (!versionId || !Number.isInteger(version.versionNumber)) return [];
             const active = versionId === activeVersionId;
-            return [<li key={versionId} className="flex flex-wrap items-center gap-2 text-xs text-[#24292f]">
+            return [<li key={versionId} className="flex flex-wrap items-center gap-2 text-xs text-[#17233a]">
               <span>{`版本 ${version.versionNumber as number}`}</span>
               {active ? <span className="font-semibold text-[#1a7f37]">当前激活</span> : null}
               {readOnly || active ? null : <WorkbenchButton type="button" size="small" disabled={activatingVersionId !== null} onClick={() => void activateVersion(versionId)}>
@@ -408,18 +408,18 @@ export function LoopEditor({ initial, api: suppliedApi }: { initial: LoopEditorI
         <LoopValidationPanel errors={validationErrors} />
       </div>
       {publishOpen ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-[#24292f66] p-4" role="presentation">
-          <section className="w-full max-w-md rounded-md border border-[#d0d7de] bg-white shadow-xl" role="dialog" aria-modal="true" aria-label="确认发布 Loop 版本">
-            <header className="flex items-center justify-between border-b border-[#d0d7de] px-4 py-3">
-              <h2 className="text-sm font-semibold text-[#24292f]">确认发布 Loop 版本</h2>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-[#17233a66] p-4" role="presentation">
+          <section className="w-full max-w-md rounded-md border border-[#ccd5e1] bg-white shadow-xl" role="dialog" aria-modal="true" aria-label="确认发布 Loop 版本">
+            <header className="flex items-center justify-between border-b border-[#ccd5e1] px-4 py-3">
+              <h2 className="text-sm font-semibold text-[#17233a]">确认发布 Loop 版本</h2>
               <button type="button" className="grid h-7 w-7 place-items-center" onClick={() => setPublishOpen(false)} aria-label="关闭发布确认">
                 <X aria-hidden="true" className="h-4 w-4" />
               </button>
             </header>
-            <div className="px-4 py-4 text-sm leading-6 text-[#57606a]">
-              发布后图结构将成为不可变版本。当前草稿修订号为 <span className="font-mono text-[#24292f]">{draftRevision}</span>。
+            <div className="px-4 py-4 text-sm leading-6 text-[#5d6b83]">
+              发布后图结构将成为不可变版本。当前草稿修订号为 <span className="font-mono text-[#17233a]">{draftRevision}</span>。
             </div>
-            <footer className="flex justify-end gap-2 border-t border-[#d0d7de] px-4 py-3">
+            <footer className="flex justify-end gap-2 border-t border-[#ccd5e1] px-4 py-3">
               <WorkbenchButton type="button" size="small" onClick={() => setPublishOpen(false)}>取消</WorkbenchButton>
               <WorkbenchButton type="button" size="small" variant="primary" disabled={publishing} onClick={publish}>
                 {publishing ? "发布中" : "确认发布"}

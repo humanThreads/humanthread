@@ -1,0 +1,68 @@
+.card {
+  --manual-ink: #17233a;
+  --manual-muted: #5d6b83;
+  --manual-border: #ccd5e1;
+  --manual-border-soft: #e8edf4;
+  --manual-blue: #0969da;
+  color: var(--manual-ink);
+  background: #fbfdff;
+  border: 1px solid var(--manual-border);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px #17233a0f, 0 8px 24px #17233a0d;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.header, .meta, .evidenceHeading, .buttons {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.header, .evidenceHeading { justify-content: space-between; }
+.header { border-bottom: 1px solid var(--manual-border-soft); padding: 10px 14px; }
+.card.card.card .header h3 { margin: 0; font-size: 14px; line-height: 1.4; font-weight: 700; }
+.eyebrow, .meta { color: var(--manual-muted); font-size: 11px; }
+.eyebrow { display: block; margin-bottom: 2px; }
+.status { background: #e8f1ff; color: #174581; border-radius: 6px; padding: 2px 7px; font-weight: 650; }
+.status[data-tone="running"] { background: #dcf4e5; color: #096135; }
+.status[data-tone="paused"] { background: #fff2cd; color: #704607; }
+.content { padding: 10px 14px; display: grid; gap: 8px; }
+.card.card.card .hint { color: var(--manual-muted); margin: 0; font-size: 12px; }
+.link { color: #0962bd; text-decoration: underline; text-underline-offset: 2px; }
+.fields { display: grid; gap: 8px; }
+.field, .failureForm { display: grid; min-width: 0; gap: 4px; }
+.field label { color: var(--manual-muted); }
+.card.card.card .control {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  color: var(--manual-ink);
+  background: #fff;
+  border: 1px solid var(--manual-border);
+  border-radius: 8px;
+  font: inherit;
+}
+.control:disabled { opacity: .7; }
+.failureForm { padding: 8px; border: 1px solid #efcbd0; border-radius: 8px; background: #fffafb; }
+.error { border: 1px solid #efcbd0; background: #fff1f2; color: #9d2033; border-radius: 8px; padding: 8px; }
+.buttons:empty { display: none; }
+.card.card.card.card .button {
+  min-height: 30px;
+  max-width: 100%;
+  padding: 4px 10px;
+  color: var(--manual-ink);
+  background: #fff;
+  border: 1px solid var(--manual-border);
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.card.card.card.card .primary { color: #fff; background: var(--manual-blue); border-color: var(--manual-blue); }
+.card.card.card.card .failureButton { color: #9d2033; border-color: #efcbd0; }
+.card.card.card.card .button:disabled { opacity: .55; cursor: not-allowed; }
+.button:focus-visible, .control:focus-visible, .link:focus-visible { outline: 2px solid var(--manual-blue); outline-offset: 2px; }

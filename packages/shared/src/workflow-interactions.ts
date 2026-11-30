@@ -9,6 +9,7 @@ export const workflowInteractionKindSchema = z.enum([
   "business_approval",
   "runtime_permission",
   "runtime_intervention",
+  "tui_page_interaction",
 ]);
 
 export const workflowInteractionStatusSchema = z.enum([
@@ -16,6 +17,7 @@ export const workflowInteractionStatusSchema = z.enum([
   "confirmed",
   "approved",
   "rejected",
+  "submitted",
   "cancelled",
   "expired",
 ]);

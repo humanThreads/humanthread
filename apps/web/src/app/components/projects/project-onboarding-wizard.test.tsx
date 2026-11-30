@@ -53,13 +53,32 @@ describe("项目开箱向导", () => {
       hasEnabledProjectLoop: true,
       environmentConfiguration: { schemaVersion: 1, entries: [] },
       hasWorkerResource: true,
-      repositoryCredentialVerified: true,
+      repositoryCredentialConfigured: true,
       localRulesVerified: true,
     });
 
     expect(steps.find((step) => step.key === "credentials")).toMatchObject({ status: "completed" });
     expect(steps.find((step) => step.key === "execution")).toMatchObject({ status: "completed" });
     expect(steps.find((step) => step.key === "verification")).toMatchObject({ status: "unverified" });
+  });
+
+  it("routes execution readiness to the local gateway instead of a project Worker deployment", () => {
+    const steps = deriveProjectOnboardingSteps({
+      projectId: "project_1",
+      hasEnabledProjectLoop: true,
+      environmentConfiguration: { schemaVersion: 1, entries: [] },
+      repositoryCredentialConfigured: true,
+      hasWorkerResource: true,
+      gatewayManageHref: "/companies/company_1/gateways",
+    });
+
+    expect(steps.find((step) => step.key === "execution")).toMatchObject({
+      title: "连接执行网关",
+      description: "在本地执行网关中配置 Worker、模型站点与凭证。",
+      href: "/companies/company_1/gateways",
+    });
+    expect(JSON.stringify(steps)).not.toContain("tab=workers");
+    expect(JSON.stringify(steps)).not.toContain("Docker 或 Kubernetes");
   });
 
   it("shows repository-backed credentials as completed in the wizard", () => {
@@ -69,7 +88,7 @@ describe("项目开箱向导", () => {
       hasEnabledProjectLoop
       environmentConfiguration={{ schemaVersion: 1, entries: [] }}
       hasWorkerResource
-      repositoryCredentialVerified
+      repositoryCredentialConfigured
     />);
 
     expect(screen.getByRole("button", { name: "选择步骤：推导并校验凭证" }).textContent).toContain("已完成");

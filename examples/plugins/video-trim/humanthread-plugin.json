@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "packageId": "io.humanthread.examples.video-trim",
+  "version": "0.1.0",
+  "displayName": "Video trim example",
+  "description": "Reference extension node that validates and normalizes a trim interval",
+  "license": {
+    "spdx": "Apache-2.0",
+    "redistributable": true,
+    "licenseFile": "LICENSE"
+  },
+  "publisher": {
+    "id": "humanthread",
+    "displayName": "HumanThread"
+  },
+  "compatibleHumanThreadVersions": {
+    "min": "0.1.0"
+  },
+  "runtime": {
+    "kind": "worker_process",
+    "protocolVersion": 1,
+    "entry": "dist/index.js"
+  },
+  "nodes": [
+    {
+      "nodeType": "io.humanthread.examples.video.trim@1",
+      "displayName": "Trim video",
+      "description": "Returns a normalized trim request without contacting a model or media service",
+      "executionTarget": "worker",
+      "inputSchema": {
+        "path": "schemas/input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:4bf96ecd308afc913c23de0158426ddb4836212ab6a135d6422107784f518016"
+      },
+      "outputSchema": {
+        "path": "schemas/output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:15cf63306619701765cf9e24243d238c322db0ccfe1e5623f9f21a6cdd6b9012"
+      },
+      "configSchema": {
+        "path": "schemas/config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:02bd3039ba678d997efe408b49f6394f5c4557be777f6f60be831323e45a876a"
+      },
+      "uiSchema": {
+        "path": "schemas/ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:1a931ae8db4fdffe99353f733f1837bbb5eeb4968d06f4c3f38229954ed5270f"
+      },
+      "permissions": [
+        "media.read"
+      ],
+      "resourceRequirements": {
+        "timeoutMs": 10000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    }
+  ],
+  "integrity": {
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

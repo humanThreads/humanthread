@@ -3,7 +3,11 @@ import type {
   ActivateLoopNodeInput,
 } from "@humanthread/db";
 import { buildLoopNodeAttemptId } from "@humanthread/db";
-import type { AutomationPolicyDecision, LoopNodeDefinition } from "@humanthread/orchestration-core";
+import type {
+  AutomationPolicyDecision,
+  HumanGateRecommendation,
+  LoopNodeDefinition,
+} from "@humanthread/orchestration-core";
 
 export interface ReadyLoopNodeCandidate {
   loopRunId: string;
@@ -23,12 +27,22 @@ export interface ReadyLoopNodeCandidate {
     rework: string[];
     reject: string[];
   };
+  /** Aggressive Run-level opt-in frozen when the LoopRun was created. */
+  autoAdoptRecommendation?: boolean;
+  /** The single platform recommendation attached to this gate's input. */
+  recommendation?: HumanGateRecommendation;
   localExecutionReadiness?: {
     ready: boolean;
     reason: string | null;
     configurationVersion: string;
     evidence: Record<string, unknown>;
   };
+  /**
+   * The Run's frozen execution target is the company execution gateway. The
+   * dispatch path activates it through the gateway helper instead of creating a
+   * local Worker lease, so offline gateways park without an Attempt.
+   */
+  executionGateway?: boolean;
   requiredLoopContractVersion?: 2;
   workerSupportedLoopContractVersions?: readonly number[];
   configurationRecipientUserId?: string;
@@ -64,8 +78,11 @@ export async function scheduleReadyLoopNodes(
     const attemptNo = positiveInteger(candidate.attemptCount, "attemptCount", true) + 1;
     const attemptId = buildLoopNodeAttemptId(candidate.nodeRunId, attemptNo);
     const configurationBlocked = candidate.localExecutionReadiness?.ready === false;
-    const agentProfileId = candidate.agentProfileId ?? singleAllowedAgentProfileId(candidate.bindingSnapshot);
-    const agentRun = executionTarget === "local" && !configurationBlocked
+    const agentProfileId = executionTarget === "local"
+      ? candidate.agentProfileId ?? singleAllowedAgentProfileId(candidate.bindingSnapshot)
+      : undefined;
+    const extensionWithoutProfile = candidate.node.type === "extension_action" && agentProfileId === undefined;
+    const agentRun = executionTarget === "local" && !configurationBlocked && !extensionWithoutProfile
       ? {
           id: persistenceId("agent_run", [candidate.nodeRunId, String(attemptNo)], 96),
           projectId: requiredText(candidate.projectId, "projectId", 64),
@@ -89,6 +106,11 @@ export async function scheduleReadyLoopNodes(
         correlationId: `loop:${candidate.loopRunId}`,
         actor: { type: "system", id: "loop-scheduler" },
       } satisfies ActivateLoopNodeInput;
+      if (candidate.node.type === "extension_action" && !configurationBlocked && !agentRun) {
+        throw Object.assign(new Error("Extension execution requires a frozen Agent identity"), {
+          code: "extension_agent_identity_missing",
+        });
+      }
       if (input.dispatch) await input.dispatch(candidate, assignment);
       else await input.activate(assignment);
       activated += 1;
@@ -102,7 +124,8 @@ export async function scheduleReadyLoopNodes(
 }
 
 function resolveExecutionTarget(node: LoopNodeDefinition): "platform" | "local" {
-  if (node.type === "agent_action") return "local";
+  if (node.type === "agent_action" || node.type === "extension_action") return "local";
+  if (node.type === "platform_action" && node.executionTarget === "worker") return "local";
   return "platform";
 }
 

@@ -11,11 +11,11 @@ describe("ReportFilters", () => {
 
   it("renders an empty project option in the GET filter form", () => {
     const markup = renderToStaticMarkup(<ReportFilters
-      spaces={[{ key: "all", label: "全部", companyId: null, ownerType: null }]}
       projects={[]}
       selectedSpaceKey="all"
       selectedProjectId="project_missing"
       range="30d"
+      scopeLabel="全部 · 0 个项目 · 0 个任务"
     />);
 
     expect(markup).toContain('<option value="">全部项目</option>');

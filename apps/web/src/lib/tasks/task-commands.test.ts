@@ -250,6 +250,39 @@ describe("user task command service", () => {
     expect(dependencies.execute).not.toHaveBeenCalled();
   });
 
+  it("creates a child Task that inherits the parent Project", async () => {
+    const dependencies = baseDependencies();
+    const taskCreate = vi.fn().mockResolvedValue({});
+    dependencies.execute.mockImplementationOnce(async (input) => {
+      const applied = await input.persist({ task: { create: taskCreate, updateMany: vi.fn() } } as never);
+      return applied.result;
+    });
+
+    await expect(createUserTask({
+      actor: { type: "user", id: "user_1" },
+      commandId: "command_child",
+      correlationId: "correlation_child",
+      payload: { spaceId: "space_1", title: "拆分子任务", parentTaskId: "task_1" },
+    }, dependencies)).resolves.toMatchObject({ taskId: expect.any(String), version: 1 });
+    expect(dependencies.loadTask).toHaveBeenCalledWith({ taskId: "task_1" });
+    expect(taskCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ parentTaskId: "task_1", projectId: "project_1" }),
+    }));
+  });
+
+  it("rejects a child Task whose parent belongs to another Space", async () => {
+    const dependencies = baseDependencies();
+    dependencies.loadSpace.mockResolvedValue({ id: "space_other", type: "personal", ownerUserId: "user_1", companyId: null });
+
+    await expect(createUserTask({
+      actor: { type: "user", id: "user_1" },
+      commandId: "command_child_mismatch",
+      correlationId: "correlation_child_mismatch",
+      payload: { spaceId: "space_other", title: "跨空间子任务", parentTaskId: "task_1" },
+    }, dependencies)).rejects.toMatchObject({ code: "validation_failed" });
+    expect(dependencies.execute).not.toHaveBeenCalled();
+  });
+
   it("rejects an initial assignee outside the Task Space", async () => {
     const dependencies = baseDependencies();
     dependencies.isSpaceMember.mockResolvedValue(false);
@@ -327,6 +360,24 @@ describe("user task command service", () => {
       command: "complete",
     }, dependencies)).rejects.toMatchObject({ code: "task_actor_cannot_complete" });
     expect(dependencies.execute).not.toHaveBeenCalled();
+  });
+
+  it("不允许通用任务接口绕过智能团队门禁", async () => {
+    const dependencies = baseDependencies();
+    dependencies.loadTask.mockResolvedValue({ ...await dependencies.loadTask(), status: "in_review", acceptanceMode: "human", scopePolicy: { smartTeamRunId: "a".repeat(32) } });
+    await expect(changeUserTaskStatus({ actor: { type: "user", id: "user_1" }, commandId: "bypass", correlationId: "bypass", taskId: "task_1", expectedVersion: 1, command: "accept" }, dependencies))
+      .rejects.toMatchObject({ code: "validation_failed" });
+    expect(dependencies.execute).not.toHaveBeenCalled();
+  });
+
+  it("保留智能团队父任务的项目与调度边界", async () => {
+    const deps = baseDependencies();
+    deps.loadTask.mockResolvedValue({ ...await deps.loadTask(), scopePolicy: { smartTeamRunId: "b".repeat(32) } });
+    const command = { actor: { type: "user" as const, id: "user_1" }, commandId: "guard", correlationId: "guard", taskId: "task_1", expectedVersion: 1 };
+    await expect(updateUserTaskFields({ ...command, projectId: null }, deps)).rejects.toMatchObject({ code: "validation_failed" });
+    await expect(updateUserTaskSchedule({ ...command, recurrenceRule: "RRULE:FREQ=DAILY" }, deps)).rejects.toMatchObject({ code: "validation_failed" });
+    await expect(dispatchUserTaskToAgent({ ...command, agentProfileId: "agent_1" }, deps)).rejects.toMatchObject({ code: "validation_failed" });
+    expect(deps.execute).not.toHaveBeenCalled();
   });
 
   it("records provider candidate evidence on the review transition without exposing raw payload", async () => {

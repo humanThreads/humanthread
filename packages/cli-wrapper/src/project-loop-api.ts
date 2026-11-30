@@ -17,9 +17,14 @@ export function createProjectLoopApi(
   const baseUrl = credentials.baseUrl.replace(/\/+$/u, "");
   return {
     async readCatalog(projectId) {
+      const requestOptions = {
+        cache: "no-store" as const,
+        signal: AbortSignal.timeout(15_000),
+        headers: { authorization: `Bearer ${credentials.accessToken}` },
+      };
       const response = await request(
         `${baseUrl}/api/cli/projects/${encodeURIComponent(projectId)}/loop-catalog`,
-        { headers: { authorization: `Bearer ${credentials.accessToken}` } },
+        requestOptions,
       );
       let payload: unknown;
       try {

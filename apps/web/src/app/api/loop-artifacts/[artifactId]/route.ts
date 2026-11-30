@@ -20,7 +20,7 @@ export async function GET(
         "cache-control": "private, max-age=300",
         "x-content-type-options": "nosniff",
         "cross-origin-resource-policy": "same-origin",
-        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src 'unsafe-inline'; sandbox allow-scripts; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
       },
     });
   } catch (error) {

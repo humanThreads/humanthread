@@ -1,0 +1,381 @@
+# 网关 HA 主备最小清单（设计文档 §U8，计划 Task U8）
+#
+# 用途：同一 HA 组内 1 个 leader + 1 个 standby，共享组级状态卷与 Redis 租约，
+# 切主后由备节点自动接管；旧主恢复后保持 standby，不自动回切。
+#
+# 边界：本文件只作为部署模板，未经本次任务 apply。
+# - 真实 Kubernetes、RWX 存储类、CephFS/PVC、企业 Redis 连通性均为“待验证”，
+#   不得按已通过记录；Redis 密码只从集群外创建的 Secret 注入，仓库内不保存。
+# - ${...} 占位符由内网安装工具替换；不要提交替换后的真实连接参数或凭据。
+#
+# 部署前置（由安装/运维在集群内完成，均不进仓库）：
+#   kubectl -n humanthread-gateway create secret generic humanthread-gateway-ha-redis \
+#     --from-literal=url='redis://redis.internal:6379/0' \
+#     --from-literal=password='<由 Secret 提供，禁止写入仓库>'
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: humanthread-gateway
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: humanthread-gateway-ha-settings
+  namespace: humanthread-gateway
+data:
+  # 组级共享状态卷（RWX），保存凭证/预算/分配/leader hint 与 fencing 高水位。
+  HUMANTHREAD_GATEWAY_HA_SHARED_STATE_PATH: /var/lib/humanthread-ha/gateway-ha.db
+  # Redis 地址从 Secret 注入，这里只声明环境变量名，不写真实连接参数。
+  HUMANTHREAD_GATEWAY_HA_CONFIRM_WINDOW_MS: "30000"
+  HUMANTHREAD_GATEWAY_HA_LEASE_TTL_MS: "15000"
+  HUMANTHREAD_GATEWAY_HA_RENEW_MS: "5000"
+  HUMANTHREAD_GATEWAY_HA_REDIS_DB: "0"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: humanthread-gateway-ha-state
+  namespace: humanthread-gateway
+spec:
+  # 必须是支持多节点读写的存储类（CephFS/NFS/EFS 等）；待真实集群验证。
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ${HUMANTHREAD_GATEWAY_HA_STORAGE_CLASS}
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: humanthread-gateway-ha-worker-data
+  namespace: humanthread-gateway
+spec:
+  # 切主后任务从同一 /data 路径继续，Worker 槽位数据必须共享；真实 RWX 待验证。
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ${HUMANTHREAD_GATEWAY_HA_STORAGE_CLASS}
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: humanthread-gateway-ha-logs
+  namespace: humanthread-gateway
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ${HUMANTHREAD_GATEWAY_HA_STORAGE_CLASS}
+  resources:
+    requests:
+      storage: 20Gi
+---
+# 每个网关节点各自持有本地 SQLite 库（gateway.db 不能在 RWX 上共享），
+# 因此主备各用一个 ReadWriteOnce 卷；切主后状态从共享 HA 卷恢复。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: humanthread-gateway-ha-primary-data
+  namespace: humanthread-gateway
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: humanthread-gateway-ha-standby-data
+  namespace: humanthread-gateway
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: humanthread-local-gateway-ha
+  namespace: humanthread-gateway
+  labels:
+    app.kubernetes.io/name: humanthread-local-gateway
+    app.kubernetes.io/component: gateway-ha
+spec:
+  # 无头 Service 提供稳定的节点 DNS，供 Worker 多端点重连与 leader hint 使用。
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: humanthread-local-gateway
+  ports:
+    - name: http
+      port: 43180
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: humanthread-local-gateway
+  namespace: humanthread-gateway
+spec:
+  selector:
+    app.kubernetes.io/name: humanthread-local-gateway
+    app.kubernetes.io/component: gateway-ha
+  ports:
+    - name: http
+      port: 43180
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: humanthread-local-gateway-primary
+  namespace: humanthread-gateway
+  labels:
+    app.kubernetes.io/name: humanthread-local-gateway
+    app.kubernetes.io/component: gateway-ha
+    humanthread.com/ha-role: leader
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: humanthread-local-gateway
+      app.kubernetes.io/component: gateway-ha
+      humanthread.com/ha-role: leader
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: humanthread-local-gateway
+        app.kubernetes.io/component: gateway-ha
+        humanthread.com/ha-role: leader
+      annotations:
+        # leader hint 由共享状态发布；该标注仅便于运维识别初始主节点。
+        humanthread.com/leader-hint: shared-state
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: ${HUMANTHREAD_GATEWAY_IMAGE}
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: humanthread-gateway-ha-settings
+          env:
+            - name: HUMANTHREAD_GATEWAY_ROLE
+              value: leader
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: HUMANTHREAD_GATEWAY_DEPLOYMENT
+              value: humanthread-local-gateway-primary
+            - name: HUMANTHREAD_GATEWAY_HA_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: humanthread-gateway-ha-redis
+                  key: url
+            - name: HUMANTHREAD_GATEWAY_HA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: humanthread-gateway-ha-redis
+                  key: password
+                  optional: true
+            - name: HUMANTHREAD_GATEWAY_DATA_DIR
+              value: /var/lib/humanthread-gateway
+            - name: HUMANTHREAD_GATEWAY_LOGS_DIR
+              value: /logs
+            - name: HUMANTHREAD_GATEWAY_LOGS_SPOOL_DIR
+              value: /data/logs-spool
+            - name: HUMANTHREAD_GATEWAY_WORKER_LOGS_CLAIM
+              value: humanthread-gateway-ha-logs
+            - name: HUMANTHREAD_GATEWAY_WORKER_DATA_ROOT
+              value: /data
+            - name: HUMANTHREAD_GATEWAY_HOST
+              value: 0.0.0.0
+            - name: HUMANTHREAD_GATEWAY_PORT
+              value: "43180"
+          ports:
+            - name: http
+              containerPort: 43180
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          lifecycle:
+            preStop:
+              exec:
+                # 优雅让出 leader：停止派发并释放 Redis 租约，缩短切主确认窗口。
+                command: ["sh", "-c", "sleep 5"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "2", memory: 2Gi }
+          volumeMounts:
+            - name: gateway-data
+              mountPath: /var/lib/humanthread-gateway
+            - name: ha-state
+              mountPath: /var/lib/humanthread-ha
+            - name: worker-data
+              mountPath: /data
+            - name: gateway-logs
+              mountPath: /logs
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: gateway-data
+          persistentVolumeClaim:
+            claimName: humanthread-gateway-ha-primary-data
+        - name: ha-state
+          persistentVolumeClaim:
+            claimName: humanthread-gateway-ha-state
+        - name: worker-data
+          persistentVolumeClaim:
+            claimName: humanthread-gateway-ha-worker-data
+        - name: gateway-logs
+          persistentVolumeClaim:
+            claimName: humanthread-gateway-ha-logs
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: humanthread-local-gateway-standby
+  namespace: humanthread-gateway
+  labels:
+    app.kubernetes.io/name: humanthread-local-gateway
+    app.kubernetes.io/component: gateway-ha
+    humanthread.com/ha-role: standby
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: humanthread-local-gateway
+      app.kubernetes.io/component: gateway-ha
+      humanthread.com/ha-role: standby
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: humanthread-local-gateway
+        app.kubernetes.io/component: gateway-ha
+        humanthread.com/ha-role: standby
+      annotations:
+        humanthread.com/leader-hint: shared-state
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: ${HUMANTHREAD_GATEWAY_IMAGE}
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: humanthread-gateway-ha-settings
+          env:
+            - name: HUMANTHREAD_GATEWAY_ROLE
+              value: standby
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: HUMANTHREAD_GATEWAY_DEPLOYMENT
+              value: humanthread-local-gateway-standby
+            - name: HUMANTHREAD_GATEWAY_HA_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: humanthread-gateway-ha-redis
+                  key: url
+            - name: HUMANTHREAD_GATEWAY_HA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: humanthread-gateway-ha-redis
+                  key: password
+                  optional: true
+            - name: HUMANTHREAD_GATEWAY_DATA_DIR
+              value: /var/lib/humanthread-gateway
+            - name: HUMANTHREAD_GATEWAY_LOGS_DIR
+              value: /logs
+            - name: HUMANTHREAD_GATEWAY_LOGS_SPOOL_DIR
+              value: /data/logs-spool
+            - name: HUMANTHREAD_GATEWAY_WORKER_LOGS_CLAIM
+              value: humanthread-gateway-ha-logs
+            - name: HUMANTHREAD_GATEWAY_WORKER_DATA_ROOT
+              value: /data
+            - name: HUMANTHREAD_GATEWAY_HOST
+              value: 0.0.0.0
+            - name: HUMANTHREAD_GATEWAY_PORT
+              value: "43180"
+          ports:
+            - name: http
+              containerPort: 43180
+          readinessProbe:
+            # 备节点未接管时 readiness 仍暴露自身状态；是否可派发由 leader fence 决定。
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "2", memory: 2Gi }
+          volumeMounts:
+            - name: gateway-data
+              mountPath: /var/lib/humanthread-gateway
+            - name: ha-state
+              mountPath: /var/lib/humanthread-ha
+            - name: worker-data
+              mountPath: /data
+            - name: gateway-logs
+              mountPath: /logs
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: gateway-data
+          persistentVolumeClaim:
+            claimName: humanthread-gateway-ha-standby-data
+        - name: ha-state
+          persistentVolumeClaim:
+            claimName: humanthread-gateway-ha-state
+        - name: worker-data
+          persistentVolumeClaim:
+            claimName: humanthread-gateway-ha-worker-data
+        - name: gateway-logs
+          persistentVolumeClaim:
+            claimName: humanthread-gateway-ha-logs
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }

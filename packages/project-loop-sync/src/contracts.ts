@@ -25,7 +25,7 @@ const platformNodeSchema = z.discriminatedUnion("type", [
   z.object({ ...nodeBase, type: z.literal("start") }).strict(),
   z.object({ ...nodeBase, type: z.literal("end") }).strict(),
   z.object({ ...nodeBase, type: z.literal("agent_action"), executionTarget: z.enum(["local", "either"]), reasoningEffort: reasoningEffortSchema.optional() }).strict(),
-  z.object({ ...nodeBase, type: z.literal("platform_action"), executionTarget: z.enum(["platform", "either"]) }).strict(),
+  z.object({ ...nodeBase, type: z.literal("platform_action"), executionTarget: z.enum(["platform", "worker", "either"]) }).strict(),
   z.object({ ...nodeBase, type: z.literal("condition"), executionTarget: z.literal("platform") }).strict(),
   z.object({ ...nodeBase, type: z.literal("policy_gate"), executionTarget: z.literal("platform") }).strict(),
   z.object({ ...nodeBase, type: z.literal("human_gate"), executionTarget: z.literal("platform") }).strict(),
@@ -43,10 +43,10 @@ const platformNodeSchema = z.discriminatedUnion("type", [
 const platformLoopGraphSchema = z.object({
   schemaVersion: z.literal(1),
   limits: z.object({
-    maxStages: z.number().int().positive().max(64),
+    maxStages: z.number().int().positive().max(256),
     maxRepeatCount: z.number().int().positive().max(20),
   }).strict(),
-  nodes: z.array(platformNodeSchema).min(1).max(64),
+  nodes: z.array(platformNodeSchema).min(1).max(256),
   edges: z.array(z.object({
     id: boundedId,
     source: nodeKey,
@@ -59,13 +59,19 @@ const platformLoopGraphSchema = z.object({
 
 const routingNodeShape = {
   responsibility: z.string().trim().min(1).max(4_000),
-  allowedRouteTargets: z.array(nodeKey).min(1).max(64),
+  /*
+   * Default destinations derived from the authored out-edges. This is NOT an
+   * allow-list: the drawn lines describe the default forward path, and the
+   * Router may return the Run to any non-start node in the frozen version
+   * without an explicit feedback edge.
+   */
+  allowedRouteTargets: z.array(nodeKey).min(1).max(256),
 };
 const platformNodeV2Schema = z.discriminatedUnion("type", [
   z.object({ ...nodeBase, type: z.literal("start") }).strict(),
   z.object({ ...nodeBase, type: z.literal("end") }).strict(),
   z.object({ ...nodeBase, ...routingNodeShape, type: z.literal("agent_action"), executionTarget: z.enum(["local", "either"]), reasoningEffort: reasoningEffortSchema.optional() }).strict(),
-  z.object({ ...nodeBase, ...routingNodeShape, type: z.literal("platform_action"), executionTarget: z.enum(["platform", "either"]) }).strict(),
+  z.object({ ...nodeBase, ...routingNodeShape, type: z.literal("platform_action"), executionTarget: z.enum(["platform", "worker", "either"]) }).strict(),
   z.object({ ...nodeBase, ...routingNodeShape, type: z.literal("condition"), executionTarget: z.literal("platform") }).strict(),
   z.object({ ...nodeBase, ...routingNodeShape, type: z.literal("policy_gate"), executionTarget: z.literal("platform") }).strict(),
   z.object({ ...nodeBase, ...routingNodeShape, type: z.literal("human_gate"), executionTarget: z.literal("platform") }).strict(),
@@ -85,10 +91,10 @@ const platformNodeV2Schema = z.discriminatedUnion("type", [
 const platformLoopGraphV2Schema = z.object({
   schemaVersion: z.literal(2),
   limits: z.object({
-    maxStages: z.number().int().positive().max(64),
+    maxStages: z.number().int().positive().max(256),
     maxRepeatCount: z.number().int().positive().max(20),
   }).strict(),
-  nodes: z.array(platformNodeV2Schema).min(1).max(64),
+  nodes: z.array(platformNodeV2Schema).min(1).max(256),
   edges: platformLoopGraphSchema.shape.edges,
 }).strict().superRefine((graph, context) => {
   const nodesByStableId = new Map(graph.nodes.map((node) => [node.nodeId ?? node.key, node]));
@@ -99,10 +105,10 @@ const platformLoopGraphV2Schema = z.object({
     }
     for (const [targetIndex, targetId] of node.allowedRouteTargets.entries()) {
       const target = nodesByStableId.get(targetId);
-      if (!target || !graph.edges.some((edge) => edge.source === node.key && edge.target === target.key)) {
+      if (!target || target.type === "start") {
         context.addIssue({
           code: "custom",
-          message: "Route target must reference an outgoing graph edge",
+          message: "Route target must reference a non-start node in the same graph",
           path: ["nodes", nodeIndex, "allowedRouteTargets", targetIndex],
         });
       }

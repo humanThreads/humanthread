@@ -4,6 +4,9 @@ import {
   getTeamOverview,
   getWorkflowTimeline,
   listWorkbenchInboxTasks,
+  listWorkbenchInboxTaskProjections,
+  hydrateWorkbenchInboxTasks,
+  getLatestWorkbenchTaskStatusMessage,
 } from "./task-overviews";
 
 describe("getCurrentTaskForUser", () => {
@@ -76,8 +79,8 @@ describe("getCurrentTaskForUser", () => {
         },
         assignee: {
           id: "user_owner",
-          name: "alice",
-          email: "alice@example.com",
+          name: "caoty",
+          email: "caoty@luckydcms.com",
           status: "active",
           lastSeenAt: new Date("2026-05-18T12:09:00.000Z"),
         },
@@ -115,13 +118,13 @@ describe("getCurrentTaskForUser", () => {
           id: "project_1",
           name: "HumanThread",
           description: "HumanThread 主项目",
-          localPath: "/Users/alice/IdeaProjects/humanThread",
+          localPath: "/Users/caoty/IdeaProjects/humanThread",
           defaultCommand: "codex",
         },
         assignee: {
           id: "user_owner",
-          name: "alice",
-          email: "alice@example.com",
+          name: "caoty",
+          email: "caoty@luckydcms.com",
           status: "active",
           lastSeenAt: new Date("2026-05-18T12:09:00.000Z"),
         },
@@ -159,13 +162,13 @@ describe("getCurrentTaskForUser", () => {
           id: "project_1",
           name: "HumanThread",
           description: "HumanThread 主项目",
-          localPath: "/Users/alice/IdeaProjects/humanThread",
+          localPath: "/Users/caoty/IdeaProjects/humanThread",
           defaultCommand: "codex",
         },
         assignee: {
           id: "user_owner",
-          name: "alice",
-          email: "alice@example.com",
+          name: "caoty",
+          email: "caoty@luckydcms.com",
           status: "active",
           lastSeenAt: new Date("2026-05-18T12:09:00.000Z"),
         },
@@ -312,8 +315,40 @@ describe("getCurrentTaskForUser", () => {
   });
 });
 
+describe("首页轻投影与有界水合", () => {
+  it("轻投影保持原始排序及现代状态映射，不读取全量重关联", async () => {
+    const row = (id: string, status: string, statusCategory: string, queuePosition: number) => ({ id, status, statusCategory, queuePosition, createdAt: new Date("2026-05-27"), updatedAt: new Date("2026-05-28"), assigneeUserId: "user_1", createdById: "user_1", projectId: "project_1", project: { id: "project_1", localPath: null, defaultCommand: null } });
+    const findMany = vi.fn().mockResolvedValue([row("pending_2", "pending", "todo", 2), row("blocked", "blocked", "in_progress", 0), row("pending_1", "pending", "todo", 1)]);
+    const input = { teamId: "team_1", userId: "user_1", ownerType: "personal" as const, db: { task: { findMany } } };
+    const result = await listWorkbenchInboxTaskProjections(input);
+    expect(result.map((task) => [task.task.id, task.task.status])).toEqual([["blocked", "active"], ["pending_1", "pending"], ["pending_2", "pending"]]);
+    const query = findMany.mock.calls[0]![0];
+    expect(query).not.toHaveProperty("take");
+    expect(query).not.toHaveProperty("include");
+    expect(query.select).not.toHaveProperty("toolSessions");
+    expect(query.select).not.toHaveProperty("workflowInstance");
+    expect(query.select).not.toHaveProperty("assignee");
+    await hydrateWorkbenchInboxTasks({ ...input, taskIds: ["pending_1", "blocked"] });
+    expect(findMany.mock.calls[1]![0].where).toMatchObject({ id: { in: ["pending_1", "blocked"] }, archivedAt: null });
+    expect(findMany.mock.calls[1]![0]).toHaveProperty("include");
+    findMany.mockClear();
+    expect(await hydrateWorkbenchInboxTasks({ ...input, taskIds: [] })).toEqual([]);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it("历史状态消息限定任务和工作流，跳过空消息，现代synthetic不查询", async () => {
+    const findFirst = vi.fn().mockResolvedValue({ message: "窗口之外的阻塞原因" });
+    const input = { workflowId: "workflow_1", taskId: "task_1", db: { taskEvent: { findFirst } } };
+    expect(await getLatestWorkbenchTaskStatusMessage(input)).toBe("窗口之外的阻塞原因");
+    expect(findFirst).toHaveBeenCalledWith({ where: { workflowInstanceId: "workflow_1", taskId: "task_1", type: { in: ["task_blocked", "task_follow_up_created", "task_interrupted"] }, message: { not: null, notIn: [""] } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { message: true } });
+    findFirst.mockClear();
+    expect(await getLatestWorkbenchTaskStatusMessage({ ...input, workflowId: "project:project_1" })).toBeNull();
+    expect(findFirst).not.toHaveBeenCalled();
+  });
+});
+
 describe("listWorkbenchInboxTasks", () => {
-  it("omits standalone user tasks from the legacy Workflow inbox", async () => {
+  it("includes modern Tasks that have no legacy Workflow link", async () => {
     const result = await listWorkbenchInboxTasks({
       db: {
         task: {
@@ -330,6 +365,36 @@ describe("listWorkbenchInboxTasks", () => {
               updatedAt: new Date("2026-07-28T04:00:00.000Z"),
               workflowInstance: null,
               project: null,
+              toolSessions: [],
+              assignee: {
+                id: "user_owner",
+                name: "Owner",
+                email: null,
+                status: "active",
+                lastSeenAt: null,
+              },
+            },
+            {
+              id: "task_modern",
+              workflowInstanceId: null,
+              projectId: "project_1",
+              stepTemplateId: null,
+              statusCategory: "in_progress",
+              title: "Modern task",
+              status: "active",
+              queuePosition: 0,
+              createdAt: new Date("2026-07-28T05:00:00.000Z"),
+              updatedAt: new Date("2026-07-28T05:00:00.000Z"),
+              workflowInstance: null,
+              project: {
+                id: "project_1",
+                ownerType: "personal",
+                company: null,
+                name: "HumanThread",
+                description: null,
+                localPath: null,
+                defaultCommand: null,
+              },
               toolSessions: [],
               assignee: {
                 id: "user_owner",
@@ -385,8 +450,60 @@ describe("listWorkbenchInboxTasks", () => {
       userId: "user_owner",
     });
 
+    // Modern Tasks have no workflowInstanceId; the home inbox still shows them
+    // and synthesizes the Workflow projection from the Project.
+    // Tasks without a Project stay out: the home inbox renders Project context.
+    expect(result.map((task) => task.task.id)).toEqual(["task_modern", "task_legacy"]);
+    expect(result[0]).toMatchObject({
+      task: { status: "active" },
+      workflow: { id: "project:project_1" },
+      project: { id: "project_1" },
+    });
+  });
+
+  it("maps modern status categories onto inbox statuses and keeps unassigned work", async () => {
+    const findMany = vi.fn().mockResolvedValue([
+      {
+        id: "task_review",
+        statusCategory: "in_review",
+        status: "verifying",
+        title: "等待验收",
+        queuePosition: 0,
+        createdAt: new Date("2026-07-28T04:00:00.000Z"),
+        updatedAt: new Date("2026-07-28T04:00:00.000Z"),
+        project: {
+          id: "project_1",
+          ownerType: "company",
+          company: { name: "Gelsang" },
+          name: "humanthread",
+          description: null,
+          localPath: null,
+          defaultCommand: null,
+        },
+        toolSessions: [],
+        assignee: null,
+      },
+    ]);
+
+    const result = await listWorkbenchInboxTasks({
+      db: { task: { findMany } },
+      teamId: "team_1",
+      userId: "user_owner",
+    });
+
     expect(result).toHaveLength(1);
-    expect(result[0]?.task.id).toBe("task_legacy");
+    expect(result[0]).toMatchObject({
+      task: { status: "verifying" },
+      assignee: { id: "unassigned", name: "未指派" },
+    });
+    const query = findMany.mock.calls[0]?.[0] as { where: Record<string, unknown> };
+    expect(query.where.statusCategory).toEqual({ in: ["todo", "in_progress", "in_review"] });
+    expect(query.where.OR).toEqual([
+      { assigneeUserId: "user_owner" },
+      { createdById: "user_owner" },
+      { assigneeUserId: null },
+    ]);
+    expect(query.where.project).toBeTruthy();
   });
 
   it("excludes archived tasks from the home inbox query", async () => {
@@ -450,8 +567,8 @@ describe("getTeamOverview", () => {
       {
         id: "user_owner",
         teamId: "team_1",
-        name: "alice",
-        email: "alice@example.com",
+        name: "caoty",
+        email: "caoty@luckydcms.com",
         status: "active",
         lastSeenAt: new Date("2026-05-18T12:09:00.000Z"),
         createdAt: new Date("2026-05-18T11:00:00.000Z"),
@@ -512,13 +629,13 @@ describe("getTeamOverview", () => {
           id: "project_1",
           name: "HumanThread",
           description: "HumanThread 主项目",
-          localPath: "/Users/alice/IdeaProjects/humanThread",
+          localPath: "/Users/caoty/IdeaProjects/humanThread",
           defaultCommand: "codex",
         },
         assignee: {
           id: "user_owner",
-          name: "alice",
-          email: "alice@example.com",
+          name: "caoty",
+          email: "caoty@luckydcms.com",
           status: "active",
           lastSeenAt: new Date("2026-05-18T12:09:00.000Z"),
         },
@@ -561,8 +678,8 @@ describe("getTeamOverview", () => {
         },
         assignee: {
           id: "user_owner",
-          name: "alice",
-          email: "alice@example.com",
+          name: "caoty",
+          email: "caoty@luckydcms.com",
           status: "active",
           lastSeenAt: new Date("2026-05-18T12:09:00.000Z"),
         },
@@ -600,7 +717,7 @@ describe("getTeamOverview", () => {
           id: "project_1",
           name: "HumanThread",
           description: "HumanThread 主项目",
-          localPath: "/Users/alice/IdeaProjects/humanThread",
+          localPath: "/Users/caoty/IdeaProjects/humanThread",
           defaultCommand: "codex",
         },
         assignee: {
@@ -644,7 +761,7 @@ describe("getTeamOverview", () => {
           id: "project_1",
           name: "HumanThread",
           description: "HumanThread 主项目",
-          localPath: "/Users/alice/IdeaProjects/humanThread",
+          localPath: "/Users/caoty/IdeaProjects/humanThread",
           defaultCommand: "codex",
         },
         assignee: {
@@ -797,6 +914,23 @@ describe("getTeamOverview", () => {
 });
 
 describe("getWorkflowTimeline", () => {
+  it("只有显式限量才取最新事件，并恢复时间正序；默认通知仍读全量", async () => {
+    const event = (id: string) => ({ id, taskId: "task_1", workflowInstanceId: "workflow_1", type: "task_blocked", actorType: "user", actorUserId: null, message: null, payload: {}, createdAt: new Date(), task: { id: "task_1", stepTemplateId: "step_1", workflowInstanceId: "workflow_1", executorType: "human", assigneeUserId: "user_1", title: "旧任务", status: "blocked" } });
+    const findMany = vi.fn().mockResolvedValue([event("event_2"), event("event_1")]);
+    const db = { workflowInstance: { findUnique: vi.fn().mockResolvedValue({ id: "workflow_1" }) }, taskEvent: { findMany } };
+    const result = await getWorkflowTimeline({ db, workflowId: "workflow_1", limit: 2 });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 2, orderBy: [{ createdAt: "desc" }, { id: "desc" }] }));
+    expect(result.events.map((item) => item.id)).toEqual(["event_1", "event_2"]);
+    await getWorkflowTimeline({ db, workflowId: "workflow_1" });
+    expect(findMany.mock.calls[1]![0]).not.toHaveProperty("take");
+    expect(findMany.mock.calls[1]![0].orderBy).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
+  });
+
+  it("拒绝非法显式限量，不将其静默变成截断", async () => {
+    for (const limit of [0, -1, 1.5, NaN, 201]) {
+      await expect(getWorkflowTimeline({ workflowId: "workflow_1", limit })).rejects.toThrow("limit");
+    }
+  });
   it("returns the workflow base info and chronological event timeline", async () => {
     const workflowFindUnique = vi.fn().mockResolvedValue({
       id: "workflow_1",

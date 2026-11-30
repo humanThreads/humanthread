@@ -12,7 +12,7 @@ describe("Reports page", () => {
 
   it("defaults report ranges to 30 days", () => {
     expect(normalizeDeliveryHealthRange(undefined)).toBe("30d");
-    expect(normalizeDeliveryHealthRange("7d")).toBe("7d");
+    expect(normalizeDeliveryHealthRange("quarter")).toBe("quarter");
   });
 
   it("does not source reports from dashboard collections", () => {

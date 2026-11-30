@@ -11,7 +11,7 @@ vi.mock("../../lib/workbench/workbench-route-auth", () => ({
         userId: "user_owner",
         teamId: "team_1",
       },
-      loginEmail: "alice@example.com",
+      loginEmail: "caoty@luckydcms.com",
     },
     cookieStore: {
       get: vi.fn().mockReturnValue(undefined),
@@ -86,16 +86,6 @@ vi.mock("../../lib/workbench/workbench-documents", () => ({
   ]),
 }));
 
-vi.mock("../components/workbench-notification-link", () => ({
-  WorkbenchNotificationLink: ({
-    initialUnreadCount,
-  }: {
-    initialUnreadCount?: number;
-  }) =>
-    createElement("span", {
-      "data-notification-count": initialUnreadCount ?? 0,
-    }),
-}));
 
 import SearchPage from "./page";
 

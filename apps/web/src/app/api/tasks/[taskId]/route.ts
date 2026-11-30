@@ -1,3 +1,4 @@
+import { withDatabaseRoute } from "@humanthread/db";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { taskCommandMetadataSchema, taskApiErrorResponse } from "../../../../lib/tasks/task-api";
@@ -11,15 +12,17 @@ const updateTaskSchema = taskCommandMetadataSchema.extend({
 });
 
 export async function GET(request: Request, context: { params: Promise<{ taskId: string }> }) {
-  try {
-    const actor = await resolveWorkbenchApiActor(request);
-    const { taskId } = await context.params;
-    const detail = await getTaskDetailView({ userId: actor.userId, taskId });
-    if (!detail) return NextResponse.json({ ok: false, code: "task_not_found", error: "Task not found" }, { status: 404 });
-    return NextResponse.json({ ok: true, detail });
-  } catch (error) {
-    return taskApiErrorResponse(error);
-  }
+  return withDatabaseRoute("GET /api/tasks/[taskId]", async () => {
+    try {
+      const actor = await resolveWorkbenchApiActor(request);
+      const { taskId } = await context.params;
+      const detail = await getTaskDetailView({ userId: actor.userId, taskId });
+      if (!detail) return NextResponse.json({ ok: false, code: "task_not_found", error: "Task not found" }, { status: 404 });
+      return NextResponse.json({ ok: true, detail });
+    } catch (error) {
+      return taskApiErrorResponse(error);
+    }
+  });
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ taskId: string }> }) {

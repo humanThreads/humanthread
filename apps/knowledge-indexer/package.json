@@ -1,12 +1,14 @@
 {
   "name": "@humanthread/knowledge-indexer-service",
-  "version": "0.1.2",
+  "version": "0.1.7",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json && node ../../scripts/fix-node-esm-specifiers.mjs dist",
     "lint": "tsc -p tsconfig.json --noEmit",
+    "pretest": "pnpm --filter @humanthread/db build && pnpm --filter @humanthread/knowledge-indexer build",
+    "pretypecheck": "pnpm --filter @humanthread/db build && pnpm --filter @humanthread/knowledge-indexer build",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js"

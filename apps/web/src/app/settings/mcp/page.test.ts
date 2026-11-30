@@ -5,8 +5,8 @@ vi.mock("../../../lib/workbench/workbench-route-auth", () => ({
   requireWorkbenchSession: vi.fn().mockResolvedValue({
     session: {
       context: { userId: "user_1", teamId: "team_1" },
-      loginEmail: "alice@example.com",
-      account: { name: "Alice", email: "alice@example.com", status: "active", avatarUrl: null, avatarUpdatedAt: null, isSiteAdmin: false },
+      loginEmail: "caoty@example.com",
+      account: { name: "Caoty", email: "caoty@example.com", status: "active", avatarUrl: null, avatarUpdatedAt: null, isSiteAdmin: false },
     },
   }),
 }));
@@ -19,7 +19,7 @@ vi.mock("../../../lib/workbench/workbench-settings", () => ({
 
 vi.mock("../../../lib/workbench/workbench-settings-context", () => ({
   getWorkbenchSettingsContext: vi.fn().mockResolvedValue({
-    user: { id: "user_1", name: "Alice", email: "alice@example.com", avatarUrl: null, status: "active" },
+    user: { id: "user_1", name: "Caoty", email: "caoty@example.com", avatarUrl: null, status: "active" },
     companies: [],
     isSiteAdmin: false,
   }),
@@ -53,15 +53,14 @@ describe("MCP settings page", () => {
 
   it("keeps MCP config snippet lines stable", () => {
     expect(MCP_CONFIG_SNIPPET_LINES).toEqual([
-      "server: humanthread",
-      "transport: http",
-      "auth: bearer",
+      "[mcp_servers.humanthread]",
+      'bearer_token_env_var = "HUMANTHREAD_MCP_TOKEN"',
     ]);
   });
 
   it("keeps the MCP URL outside the static snippet lines", () => {
     expect(MCP_CONFIG_SNIPPET_LINES).not.toContain(
-      "url: http://localhost:3000/api/mcp",
+      "url: https://internal.example.com/api/mcp",
     );
   });
 
@@ -71,5 +70,17 @@ describe("MCP settings page", () => {
     expect(markup).toContain("归当前个人账号所有");
     expect(markup).toContain("Codex");
     expect(markup).not.toContain("项目工作台");
+  });
+
+  it("shows a directly usable Streamable HTTP Codex configuration", async () => {
+    const markup = renderToStaticMarkup(await McpSettingsPage());
+
+    expect(markup).toContain("[mcp_servers.humanthread]");
+    expect(markup).toContain('url = &quot;https://ht.example.com/api/mcp&quot;');
+    expect(markup).toContain('bearer_token_env_var = &quot;HUMANTHREAD_MCP_TOKEN&quot;');
+    expect(markup).toContain("Streamable HTTP");
+    expect(markup).toContain("Token 不会写入配置");
+    expect(markup).not.toContain("transport: http");
+    expect(markup).not.toContain("auth: bearer");
   });
 });

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LiveSessionTerminal } from "./live-session-terminal";
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -105,6 +106,83 @@ describe("Web live session terminal", () => {
     expect(screen.getAllByText("历史").length).toBeGreaterThan(0);
   });
 
+  it("stops reconnecting a finished history session", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      ok: true,
+      result: { ticket: { token: "lst1.payload.signature" } },
+    })));
+    const sockets: OpenSocket[] = [];
+    class OpenSocket {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+      constructor() {
+        sockets.push(this);
+        queueMicrotask(() => this.onopen?.());
+      }
+    }
+    vi.stubGlobal("WebSocket", OpenSocket as never);
+    Object.assign(globalThis.WebSocket, { OPEN: 1 });
+    const fetchMock = vi.mocked(fetch);
+
+    render(<LiveSessionTerminal session={{ ...session, status: "running", history: true }} relayBaseUrl="wss://relay.example" />);
+    await screen.findByRole("button", { name: "历史日志" });
+    const requestsBeforeClose = fetchMock.mock.calls.length;
+
+    sockets[0]!.onclose?.();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    // Reconnecting a finished session only repeats ticket issuance and terminal
+    // setup forever; the journal has already been replayed.
+    expect(fetchMock.mock.calls.length).toBe(requestsBeforeClose);
+    // The client keeps the history label while the Relay status row switches to
+    // a bounded closed state; asserting the socket count above is the key guard.
+    expect(sockets[0]!.close).not.toHaveBeenCalled();
+  });
+
+  it("requests the durable journal when the bounded relay replay starts late", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      ok: true,
+      result: { ticket: { token: "lst1.payload.signature" } },
+    })));
+    const sent: string[] = [];
+    class OpenSocket {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      send = vi.fn((payload: string) => { sent.push(payload); });
+      close = vi.fn();
+      constructor() {
+        queueMicrotask(() => {
+          this.onopen?.();
+          this.onmessage?.({
+            data: JSON.stringify({
+              type: "server.hello",
+              targetOnline: false,
+              sequences: { first: 21, last: 40 },
+            }),
+          });
+        });
+      }
+    }
+    vi.stubGlobal("WebSocket", OpenSocket as never);
+    Object.assign(globalThis.WebSocket, { OPEN: 1 });
+
+    render(<LiveSessionTerminal session={{ ...session, status: "running", history: true }} relayBaseUrl="wss://relay.example" />);
+
+    await vi.waitFor(() => {
+      expect(sent).toContain(JSON.stringify({ type: "control.replay", afterSequence: 0 }));
+    });
+  });
+
   it("enables control when the relay reports an online execution target", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
       ok: true,
@@ -166,5 +244,46 @@ describe("Web live session terminal", () => {
     await vi.waitFor(() => {
       expect(sent).toContain(JSON.stringify({ type: "control.claim" }));
     });
+  });
+
+  it("clears a previous relay error after reconnecting", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      ok: true,
+      result: { ticket: { token: "lst1.payload.signature" } },
+    })));
+    const sockets: Array<{
+      readyState: number;
+      onopen: (() => void) | null;
+      onclose: (() => void) | null;
+      onerror: (() => void) | null;
+      onmessage: ((event: { data: string }) => void) | null;
+      send: ReturnType<typeof vi.fn>;
+      close: ReturnType<typeof vi.fn>;
+    }> = [];
+    class OpenSocket {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+      constructor() {
+        sockets.push(this);
+        queueMicrotask(() => this.onopen?.());
+      }
+    }
+    vi.stubGlobal("WebSocket", OpenSocket as never);
+    Object.assign(globalThis.WebSocket, { OPEN: 1 });
+
+    render(<LiveSessionTerminal session={session} relayBaseUrl="wss://relay.example" />);
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "server.error", error: "租约冲突" }) });
+    expect((await screen.findByRole("alert")).textContent).toContain("租约冲突");
+
+    sockets[0]!.onclose?.();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_100)); });
+    expect(screen.queryByText("租约冲突")).toBeNull();
   });
 });

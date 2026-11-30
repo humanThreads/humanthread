@@ -1,12 +1,12 @@
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
-import { createCodexAppServerClient } from "./app-server-client";
+import { createCodexAppServerClient, enableThreadMemory } from "./app-server-client";
 
 function fakeChild() {
   const stdout = new PassThrough();
@@ -16,7 +16,7 @@ function fakeChild() {
     stdin,
     stdout,
     stderr: new PassThrough(),
-    kill: vi.fn(),
+    kill: vi.fn(() => { queueMicrotask(() => child.emit("exit", 0, "SIGTERM")); return true; }),
   });
   const messages: Array<Record<string, unknown>> = [];
   stdin.on("data", (chunk: Buffer) => {
@@ -30,6 +30,130 @@ function fakeChild() {
 }
 
 describe("Codex app-server Worker client", () => {
+  it("SQLite 准备后配置写入失败仍释放记忆锁", async () => {
+    const home = await mkdtemp(join(tmpdir(), "ht-client-config-fail-"));
+    const client = createCodexAppServerClient({ localSqlite: true });
+    try {
+      await mkdir(join(home, "config.toml"));
+      await expect(client.start({ cwd: home, codexHome: home, endpoint: "https://example.com/v1", apiKey: "secret", model: "test", reasoningEffort: "high" })).rejects.toBeDefined();
+      await client.stop();
+      const { prepareCodexSqliteState } = await import("./codex-sqlite-state");
+      const state = await prepareCodexSqliteState(home); await state.close();
+    } finally { await rm(home, { recursive: true, force: true }); }
+  });
+
+  it("程序不存在时启动与清理及时结束且释放记忆锁", async () => {
+    const home = await mkdtemp(join(tmpdir(), "ht-client-no-executable-"));
+    const client = createCodexAppServerClient({ localSqlite: true, transport: "websocket" });
+    try {
+      await expect(client.start({ cwd: home, codexHome: home, executable: join(home, "missing"), endpoint: "https://example.com/v1", apiKey: "secret", model: "test", reasoningEffort: "high" })).rejects.toMatchObject({ code: "provider_transport_error" });
+      await client.stop();
+      const { prepareCodexSqliteState } = await import("./codex-sqlite-state");
+      const state = await prepareCodexSqliteState(home); await state.close();
+    } finally { await rm(home, { recursive: true, force: true }); }
+  });
+
+  it("WebSocket 端点跨 stderr 分片仍能识别", async () => {
+    vi.useFakeTimers(); const child = fakeChild(); const socket = Object.assign(new EventEmitter(), { readyState: 0, send: vi.fn(), close: vi.fn() });
+    const client = createCodexAppServerClient({ transport: "websocket", spawn: vi.fn().mockReturnValue(child), createDirectory: vi.fn().mockResolvedValue(undefined), connect: (url) => { expect(url).toBe("ws://127.0.0.1:1234"); socket.emit("connected"); return socket; } });
+    let connected = false; socket.on("connected", () => { connected = true; });
+    try {
+      const result = client.start({ cwd: "/task", codexHome: "/codex", endpoint: "https://example.com/v1", apiKey: "secret", model: "test", reasoningEffort: "high" }).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(1); child.stderr.write("listening "); child.stderr.write("on: ws://127.0.0.1:1234\n");
+      await vi.advanceTimersByTimeAsync(20); expect(connected).toBe(true); child.emit("exit", 1, null);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(await result).toMatchObject({ code: "provider_transport_error" });
+    } finally { await client.stop(); vi.useRealTimers(); }
+  });
+
+  it("WebSocket 已输出端点但连接前退出时立即失败", async () => {
+    vi.useFakeTimers(); const child = fakeChild(); const socket = Object.assign(new EventEmitter(), { readyState: 0, send: vi.fn(), close: vi.fn() });
+    const client = createCodexAppServerClient({ transport: "websocket", spawn: vi.fn().mockReturnValue(child), createDirectory: vi.fn().mockResolvedValue(undefined), connect: vi.fn().mockReturnValue(socket) });
+    try {
+      const result = client.start({ cwd: "/task", codexHome: "/codex", endpoint: "https://example.com/v1", apiKey: "secret", model: "test", reasoningEffort: "high" }).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(1); child.stderr.write("listening on: ws://127.0.0.1:1234\n");
+      await vi.advanceTimersByTimeAsync(20); child.emit("exit", 1, null);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(await result).toMatchObject({ code: "provider_transport_error" });
+    } finally { await client.stop(); vi.useRealTimers(); }
+  });
+
+  it("WebSocket 启动进程退出时立即报告状态故障，不等待超时或泄露 stderr", async () => {
+    vi.useFakeTimers();
+    const child = fakeChild();
+    const client = createCodexAppServerClient({ transport: "websocket", spawn: vi.fn().mockReturnValue(child), createDirectory: vi.fn().mockResolvedValue(undefined) });
+    try {
+      const result = client.start({ cwd: "/task", codexHome: "/codex", endpoint: "https://example.com/v1", apiKey: "secret", model: "test", reasoningEffort: "high" }).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(1);
+      child.stderr.write("Error: failed to initialize sqlite state runtime secret\n");
+      child.emit("exit", 1, null);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(await result).toMatchObject({ code: "provider_state_unavailable" });
+      expect(String(await result)).not.toContain("secret");
+    } finally { await client.stop(); vi.useRealTimers(); }
+  });
+
+  it("生产客户端让 SQLite 写到本地并在停止后保存续跑快照", async () => {
+    const home = await mkdtemp(join(tmpdir(), "ht-client-local-state-"));
+    const child = fakeChild(); let sqliteHome = "";
+    const client = createCodexAppServerClient({ localSqlite: true, spawn: vi.fn().mockImplementation((_command, args, options) => {
+      sqliteHome = options.env.CODEX_SQLITE_HOME!;
+      expect(sqliteHome).toBeTruthy(); expect(sqliteHome.startsWith(home)).toBe(false);
+      expect(args).toContain(`sqlite_home=${JSON.stringify(sqliteHome)}`);
+      return child;
+    }) });
+    try {
+      await client.start({ cwd: home, codexHome: home, endpoint: "https://example.com/v1", apiKey: "test", model: "test", reasoningEffort: "high" });
+      const sqliteModule = "node:sqlite"; const { DatabaseSync } = await import(sqliteModule);
+      const db = new DatabaseSync(join(sqliteHome, "memories_1.sqlite")); db.exec("CREATE TABLE memories(value TEXT); INSERT INTO memories VALUES ('保留记忆')"); db.close();
+      await client.stop();
+      expect(existsSync(sqliteHome)).toBe(false);
+      expect(existsSync(join(home, "sqlite-snapshots"))).toBe(true);
+    } finally { await client.stop(); await rm(home, { recursive: true, force: true }); }
+  });
+
+  it("app-server自行退出时终止真实工具子进程组", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ht-provider-exit-"));
+    const executable = join(root, "provider"); const marker = join(root, "tool-output");
+    const tool = `require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'x'); setInterval(() => require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'x'), 10);`;
+    const source = `#!${process.execPath}
+const {createInterface} = require('node:readline');
+const {spawn} = require('node:child_process');
+createInterface({input:process.stdin}).on('line', line => {
+ const m=JSON.parse(line); if(m.id===undefined)return;
+ if(m.method==='turn/start') {
+   const child=spawn(process.execPath,['-e',${JSON.stringify(tool)}],{stdio:'ignore'});
+   setTimeout(()=>{process.stdout.write(JSON.stringify({id:m.id,result:{started:true}})+'\\n'); setTimeout(()=>process.exit(0),30);},80);
+ } else process.stdout.write(JSON.stringify({id:m.id,result:{}})+'\\n');
+});
+`;
+    const client = createCodexAppServerClient({ createDirectory: vi.fn().mockResolvedValue(undefined) });
+    try {
+      await writeFile(executable, source); await chmod(executable, 0o700);
+      await client.start({ cwd: root, codexHome: root, executable, endpoint: "https://example.com/v1", apiKey: "test", model: "test", reasoningEffort: "high" });
+      await client.request("turn/start", {});
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await client.stop();
+      const before = await readFile(marker, "utf8");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(await readFile(marker, "utf8")).toBe(before);
+    } finally { await client.stop(); await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("stop等待真实进程退出后才完成", async () => {
+    const child = fakeChild();
+    child.kill.mockImplementation(() => true);
+    const client = createCodexAppServerClient({ spawn: vi.fn().mockReturnValue(child), createDirectory: vi.fn().mockResolvedValue(undefined) });
+    await client.start({ cwd: "/task", codexHome: "/codex", endpoint: "https://example.com/v1", apiKey: "test", model: "test", reasoningEffort: "high" });
+    let stopped = false;
+    const stopping = client.stop().then(() => { stopped = true; });
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    child.emit("exit", 0, "SIGTERM");
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+
   it("advertises the experimental capability required by the attachable TUI PTY", async () => {
     const child = fakeChild();
     const client = createCodexAppServerClient({
@@ -50,6 +174,44 @@ describe("Codex app-server Worker client", () => {
       method: "initialize",
       params: { capabilities: { experimentalApi: true, requestAttestation: false } },
     });
+  });
+
+  it("keeps task memory inside the task Codex home", async () => {
+    const parentDirectory = await mkdtemp(join(tmpdir(), "humanthread-codex-memory-"));
+    const codexHome = join(parentDirectory, "task-codex-home");
+    const child = fakeChild();
+    const client = createCodexAppServerClient({
+      spawn: vi.fn().mockReturnValue(child),
+      ambientEnvironment: { PATH: "/usr/bin" },
+    });
+
+    await client.start({
+      cwd: "/workspace/task",
+      codexHome,
+      endpoint: "https://configured.example.com/v1",
+      apiKey: "configured-key",
+      model: "configured-model",
+      reasoningEffort: "high",
+      checklistMcp: { url: "https://platform.example.com/checklist", headers: { "x-worker-pool-session": "session" } },
+    });
+
+    // 探针（codex-cli 0.162.1 app-server）结论：memory 根就是 CODEX_HOME 本身，
+    // 落盘为 CODEX_HOME/memories_1.sqlite；features.memories 是唯一的开关键位。
+    const config = await readFile(join(codexHome, "config.toml"), "utf8");
+    expect(config).toContain("[features]");
+    expect(config).toContain("memories = true");
+    await rm(parentDirectory, { recursive: true, force: true });
+  });
+
+  it("enables memory for the started thread and fails closed when it is unavailable", async () => {
+    const request = vi.fn().mockResolvedValue({});
+    await expect(enableThreadMemory({ request, threadId: "thread_1" })).resolves.toBeUndefined();
+    expect(request).toHaveBeenCalledWith("thread/memoryMode/set", { threadId: "thread_1", mode: "enabled" });
+
+    // memory 不可用时不能静默继续：继承上下文的承诺会落空。
+    const failing = vi.fn().mockRejectedValue(new Error("thread/memoryMode/set requires experimentalApi capability"));
+    await expect(enableThreadMemory({ request: failing, threadId: "thread_1" }))
+      .rejects.toMatchObject({ code: "provider_memory_unavailable" });
   });
 
   it("creates a private task Codex home before spawning app-server", async () => {
@@ -111,6 +273,7 @@ describe("Codex app-server Worker client", () => {
       "--config", "check_for_update_on_startup=false",
       "--config", 'model_reasoning_summary="none"',
       "--config", 'model_providers.humanthread_linux_worker.env_http_headers={ "x-opencode-session" = "HT_OPENCODE_SESSION" }',
+      "--config", "features.memories=true",
     ], expect.objectContaining({
       cwd: "/workspace/task",
       env: expect.objectContaining({
@@ -154,6 +317,9 @@ describe("Codex app-server Worker client", () => {
       expect(config).toContain("[mcp_servers.humanthread_checklist]");
       expect(config).toContain('url = "https://platform.example.com/api/worker-pools/assignments/agent_run_1/checklist-mcp"');
       expect(config).toContain('"x-worker-pool-session" = "htwps_session"');
+      // The page wait may legitimately block for minutes; the client must not
+      // abort the tool call before the worker's own bounded wait returns.
+      expect(config).toContain("tool_timeout_sec = 900");
       expect(config).not.toContain("configured-key");
     } finally {
       await rm(parentDirectory, { recursive: true, force: true });
@@ -279,6 +445,7 @@ describe("Codex app-server Worker client", () => {
         child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} })}\n`);
         return;
       }
+      if (message.id === undefined) return;
       child.stdout.write(`${JSON.stringify({
         jsonrpc: "2.0",
         id: message.id,
@@ -448,6 +615,78 @@ describe("Codex app-server Worker client", () => {
         default_reasoning_summary: "none",
       });
       expect(await readFile(join(codexHome, "config.toml"), "utf8")).toContain(`model_catalog_json = ${JSON.stringify(catalogPath)}`);
+    } finally {
+      await rm(parentDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it("merges project MCP servers with the leased checklist server without leaking secrets", async () => {
+    const parentDirectory = await mkdtemp(join(tmpdir(), "humanthread-codex-project-mcp-"));
+    const codexHome = join(parentDirectory, "task-codex-home");
+    const child = fakeChild();
+    const spawn = vi.fn().mockReturnValue(child);
+    const client = createCodexAppServerClient({ spawn, ambientEnvironment: { PATH: "/usr/bin" } });
+
+    try {
+      await client.start({
+        cwd: "/workspace/task",
+        codexHome,
+        endpoint: "https://configured.example.com/v1",
+        apiKey: "configured-key",
+        model: "configured-model",
+        reasoningEffort: "high",
+        checklistMcp: { url: "https://platform.example.com/checklist", headers: { "x-worker-pool-session": "session" } },
+        projectMcpServers: [
+          {
+            id: "a".repeat(32),
+            name: "lens",
+            transport: "streamable_http",
+            url: "http://lens.internal/mcp?tenant=acme",
+            startupTimeoutSec: 30,
+            toolTimeoutSec: 300,
+            enabledTools: ["search"],
+            disabledTools: ["delete"],
+            authMode: "bearer",
+            bearerTokenEnvVar: "HT_MCP_LENS_TOKEN",
+            headerEnvVars: { "X-Tenant": "HT_MCP_LENS_TENANT" },
+          },
+          {
+            id: "b".repeat(32),
+            name: "local-tools",
+            transport: "stdio",
+            command: "/usr/local/bin/lens-mcp",
+            args: ["--stdio"],
+            envRefs: ["HT_MCP_LOCAL_TOKEN"],
+            startupTimeoutSec: 30,
+            toolTimeoutSec: 300,
+            enabledTools: [],
+            disabledTools: [],
+          },
+        ],
+        runtimeEnvironment: {
+          HT_MCP_LENS_TOKEN: "secret-value",
+          HT_MCP_LENS_TENANT: "tenant-value",
+          HT_MCP_LOCAL_TOKEN: "local-secret",
+        },
+      });
+
+      const config = await readFile(join(codexHome, "config.toml"), "utf8");
+      expect(config).toContain("[mcp_servers.humanthread_checklist]");
+      expect(config).toContain("tool_timeout_sec = 900");
+      expect(config).toContain("[mcp_servers.lens]");
+      expect(config).toContain('url = "http://lens.internal/mcp?tenant=acme"');
+      expect(config).toContain('bearer_token_env_var = "HT_MCP_LENS_TOKEN"');
+      expect(config).toContain('"X-Tenant" = "HT_MCP_LENS_TENANT"');
+      expect(config).toContain('enabled_tools = ["search"]');
+      expect(config).toContain('disabled_tools = ["delete"]');
+      expect(config).toContain("[mcp_servers.local-tools]");
+      expect(config).toContain('env_vars = ["HT_MCP_LOCAL_TOKEN"]');
+      expect(config).not.toContain("secret-value");
+      expect(config).not.toContain("tenant-value");
+      expect(config).not.toContain("local-secret");
+      const environment = spawn.mock.calls[0]?.[2]?.env as Record<string, string>;
+      expect(environment.HT_MCP_LENS_TOKEN).toBe("secret-value");
+      expect(environment.HT_MCP_LOCAL_TOKEN).toBe("local-secret");
     } finally {
       await rm(parentDirectory, { recursive: true, force: true });
     }

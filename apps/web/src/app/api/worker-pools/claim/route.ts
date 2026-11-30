@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { authenticateWorkerPoolSession, claimWorkerValidationChallenge, prisma } from "@humanthread/db";
+import { authenticateWorkerPoolSession, claimWorkerValidationChallenge, prisma, resolveProjectEnvironmentSecrets } from "@humanthread/db";
 import { claimLinuxWorkerAssignmentWithPrisma } from "@/lib/orchestration/worker-commands";
 import { getWorkbenchSiteSettings } from "@/lib/workbench/workbench-site-settings";
 import {
@@ -9,7 +9,7 @@ import {
 } from "@/lib/live-session/live-session-dispatch";
 import { ensureLoopAttemptLiveSessionWithPrisma } from "@/lib/live-session/live-session-store";
 import { resolveDirectWorkerRuntime } from "@/lib/live-session/direct-worker-runtime";
-import { resolveWorkerModelSiteSecret } from "@humanthread/db";
+import { gatewayProjectDigest, resolveWorkerModelSiteSecret } from "@humanthread/db";
 
 const claimSchema = z.object({
   poolId: z.string().regex(/^[a-f0-9]{32}$/u),
@@ -53,15 +53,26 @@ export async function POST(request: Request): Promise<Response> {
       poolId: session.workerPoolId,
       sessionId: session.sessionId,
       instanceId: session.instanceId,
+      processEpoch: session.processEpoch ?? "",
       ownerType: session.ownerType,
       ownerUserId: session.ownerUserId,
       companyId: session.companyId,
       capabilities: session.capabilities,
+      health: session.health,
+      assetKinds: assetKindsOf(session.capabilities),
+      secretScopes: secretScopesOf(session.capabilities),
+      ...(session.resources === null || session.resources === undefined
+        ? {}
+        : { resources: session.resources }),
+      networkPolicies: session.networkPolicies,
       requestedConcurrency: session.requestedConcurrency,
       runtime: session.runtime,
       maxConcurrentRuns: session.maxConcurrentRuns,
       resourceLimits: resourceLimits(session.configuration),
       acceptAssignments: body.acceptAssignments,
+      // Legacy Pool claims only ever serve projects without an active gateway
+      // binding; gateway-bound projects must use the signed gateway channel.
+      executionGatewayMode: false,
       now,
       leaseDurationMs: LEASE_DURATION_MS,
     });
@@ -220,6 +231,20 @@ export async function POST(request: Request): Promise<Response> {
   }
 }
 
+function assetKindsOf(capabilities: Record<string, unknown>): Array<"text" | "image" | "video" | "node"> {
+  const raw = capabilities.assetKinds;
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((value): value is "text" | "image" | "video" | "node" => (
+    value === "text" || value === "image" || value === "video" || value === "node"
+  )))].sort();
+}
+
+function secretScopesOf(capabilities: Record<string, unknown>): Array<"project" | "company"> {
+  const raw = capabilities.secretScopes;
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((value): value is "project" | "company" => value === "project" || value === "company"))].sort();
+}
+
 /**
  * Automatically binds one observation session to the claimed Loop attempt.
  * Session creation is best effort: the business assignment must still succeed
@@ -290,11 +315,23 @@ async function directWorkerRuntime(session: {
         ? { companyId: session.companyId }
         : { ownerUserId: session.ownerUserId }),
     },
-    select: { id: true },
+    select: { id: true, mcpConfiguration: true },
   });
   if (!project) {
     throw Object.assign(new Error("Project Worker configuration is unavailable"), {
       code: "worker_direct_runtime_missing",
+    });
+  }
+  // U12.2: the plaintext direct path is closed for gateway-bound projects. No
+  // model upstream key, environment value or bootstrap token may be assembled
+  // while the project still has an active execution gateway binding.
+  const gatewayBinding = await prisma.gatewayProjectBinding.findFirst({
+    where: { projectDigest: gatewayProjectDigest(project.id), status: "active" },
+    select: { id: true },
+  });
+  if (gatewayBinding) {
+    throw Object.assign(new Error("项目已迁移到执行网关，旧 Worker 直连路径不再下发模型与环境凭据"), {
+      code: "legacy_worker_path_migration_required",
     });
   }
   // A session-level choice made at creation time wins over the project stage
@@ -325,6 +362,8 @@ async function directWorkerRuntime(session: {
       orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
       select: { workerStageConfigurations: true },
     }),
+    loadProjectMcp: async () => project.mcpConfiguration,
+    resolveProjectEnvironmentSecrets: (runtimeInput) => resolveProjectEnvironmentSecrets(runtimeInput),
     resolveModelSiteSecret: (runtimeInput) => resolveWorkerModelSiteSecret(runtimeInput),
   }, selection);
 }
@@ -332,6 +371,7 @@ async function directWorkerRuntime(session: {
 const liveSessionDispatchSelect = {
   lastTargetHeartbeatAt: true,
   modelSiteId: true,
+  provider: true,
   model: true,
   reasoningEffort: true,
   id: true,

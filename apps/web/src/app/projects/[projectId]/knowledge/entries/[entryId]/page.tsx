@@ -41,19 +41,19 @@ export default async function KnowledgeEntryPage({
       {...getWorkbenchShellLoginProps(session)}
     >
       <div className="mx-auto grid w-full max-w-5xl gap-4">
-        <article className="rounded-lg border border-[#d0d7de] bg-white p-5">
+        <article className="rounded-lg border border-[#ccd5e1] bg-white p-5">
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill tone={entry.status === "published" ? "success" : "default"}>{entry.status}</StatusPill>
-            <span className="text-xs text-[#57606a]">{entry.entryType}</span>
-            {entry.publishedVersion !== null ? <span className="text-xs text-[#57606a]">v{entry.publishedVersion}</span> : null}
+            <span className="text-xs text-[#5d6b83]">{entry.entryType}</span>
+            {entry.publishedVersion !== null ? <span className="text-xs text-[#5d6b83]">v{entry.publishedVersion}</span> : null}
           </div>
-          <h1 className="mt-3 text-xl font-semibold text-[#24292f]">{entry.title}</h1>
-          <p className="mt-2 text-xs font-mono text-[#57606a]">{entry.stableKey}</p>
-          {current ? <div className="mt-4 whitespace-pre-wrap text-sm leading-7 text-[#24292f]">{current.summary}{"\n\n"}{current.bodyMarkdown}</div> : null}
+          <h1 className="mt-3 text-xl font-semibold text-[#17233a]">{entry.title}</h1>
+          <p className="mt-2 text-xs font-mono text-[#5d6b83]">{entry.stableKey}</p>
+          {current ? <div className="mt-4 whitespace-pre-wrap text-sm leading-7 text-[#17233a]">{current.summary}{"\n\n"}{current.bodyMarkdown}</div> : null}
         </article>
-        <section className="rounded-lg border border-[#d0d7de] bg-white p-5">
-          <h2 className="text-sm font-semibold text-[#24292f]">版本历史</h2>
-          <ol className="mt-3 grid gap-2">{versions.map((version) => <li key={version.id} className="flex flex-wrap items-center gap-3 rounded-md border border-[#d0d7de] px-3 py-2 text-xs"><strong className="text-[#24292f]">v{version.version}</strong><span className="mr-auto text-[#57606a]">{version.changeSummary}</span><StatusPill tone={version.status === "published" ? "success" : "default"}>{version.status}</StatusPill></li>)}</ol>
+        <section className="rounded-lg border border-[#ccd5e1] bg-white p-5">
+          <h2 className="text-sm font-semibold text-[#17233a]">版本历史</h2>
+          <ol className="mt-3 grid gap-2">{versions.map((version) => <li key={version.id} className="flex flex-wrap items-center gap-3 rounded-md border border-[#ccd5e1] px-3 py-2 text-xs"><strong className="text-[#17233a]">v{version.version}</strong><span className="mr-auto text-[#5d6b83]">{version.changeSummary}</span><StatusPill tone={version.status === "published" ? "success" : "default"}>{version.status}</StatusPill></li>)}</ol>
         </section>
         <div className="flex flex-wrap gap-2">
           <WorkbenchButton href={`/documents?project=${encodeURIComponent(projectId)}`} size="small">打开项目文档</WorkbenchButton>

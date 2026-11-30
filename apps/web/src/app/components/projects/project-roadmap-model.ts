@@ -44,6 +44,16 @@ export function roadmapStatusTone(status: string): "default" | "success" | "warn
   return "default";
 }
 
+export type RoadmapStatusTone = "default" | "success" | "warning" | "danger" | "blue" | "neutral";
+
+export function roadmapStatusClass(tone: RoadmapStatusTone): string {
+  if (tone === "success") return "dashboard-status--positive";
+  if (tone === "warning") return "dashboard-status--amber";
+  if (tone === "danger") return "dashboard-status--red";
+  if (tone === "blue") return "dashboard-status--blue";
+  return "dashboard-status--neutral";
+}
+
 export function roadmapProgressTone(status: string): "neutral" | "blue" | "warning" | "success" | "danger" {
   if (status === "completed") return "success";
   if (status === "at_risk") return "warning";

@@ -34,6 +34,11 @@ function result(
 }
 
 describe("loop failure decision", () => {
+  it("产物路径解析错误属于技术合同错误，不应请求用户澄清需求或盲目重试", () => {
+    expect(decideLoopFailure({ result: result(failure("stage_artifact_ambiguous")), attemptNo: 1 })).toMatchObject({
+      disposition: "open_intervention", category: "deterministic_execution", reasonCode: "no_feedback_route",
+    });
+  });
   it("uses two retries by default and lets the Loop limit override it", () => {
     expect(effectiveMaxRetries({})).toBe(2);
     expect(effectiveMaxRetries({ loopMaxRetries: 4 })).toBe(4);

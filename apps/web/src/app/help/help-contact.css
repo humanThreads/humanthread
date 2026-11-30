@@ -1,0 +1,89 @@
+/* Hand-written companion to the generated help sheet. Keep it in a separate
+   file so `node scripts/build-help-css.mjs` can regenerate help-center.css
+   from the reviewed sample without dropping these rules. */
+
+.ht-help .help-contact {
+  display: grid;
+  grid-template-columns: minmax(0, 208px) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: stretch;
+  margin-top: var(--space-3);
+}
+
+.ht-help .help-contact__channel {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius-md);
+  padding: var(--space-3);
+  background: rgba(255, 255, 255, 0.44);
+}
+
+.ht-help .help-contact__channel img {
+  display: block;
+  width: 100%;
+  max-width: 184px;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius-sm);
+  background: #ffffff;
+}
+
+.ht-help .help-contact__channel figcaption,
+.ht-help .help-contact__channel--email > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ht-help .help-contact__channel strong {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 660;
+}
+
+.ht-help .help-contact__channel small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.ht-help .help-contact__channel--email {
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.ht-help .help-contact__mark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--signal-soft);
+  color: var(--blue);
+  font-size: 14px;
+  font-weight: 660;
+}
+
+.ht-help .help-contact__channel--email a {
+  overflow-wrap: anywhere;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 620;
+  text-decoration: none;
+}
+
+.ht-help .help-contact__channel--email a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 720px) {
+  .ht-help .help-contact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

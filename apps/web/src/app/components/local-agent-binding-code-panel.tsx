@@ -57,27 +57,22 @@ export function LocalAgentBindingCodePanel({
   }
 
   return (
-    <div className="rounded-md border border-[#d0d7de] bg-[#f6f8fa] p-3 text-sm text-[#24292f]">
-      <div className="font-semibold">登录式设备绑定码</div>
-      <p className="mt-2 text-xs leading-5 text-[#57606a]">
-        绑定码有效期 10 分钟。客户端填写绑定码后会自动完成设备授权；
-        仅填写邮箱仍会进入待授权列表。
-      </p>
-      <div className="mt-3 flex flex-wrap gap-2">
+    <div className="dashboard-settings-form">
+      <div className="dashboard-decision-actions">
         {confirming ? (
           <>
             <button
               type="button"
               onClick={handleGenerateCode}
               disabled={isPending}
-              className="rounded-md border border-[#1f883d] bg-[#1f883d] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+              className="dashboard-primary-button"
             >
               {isPending ? "生成中..." : "确认生成绑定码"}
             </button>
             <button
               type="button"
               onClick={() => setConfirming(false)}
-              className="rounded-md border border-[#d0d7de] bg-white px-3 py-1.5 text-xs font-semibold text-[#24292f]"
+              className="dashboard-secondary-button"
             >
               取消
             </button>
@@ -86,7 +81,7 @@ export function LocalAgentBindingCodePanel({
           <button
             type="button"
             onClick={() => setConfirming(true)}
-            className="rounded-md border border-[#1f883d] bg-[#1f883d] px-3 py-1.5 text-xs font-semibold text-white"
+            className="dashboard-primary-button"
           >
             生成绑定码
           </button>
@@ -95,21 +90,19 @@ export function LocalAgentBindingCodePanel({
           <button
             type="button"
             onClick={handleCopyCode}
-            className="rounded-md border border-[#d0d7de] bg-white px-3 py-1.5 text-xs font-semibold text-[#24292f]"
+            className="dashboard-secondary-button"
           >
             {copied ? "已复制" : "复制绑定码"}
           </button>
         ) : null}
       </div>
       {code ? (
-        <div className="mt-3 rounded-md border border-[#d8dee4] bg-white p-3">
-          <div className="break-all font-mono text-xs text-[#24292f]">{code}</div>
-          <div className="mt-2 text-xs text-[#57606a]">
-            过期时间：{expiresAt ?? "未记录"}
-          </div>
+        <div className="dashboard-settings-secret">
+          <code>{code}</code>
+          <small>过期时间：{expiresAt ?? "未记录"}</small>
         </div>
       ) : null}
-      {error ? <div className="mt-3 text-xs text-[#cf222e]">{error}</div> : null}
+      {error ? <p role="alert" className="dashboard-footnote">{error}</p> : null}
     </div>
   );
 }

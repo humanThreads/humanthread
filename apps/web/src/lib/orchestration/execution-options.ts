@@ -1,9 +1,15 @@
+import { isAgentProvider } from "@humanthread/shared";
+
 export type LoopExecutionOption = {
   type: "local_agent" | "linux_worker_pool";
   id: string;
   displayName: string;
   ready: boolean;
   reason: string | null;
+};
+
+export type ResourceExecutionOption = Omit<LoopExecutionOption, "type"> & {
+  type: "execution_gateway" | LoopExecutionOption["type"];
 };
 
 export type ProjectExecutionBindingInput = {
@@ -32,26 +38,45 @@ export type AgentProfileOptionInput = {
 };
 
 export type ProjectExecutionOptions = {
-  options: LoopExecutionOption[];
-  defaultTarget: LoopExecutionOption | null;
+  options: ResourceExecutionOption[];
+  defaultTarget: ResourceExecutionOption | null;
+};
+
+export type GatewayExecutionOptionInput = {
+  projectId: string;
+  name: string;
+  haGroupId: string;
+  ready: boolean;
+  reason: string | null;
 };
 
 export function buildProjectExecutionOptions(input: {
   binding: ProjectExecutionBindingInput | null;
   workerPool: WorkerPoolOptionInput | null;
   agentProfiles: AgentProfileOptionInput[];
+  gateway?: GatewayExecutionOptionInput | null;
   now?: Date;
 }): ProjectExecutionOptions {
   if (!input.binding) return { options: [], defaultTarget: null };
   const now = input.now ?? new Date();
+  if (input.gateway) {
+    const option: ResourceExecutionOption = {
+      type: "execution_gateway",
+      id: input.gateway.haGroupId,
+      displayName: `执行网关 · ${input.gateway.name}`,
+      ready: input.gateway.ready,
+      reason: input.gateway.reason,
+    };
+    return { options: [option], defaultTarget: option.ready ? option : null };
+  }
   const allowedProfiles = Array.isArray(input.binding.allowedAgentProfileIds)
     ? input.binding.allowedAgentProfileIds.filter((id): id is string => typeof id === "string")
     : [];
   const allowedProviders = new Set(Array.isArray(input.binding.allowedProviders)
     ? input.binding.allowedProviders.filter((provider): provider is string => typeof provider === "string")
     : []);
-  const options: LoopExecutionOption[] = input.agentProfiles
-    .filter((profile) => allowedProfiles.includes(profile.id) && (profile.provider === "codex" || profile.provider === "claude"))
+  const options: ResourceExecutionOption[] = input.agentProfiles
+    .filter((profile) => allowedProfiles.includes(profile.id) && isAgentProvider(profile.provider))
     .map((profile) => ({
       type: "local_agent",
       id: profile.id,

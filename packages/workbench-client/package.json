@@ -1,18 +1,20 @@
 {
   "name": "@humanthread/workbench-client",
-  "version": "0.1.2",
+  "version": "0.1.7",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
+    "prebuild": "pnpm --filter @humanthread/shared build",
     "build": "tsc -p tsconfig.json && node ../../scripts/fix-node-esm-specifiers.mjs dist",
     "lint": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@humanthread/shared": "workspace:*",
     "zod": "4.4.3"
   },
   "devDependencies": {

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "contentBase64",
+    "mimeType",
+    "sheetName",
+    "rowCount",
+    "byteLength"
+  ],
+  "properties": {
+    "contentBase64": {
+      "type": "string"
+    },
+    "mimeType": {
+      "type": "string"
+    },
+    "sheetName": {
+      "type": "string"
+    },
+    "rowCount": {
+      "type": "integer"
+    },
+    "byteLength": {
+      "type": "integer"
+    }
+  },
+  "additionalProperties": false
+}

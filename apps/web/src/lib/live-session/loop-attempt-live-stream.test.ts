@@ -56,7 +56,7 @@ function sessionRow() {
     targetType: "worker_pool",
     targetDeviceId: null,
     targetWorkerPoolId: "84b4eb2ca9891afebfb4c8f8b250a2ac",
-    targetDisplayName: "default-pool",
+    targetDisplayName: "yunmeng",
     businessRunType: "loop_run",
     businessRunId: loopRunId,
     status: "running",

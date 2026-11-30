@@ -1,13 +1,12 @@
 "use client";
 
-import { Clock3, Cpu, ShieldCheck, WifiOff } from "lucide-react";
+import Link from "next/link";
+import { Boxes, Clock3, ShieldCheck } from "lucide-react";
 import { useState } from "react";
-import type { ReactNode } from "react";
 import { AgentProfileManager, type AgentProfileManagerItem } from "./agent-profile-manager";
 import { ApprovalDecisionDialog, type ApprovalDecisionItem } from "./approval-decision-dialog";
-import { StatusPill } from "./workbench-ui";
 
-export function AgentControlPlane({ profiles, workers, workerPools = [], approvals, canManageProfiles = false, selectedSpaceId = null, children }: {
+export function AgentControlPlane({ profiles, workers, workerPools = [], approvals, canManageProfiles = false, selectedSpaceId = null }: {
   profiles: AgentProfileManagerItem[];
   workers: Array<{ id: string; name: string; runtimeType: string; agentVersion: string | null; status: string; activeRunCount: number; maxConcurrentRuns: number; lastHeartbeatAt: Date | null }>;
   workerPools?: Array<{
@@ -24,10 +23,13 @@ export function AgentControlPlane({ profiles, workers, workerPools = [], approva
   approvals: Array<ApprovalDecisionItem & { status: string; createdAt: Date }>;
   canManageProfiles?: boolean;
   selectedSpaceId?: string | null;
-  children?: ReactNode;
 }) {
   const [visibleApprovals, setVisibleApprovals] = useState(approvals);
-  const [selectedApproval, setSelectedApproval] = useState<(typeof approvals)[number] | null>(null);
+  // The reviewed workspace opens on the first pending approval instead of an
+  // empty detail pane.
+  const [selectedApproval, setSelectedApproval] = useState<(typeof approvals)[number] | null>(
+    approvals.find((approval) => approval.status === "pending") ?? approvals[0] ?? null,
+  );
   const [status, setStatus] = useState<string | null>(null);
   const approvalTitle = (approval: ApprovalDecisionItem) => approval.taskShortId && approval.taskTitle
     ? `${approval.taskShortId} · ${approval.taskTitle}`
@@ -35,26 +37,74 @@ export function AgentControlPlane({ profiles, workers, workerPools = [], approva
   const approvalContext = (approval: ApprovalDecisionItem) => [approval.projectName, approval.loopLabel, approval.nodeLabel]
     .filter(Boolean)
     .join(" · ");
-  return <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-    <div className="grid content-start gap-5">
-      <section aria-labelledby="agent-resources-title" className="grid gap-3 rounded-md border border-[#d0d7de] bg-white p-4">
-        <div className="flex items-end justify-between gap-3 border-b border-[#d8dee4] pb-3">
-          <div>
-            <h2 id="agent-resources-title" className="text-sm font-semibold">执行配置与资源</h2>
-            <p className="mt-1 text-xs leading-5 text-[#59636e]">先确认真实 Provider、设备与 Worker 资源，再处理运行监控。</p>
-          </div>
-          <span className="shrink-0 text-xs text-[#59636e]">{profiles.length} Profile · {workers.length} Worker · {workerPools.length} Pool</span>
-        </div>
-        <AgentProfileManager canManage={canManageProfiles} initialProfiles={profiles} spaceId={selectedSpaceId} />
-        <section className="overflow-hidden rounded-md border border-[#d0d7de] bg-white"><header className="border-b border-[#d8dee4] px-4 py-3"><h3 className="text-sm font-semibold">Workers</h3></header><div className="divide-y divide-[#d8dee4]">{workers.map((worker) => <div key={worker.id} className="grid gap-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_160px_120px]"><div className="flex items-center gap-3">{worker.status === "offline" ? <WifiOff className="size-4 text-[#cf222e]" /> : <Cpu className="size-4 text-[#1a7f37]" />}<div><div className="text-sm font-medium">{worker.name}</div><div className="text-xs text-[#59636e]">{worker.runtimeType} · {worker.agentVersion ?? "版本未知"}</div></div></div><div className="text-xs text-[#59636e]">容量 {worker.activeRunCount}/{worker.maxConcurrentRuns}</div><StatusPill tone={worker.status === "online" ? "success" : "danger"}>{worker.status === "offline" ? "离线" : worker.status}</StatusPill></div>)}</div></section>
-        <section className="overflow-hidden rounded-md border border-[#d0d7de] bg-white"><header className="border-b border-[#d8dee4] px-4 py-3"><h3 className="text-sm font-semibold">Linux Worker Pool</h3></header><div className="divide-y divide-[#d8dee4]">{workerPools.map((pool) => <div key={pool.id} className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_150px_120px]"><div><div className="text-sm font-medium">{pool.displayName}</div>{pool.runtime === "kubernetes" ? <div className="text-xs text-[#59636e]">Kubernetes 任务组 {pool.taskGroupName ?? pool.displayName} · 存活实例 {pool.aliveInstanceCount ?? 0}</div> : <div className="text-xs text-[#59636e]">实例 {pool.instances.length}{pool.instances.length ? ` · ${pool.instances.map((instance) => instance.instanceId).join("、")}` : ""}</div>}</div><div className="text-xs text-[#59636e]">运行/容量 {pool.currentRuns}/{pool.capacity}</div><StatusPill tone={pool.health === "idle" || pool.health === "running" ? "success" : "danger"}>{pool.health}</StatusPill></div>)}{workerPools.length === 0 ? <p className="px-4 py-6 text-sm text-[#59636e]">当前 Space 尚无 Linux Worker Pool</p> : null}</div></section>
-      </section>
-      {children}
+  const [tab, setTab] = useState<"profiles">("profiles");
+  const activeProfiles = profiles.filter((profile) => profile.status === "active").length;
+
+  return <div className="dashboard-agents-center">
+    <div className="dashboard-tabs" role="tablist" aria-label="Agent 中心视图">
+      <button type="button" role="tab" aria-selected={tab === "profiles"} className={tab === "profiles" ? "is-active" : undefined} onClick={() => setTab("profiles")} aria-label="执行配置">
+        执行配置<em>{profiles.length}</em>
+      </button>
+      <Link className="dashboard-tab-link" href="/live-sessions">在线会话</Link>
     </div>
-    <aside id="approvals" className="scroll-mt-20 overflow-hidden rounded-md border border-[#d0d7de] bg-white"><header className="flex items-center gap-2 border-b border-[#d8dee4] px-4 py-3"><ShieldCheck className="size-4" /><h2 className="text-sm font-semibold">审批箱</h2><span className="ml-auto rounded-full bg-[#fff8c5] px-2 py-0.5 text-xs">{visibleApprovals.filter((item) => item.status === "pending").length}</span></header>{status ? <p role="status" className="border-b border-[#7ee787] bg-[#dafbe1] px-4 py-2 text-xs font-medium text-[#116329]">{status}</p> : null}<div className="divide-y divide-[#d8dee4]">{visibleApprovals.map((approval) => {
-      const context = approvalContext(approval);
-      return <button type="button" key={approval.id} onClick={() => { setSelectedApproval(approval); setStatus(null); }} className="block w-full px-4 py-3 text-left hover:bg-[#f6f8fa] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0969da]"><div className="flex min-w-0 items-start justify-between gap-2"><span className="min-w-0 break-words text-sm font-semibold text-[#24292f]">{approvalTitle(approval)}</span><StatusPill tone="warning">{approval.type}</StatusPill></div>{context ? <p className="mt-1 break-words text-xs text-[#59636e]">{context}</p> : null}<div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-[#9a6700]"><Clock3 className="size-3.5" />{approval.status === "pending" ? "等待审批" : approval.status}</div><p className="mt-1 line-clamp-2 text-xs text-[#59636e]">{approval.prompt ?? approval.policyReason}</p></button>;
-    })}</div>{visibleApprovals.length === 0 ? <p className="px-4 py-8 text-center text-sm text-[#59636e]">暂无待审批操作</p> : null}</aside>
+    <div className="dashboard-tab-panels">
+      <section className="dashboard-tab-panel is-active" role="tabpanel" aria-label="执行配置" hidden={tab !== "profiles"}>
+        <div className="dashboard-agents-profiles">
+          <div>
+            <AgentProfileManager canManage={canManageProfiles} initialProfiles={profiles} spaceId={selectedSpaceId} />
+            <section className="dashboard-view-panel" aria-label="执行端资源">
+              <header>
+                <div>
+                  <h2>执行端资源</h2>
+                  <small>Worker 与 Linux Worker Pool</small>
+                </div>
+                <span className="dashboard-status dashboard-status--positive">{activeProfiles} 个 Profile 启用</span>
+              </header>
+              <strong className="dashboard-section-label">Workers</strong>
+              {workers.length === 0 ? <p className="dashboard-task-empty">当前 Space 还没有注册 Worker。</p> : (
+                <div className="dashboard-table">
+                  <div className="dashboard-table-head" style={{ gridTemplateColumns: "minmax(200px,1.4fr) 130px 90px 100px 90px" }}>
+                    <span>Worker</span><span>运行时</span><span>版本</span><span>容量</span><span>状态</span>
+                  </div>
+                  {workers.map((worker) => (
+                    <div key={worker.id} className="dashboard-table-row" style={{ gridTemplateColumns: "minmax(200px,1.4fr) 130px 90px 100px 90px" }}>
+                      <strong>{worker.name}</strong>
+                      <span>{worker.runtimeType}</span>
+                      <span>{worker.agentVersion ?? "版本未知"}</span>
+                      <span>{worker.activeRunCount} / {worker.maxConcurrentRuns}</span>
+                      <span className={worker.status === "offline" ? "dashboard-status dashboard-status--red" : "dashboard-status dashboard-status--positive"}>
+                        {worker.status === "offline" ? "离线" : worker.status === "online" ? "在线" : worker.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <strong className="dashboard-section-label">Linux Worker Pool</strong>
+              {workerPools.length === 0 ? <p className="dashboard-task-empty">当前 Space 尚无 Linux Worker Pool。</p> : (
+                <div className="dashboard-compact-list">
+                  {workerPools.map((pool) => (
+                    <div key={pool.id}>
+                      <Boxes aria-hidden="true" />
+                      <span>
+                        <strong>{pool.displayName}</strong>
+                        <small>
+                          {pool.runtime === "kubernetes"
+                            ? `Kubernetes 任务组 ${pool.taskGroupName ?? pool.displayName} · 存活实例 ${pool.aliveInstanceCount ?? 0}`
+                            : `实例 ${pool.instances.length}`}
+                        </small>
+                      </span>
+                      <em>运行 {pool.currentRuns} / {pool.capacity}</em>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      </section>
+
+    </div>
+    {status ? <p className="dashboard-toast" role="status">{status}</p> : null}
     {selectedApproval ? <ApprovalDecisionDialog key={selectedApproval.id} open approval={selectedApproval} onClose={() => setSelectedApproval(null)} onDecided={({ approvalId, decision }) => { setVisibleApprovals((items) => items.filter((item) => item.id !== approvalId)); setStatus(decision === "approved" ? "操作已批准" : decision === "changes_requested" ? "已退回修改" : "操作已驳回"); }} /> : null}
   </div>;
 }

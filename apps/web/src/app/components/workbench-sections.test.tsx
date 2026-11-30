@@ -39,6 +39,7 @@ function createInboxTask(input: {
   } | null;
 }) {
   return {
+    ownership: "mine" as const,
     task: {
       id: input.id,
       status: input.status,
@@ -462,6 +463,7 @@ describe("TeamSnapshotPanel", () => {
             },
             queueLength: 1,
             currentTask: {
+              ownership: "mine",
               task: {
                 id: "task_active",
                 status: "active",

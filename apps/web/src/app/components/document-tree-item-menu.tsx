@@ -32,7 +32,7 @@ export function DocumentTreeItemMenu({
         <button
           type="button"
           aria-label={`${item.label}的更多操作`}
-          className="grid h-8 w-8 shrink-0 place-items-center rounded text-[#57606a] transition hover:bg-[#eaeef2] hover:text-[#24292f] md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 data-[state=open]:opacity-100"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded text-[#5d6b83] transition hover:bg-[#e6ecf5] hover:text-[#17233a] md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 data-[state=open]:opacity-100"
         >
           <Ellipsis size={15} />
         </button>
@@ -42,7 +42,7 @@ export function DocumentTreeItemMenu({
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          className="z-[70] min-w-44 rounded-md border border-[#d0d7de] bg-white p-1 text-sm text-[#24292f] shadow-[0_12px_32px_rgba(31,35,40,0.18)]"
+          className="z-[70] min-w-44 rounded-md border border-[#ccd5e1] bg-white p-1 text-sm text-[#17233a] shadow-[0_12px_32px_rgba(31,35,40,0.18)]"
         >
           {commands.map((itemCommand) => (
             <DropdownMenu.Item
@@ -51,7 +51,7 @@ export function DocumentTreeItemMenu({
               onSelect={() => onCommand(itemCommand.command)}
               className={itemCommand.destructive
                 ? "flex h-8 cursor-default select-none items-center gap-2 rounded px-2.5 text-[#cf222e] outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-[#ffebe9]"
-                : "flex h-8 cursor-default select-none items-center gap-2 rounded px-2.5 outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-[#f6f8fa]"}
+                : "flex h-8 cursor-default select-none items-center gap-2 rounded px-2.5 outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-[#f2f5fa]"}
             >
               {itemCommand.icon}
               <span>{itemCommand.label}</span>

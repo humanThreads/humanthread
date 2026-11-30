@@ -19,7 +19,7 @@ describe("projectApprovalDecisionItem", () => {
         id: "node_run_platform_5",
         nodeKey: "platform-action-5",
         inputSnapshot: {
-          appServer: "规划校验为 PASS，审阅页已生成：generated/reviews/TASK-1001-chapter-plan.html",
+          appServer: "规划校验为 PASS，审阅页已生成：generated/reviews/JT100031-chapter-plan.html",
           delivery: { required: false, evidence: null },
         },
         artifacts: [],
@@ -28,7 +28,7 @@ describe("projectApprovalDecisionItem", () => {
       policySnapshot: { reasonCode: "automation_grant_scope_miss" },
     });
 
-    expect(result.upstreamOutput).toBe("规划校验为 PASS，审阅页已生成：generated/reviews/TASK-1001-chapter-plan.html");
+    expect(result.upstreamOutput).toBe("规划校验为 PASS，审阅页已生成：generated/reviews/JT100031-chapter-plan.html");
   });
 
   it("bounds and sanitizes the projected upstream output", () => {
@@ -211,6 +211,113 @@ describe("projectApprovalDecisionItem", () => {
     });
   });
 
+  it("projects Human Gates and Agent nodes, but excludes automatic platform nodes", () => {
+    const result = projectApprovalDecisionItem({
+      id: "approval_targets",
+      type: "loop_human_gate",
+      status: "pending",
+      projectId: "project_1",
+      createdAt: new Date("2026-10-19T01:00:00.000Z"),
+      project: { name: "humanthread" },
+      taskId: "task_1",
+      task: { id: "task_1", shortId: "HT100001", title: "修复章节流程" },
+      loopRunId: "loop_run_1",
+      loopRun: {
+        id: "loop_run_1",
+        taskId: "task_1",
+        task: { id: "task_1", shortId: "HT100001", title: "修复章节流程" },
+        loopVersion: {
+          loopDefinition: { name: "章节优化 Loop" },
+          graph: {
+            schemaVersion: 1,
+            inputSchema: {},
+            outputSchema: {},
+            limits: { maxStages: 4, maxRepeatCount: 2 },
+            nodes: [
+              { key: "start", label: "开始", type: "start" },
+              { key: "sync_worker_git", label: "同步 Worker Git 规则", type: "platform_action", executionTarget: "either", action: "worker.git.sync" },
+              { key: "snapshot", label: "发布快照", type: "platform_action", executionTarget: "platform" },
+              { key: "write", label: "写章节", type: "agent_action", executionTarget: "local", promptTemplate: "Write" },
+              { key: "audit", label: "审计章节", type: "agent_action", executionTarget: "local", promptTemplate: "Audit" },
+              { key: "review", label: "人工审核", type: "human_gate", executionTarget: "platform" },
+              { key: "end", label: "结束", type: "end" },
+            ],
+            edges: [],
+          },
+        },
+      },
+      loopNodeRunId: "node_run_review",
+      loopNodeRun: { id: "node_run_review", nodeKey: "review" },
+      requestPayload: { routes: { pass: [], rework: [], reject: [] } },
+      policySnapshot: {},
+    });
+
+    expect(result.targetNodes).toEqual([
+      { nodeKey: "write", label: "写章节" },
+      { nodeKey: "audit", label: "审计章节" },
+      { nodeKey: "review", label: "人工审核" },
+      { nodeKey: "end", label: "结束" },
+    ]);
+  });
+
+  it("projects an upstream recommendation so a human can review it before manual approval", () => {
+    const result = projectApprovalDecisionItem({
+      id: "approval_recommended",
+      type: "loop_human_gate",
+      status: "pending",
+      projectId: "project_1",
+      createdAt: new Date("2026-10-19T01:00:00.000Z"),
+      project: { name: "humanthread" },
+      taskId: null,
+      task: null,
+      loopRunId: "loop_run_1",
+      loopRun: {
+        id: "loop_run_1",
+        taskId: null,
+        task: null,
+        loopVersion: {
+          loopDefinition: { name: "章节优化 Loop" },
+          graph: {
+            schemaVersion: 1,
+            inputSchema: {},
+            outputSchema: {},
+            limits: { maxStages: 4, maxRepeatCount: 2 },
+            nodes: [
+              { key: "start", label: "开始", type: "start" },
+              { key: "write", label: "写章节", type: "agent_action", executionTarget: "local", promptTemplate: "Write" },
+              { key: "review", label: "人工审核", type: "human_gate", executionTarget: "platform" },
+              { key: "end", label: "结束", type: "end" },
+            ],
+            edges: [],
+          },
+        },
+      },
+      loopNodeRunId: "node_run_review",
+      loopNodeRun: {
+        id: "node_run_review",
+        nodeKey: "review",
+        inputSnapshot: {
+          recommendation: {
+            outcome: "rework",
+            recommendedTargetNodeId: "write",
+            reasonCode: "quality_below_threshold",
+            summary: "回到写作节点补全证据",
+          },
+        },
+      },
+      requestPayload: {},
+      policySnapshot: {},
+    });
+
+    expect(result.recommendation).toEqual({
+      outcome: "rework",
+      edgeId: null,
+      targetNodeId: "write",
+      reasonCode: "quality_below_threshold",
+      summary: "回到写作节点补全证据",
+    });
+  });
+
   it("projects only the review HTML produced by the upstream child Loop", () => {
     const result = projectApprovalDecisionItem({
       id: "approval_review",
@@ -237,7 +344,7 @@ describe("projectApprovalDecisionItem", () => {
           childStatus: "completed",
           reviewArtifacts: [{
             artifactId: "a".repeat(32),
-            fileName: "TASK-1001-chapter-plan.html",
+            fileName: "JT100031-chapter-plan.html",
             mimeType: "text/html",
             byteSize: 42,
             checksum: "b".repeat(64),
@@ -261,7 +368,7 @@ describe("projectApprovalDecisionItem", () => {
     expect(result.reviewArtifacts).toEqual([
       {
         artifactId: "a".repeat(32),
-        fileName: "TASK-1001-chapter-plan.html",
+        fileName: "JT100031-chapter-plan.html",
         mimeType: "text/html",
         byteSize: 42,
         checksum: "b".repeat(64),

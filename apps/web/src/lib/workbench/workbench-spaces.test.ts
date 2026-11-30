@@ -1,10 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  sortWorkbenchSpaces,
   listWorkbenchSpaces,
   selectWorkbenchRootDocumentSpaceId,
 } from "./workbench-spaces";
 
 describe("workbench spaces", () => {
+  it("纯排序返回副本，个人优先并保留角色和原数组顺序", () => {
+    const spaces = Object.freeze([
+      { id: "z", type: "company" as const, name: "Zeta", companyId: "cz", ownerUserId: null, role: "viewer" as const },
+      { id: "p", type: "personal" as const, name: "个人", companyId: null, ownerUserId: "u", role: "owner" as const },
+      { id: "a", type: "company" as const, name: "Alpha", companyId: "ca", ownerUserId: null, role: "admin" as const },
+    ]);
+    expect(sortWorkbenchSpaces(spaces)).toEqual([spaces[1], spaces[2], spaces[0]]);
+    expect(spaces.map((space) => space.id)).toEqual(["z", "p", "a"]);
+    expect(sortWorkbenchSpaces([])).toEqual([]);
+  });
   it("lists the personal space before company spaces sorted by name", async () => {
     const findMany = vi.fn().mockResolvedValue([
       {

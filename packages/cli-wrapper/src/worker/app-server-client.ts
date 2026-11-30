@@ -9,6 +9,8 @@ import {
   patchModelCatalogForDirectTools,
   type BundledModelCatalogReader,
 } from "./model-catalog";
+import { prepareCodexSqliteState } from "./codex-sqlite-state";
+import type { ProjectMcpRuntimeServer } from "@humanthread/shared";
 
 const MAX_JSON_RPC_LINE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -35,6 +37,7 @@ export type CodexAppServerStartInput = {
     url: string;
     headers: Record<string, string>;
   };
+  projectMcpServers?: ProjectMcpRuntimeServer[];
   executable?: string;
 };
 
@@ -43,7 +46,7 @@ type ChildProcessLike = Pick<ChildProcessWithoutNullStreams, "stdin" | "stdout" 
 type SpawnLike = (
   command: string,
   args: string[],
-  options: { cwd: string; env: Record<string, string>; stdio: "pipe" },
+  options: { cwd: string; env: Record<string, string>; stdio: "pipe"; detached?: boolean },
 ) => ChildProcessLike;
 
 type CreateDirectoryLike = (
@@ -197,15 +200,62 @@ function checklistMcpConfig(input: CodexAppServerStartInput["checklistMcp"]): st
     "[mcp_servers.humanthread_checklist]",
     `url = ${JSON.stringify(url.toString())}`,
     `http_headers = { ${serializedHeaders} }`,
+    // Waiting for a human page submission is a normal, expected call. The
+    // client default aborts it after a few minutes, which previously turned a
+    // still-open interaction into a failed tool call; the platform's own wait
+    // window returns `pending` well before this ceiling.
+    "tool_timeout_sec = 900",
     "",
   ].join("\n");
 }
 
+/**
+ * Memory is rooted at CODEX_HOME itself (probe on codex-cli 0.162.1: the
+ * app-server writes `memories_1.sqlite` directly under CODEX_HOME), and
+ * `features.memories` is the switch that keeps it on for every thread.
+ */
+const CODEX_MEMORY_FEATURE_SECTION = "[features]\nmemories = true";
+
+function tomlTableName(name: string): string {
+  return /^[A-Za-z0-9_-]+$/u.test(name) ? name : JSON.stringify(name);
+}
+
+function tomlInlineTable(values: Record<string, string>): string {
+  return `{ ${Object.entries(values).map(([name, value]) => `${JSON.stringify(name)} = ${JSON.stringify(value)}`).join(", ")} }`;
+}
+
+/**
+ * Renders one project MCP server. Secrets are referenced by environment
+ * variable *name* only: `bearer_token_env_var`, `env_http_headers` and
+ * `env_vars` are all resolved by Codex from the child process environment, so
+ * the isolated config on disk never contains a credential value.
+ */
+function projectMcpConfig(servers: ProjectMcpRuntimeServer[] | undefined): string[] {
+  return (servers ?? []).map((server) => {
+    const lines = [`[mcp_servers.${tomlTableName(server.name)}]`];
+    if (server.transport === "streamable_http") {
+      lines.push(`url = ${JSON.stringify(server.url)}`);
+      if (server.bearerTokenEnvVar) lines.push(`bearer_token_env_var = ${JSON.stringify(server.bearerTokenEnvVar)}`);
+      if (Object.keys(server.headerEnvVars).length > 0) lines.push(`env_http_headers = ${tomlInlineTable(server.headerEnvVars)}`);
+    } else {
+      lines.push(`command = ${JSON.stringify(server.command)}`);
+      if (server.args.length > 0) lines.push(`args = [${server.args.map((arg) => JSON.stringify(arg)).join(", ")}]`);
+      if (server.envRefs.length > 0) lines.push(`env_vars = [${server.envRefs.map((name) => JSON.stringify(name)).join(", ")}]`);
+    }
+    lines.push(`startup_timeout_sec = ${server.startupTimeoutSec}`);
+    lines.push(`tool_timeout_sec = ${server.toolTimeoutSec}`);
+    if (server.enabledTools.length > 0) lines.push(`enabled_tools = [${server.enabledTools.map((tool) => JSON.stringify(tool)).join(", ")}]`);
+    if (server.disabledTools.length > 0) lines.push(`disabled_tools = [${server.disabledTools.map((tool) => JSON.stringify(tool)).join(", ")}]`);
+    return lines.join("\n");
+  });
+}
+
 function codexConfigToml(input: CodexAppServerStartInput, catalogPath: string | null): string {
-  const sections: string[] = ['model_reasoning_summary = "none"'];
+  const sections: string[] = ['model_reasoning_summary = "none"', CODEX_MEMORY_FEATURE_SECTION];
   if (catalogPath) sections.unshift(`model_catalog_json = ${JSON.stringify(catalogPath)}`);
   const mcpConfig = checklistMcpConfig(input.checklistMcp);
   if (mcpConfig) sections.push(mcpConfig.trimEnd());
+  sections.push(...projectMcpConfig(input.projectMcpServers));
   return `${sections.join("\n\n")}\n`;
 }
 
@@ -256,6 +306,23 @@ function isResponse(value: unknown): value is JsonRpcResponse {
     && (Object.prototype.hasOwnProperty.call(value, "result") !== Object.prototype.hasOwnProperty.call(value, "error"));
 }
 
+/**
+ * Turns memory on for one started thread. Failure is fatal: silently running
+ * without memory would break the retry-continuation promise this Worker makes.
+ */
+export async function enableThreadMemory(input: {
+  request(method: string, params: unknown): Promise<unknown>;
+  threadId: string;
+}): Promise<void> {
+  try {
+    // `mode` is the field name the app-server validates; a wrong key fails with
+    // "missing field `mode`" (probe on codex-cli 0.162.1).
+    await input.request("thread/memoryMode/set", { threadId: input.threadId, mode: "enabled" });
+  } catch {
+    throw workerError("provider_memory_unavailable", "Codex app-server refused to enable thread memory");
+  }
+}
+
 export function createCodexAppServerClient(dependencies: {
   spawn?: SpawnLike;
   ambientEnvironment?: NodeJS.ProcessEnv;
@@ -263,6 +330,7 @@ export function createCodexAppServerClient(dependencies: {
   requestTimeoutMs?: number;
   readBundledModelCatalog?: BundledModelCatalogReader;
   transport?: "stdio" | "websocket";
+  localSqlite?: boolean;
   connect?: ConnectLike;
 }) {
   const spawn = dependencies.spawn ?? (nodeSpawn as unknown as SpawnLike);
@@ -275,6 +343,12 @@ export function createCodexAppServerClient(dependencies: {
   }
   const pending = new Map<number, PendingRequest>();
   let child: ChildProcessLike | null = null;
+  let stopping: Promise<void> | null = null;
+  let sqliteState: Awaited<ReturnType<typeof prepareCodexSqliteState>> | undefined;
+  let stateClosing: Promise<void> | undefined;
+  let startupFailure: Error | undefined;
+  let sqliteStartupFailure = false;
+  let bufferedStderr = "";
   let socket: CodexAppServerSocket | null = null;
   let listeningEndpoint: string | null = null;
   let nextRequestId = 1;
@@ -390,11 +464,18 @@ export function createCodexAppServerClient(dependencies: {
       const arguments_ = transport === "websocket"
         ? ["app-server", "--listen", "ws://127.0.0.1:0", ...modelProviderArguments(input.endpoint)]
         : ["app-server", "--stdio", ...modelProviderArguments(input.endpoint)];
+      // Memory is enabled on the command line as well as in config.toml: the
+      // config file is only written when there is something else to declare,
+      // and memory must hold for every Worker run.
+      arguments_.push("--config", "features.memories=true");
       try {
         await createDirectory(input.codexHome, { recursive: true, mode: 0o700 });
+        if (dependencies.localSqlite) sqliteState = await prepareCodexSqliteState(input.codexHome);
+      } catch (error) { throw error; }
+      try {
         const catalog = await modelCatalogArguments(dependencies.readBundledModelCatalog, input, executable);
         arguments_.push(...catalog.arguments);
-        if (catalog.path || input.checklistMcp) {
+        if (catalog.path || input.checklistMcp || (input.projectMcpServers?.length ?? 0) > 0) {
           await writeFile(
             join(input.codexHome, "config.toml"),
             codexConfigToml(input, catalog.path),
@@ -402,13 +483,25 @@ export function createCodexAppServerClient(dependencies: {
           );
         }
       } catch {
+        stateClosing = sqliteState?.close(); await stateClosing;
         throw workerError("worker_state_unavailable", "Unable to create the isolated Codex home directory");
       }
-      child = spawn(executable, arguments_, {
+      if (sqliteState) {
+        arguments_.push("--config", `sqlite_home=${JSON.stringify(sqliteState.directory)}`);
+        try {
+        // The attachable TUI reads the same home; keep its SQLite location identical.
+        await writeFile(join(input.codexHome, "config.toml"),
+          `sqlite_home = ${JSON.stringify(sqliteState.directory)}\n${codexConfigToml(input, arguments_.some((arg) => arg.startsWith("model_catalog_json=")) ? join(input.codexHome, MODEL_CATALOG_FILE) : null)}`,
+          { encoding: "utf8", mode: 0o600 });
+        } catch (error) { stateClosing = sqliteState.close(); await stateClosing; throw error; }
+      }
+      startupFailure = undefined; sqliteStartupFailure = false;
+      try { child = spawn(executable, arguments_, {
         cwd: input.cwd,
-        env: buildEnvironment(input, ambientEnvironment),
+        env: { ...buildEnvironment(input, ambientEnvironment), ...(sqliteState ? { CODEX_SQLITE_HOME: sqliteState.directory } : {}) },
         stdio: "pipe",
-      });
+        detached: process.platform !== "win32",
+      }); } catch (error) { await sqliteState?.close(); sqliteState = undefined; throw error; }
       const handleRemoteLine = (line: string): void => {
         const match = /listening on:\s+(ws:\/\/[^\s]+)/u.exec(line);
         if (match?.[1]) listeningEndpoint = match[1];
@@ -428,20 +521,39 @@ export function createCodexAppServerClient(dependencies: {
           child?.kill();
         }
       });
-      child.once("error", () => rejectPending(workerError("provider_transport_error", "Codex app-server failed to start")));
+      child.stderr.on("data", (chunk: Buffer | string) => {
+        bufferedStderr = (bufferedStderr + String(chunk)).slice(-4096);
+        if (/failed to initialize (?:sqlite )?state runtime/iu.test(bufferedStderr)) sqliteStartupFailure = true;
+        if (transport === "websocket") handleRemoteLine(bufferedStderr);
+      });
+      child.once("error", () => {
+        startupFailure = workerError("provider_transport_error", "Codex app-server failed to start");
+        rejectPending(startupFailure);
+        child = null;
+        stateClosing ??= sqliteState?.close();
+        void stateClosing?.catch(() => undefined);
+      });
+      const childGroupId = child.pid;
       child.once("exit", () => {
+        if (!dependencies.spawn && process.platform !== "win32" && childGroupId) {
+          try { process.kill(-childGroupId, "SIGKILL"); } catch { /* group exited */ }
+        }
+        startupFailure ??= workerError(sqliteStartupFailure ? "provider_state_unavailable" : "provider_transport_error",
+          sqliteStartupFailure ? "Codex SQLite state could not initialize; state retained for recovery" : "Codex app-server stopped before becoming ready");
+        stateClosing ??= sqliteState?.close();
+        // stop() awaits and surfaces this failure; prevent an unhandled rejection on natural exit.
+        void stateClosing?.catch(() => undefined);
         child = null;
         socket = null;
         rejectPending(workerError("provider_transport_error", "Codex app-server stopped"));
       });
       if (transport === "websocket") {
-        child.stderr?.on("data", (chunk: Buffer | string) => {
-          for (const line of String(chunk).split(/\r?\n/u)) handleRemoteLine(line);
-        });
         const endpoint = await new Promise<string>((resolve, reject) => {
           const startedAt = Date.now();
           const timer = setInterval(() => {
-            if (listeningEndpoint) {
+            if (startupFailure) {
+              clearInterval(timer); reject(startupFailure);
+            } else if (listeningEndpoint) {
               clearInterval(timer);
               resolve(listeningEndpoint);
             } else if (Date.now() - startedAt >= 15_000) {
@@ -453,12 +565,17 @@ export function createCodexAppServerClient(dependencies: {
         });
         socket = connect(endpoint);
         await new Promise<void>((resolve, reject) => {
-          const timeout = setTimeout(() => reject(workerError("provider_start_timeout", "Codex app-server websocket did not connect")), 15_000);
+          const timeout = setTimeout(() => { clearInterval(monitor); reject(workerError("provider_start_timeout", "Codex app-server websocket did not connect")); }, 15_000);
+          const monitor = setInterval(() => {
+            if (startupFailure) { clearTimeout(timeout); clearInterval(monitor); reject(startupFailure); }
+          }, 10);
           const onOpen = () => {
+            clearInterval(monitor);
             clearTimeout(timeout);
             resolve();
           };
           const onError = (error: unknown) => {
+            clearInterval(monitor);
             clearTimeout(timeout);
             reject(workerError("provider_transport_error", error instanceof Error ? error.message : "Codex app-server websocket failed"));
           };
@@ -497,11 +614,30 @@ export function createCodexAppServerClient(dependencies: {
       return listeningEndpoint;
     },
     async stop(): Promise<void> {
-      if (!child) return;
+      if (!child) { await stateClosing; return; }
       socket?.close();
       socket = null;
-      child.kill("SIGTERM");
-      child = null;
+      if (stopping) return stopping;
+      const target = child;
+      stopping = new Promise<void>((resolve) => {
+        const signal = (name: NodeJS.Signals): void => {
+          if (!dependencies.spawn && process.platform !== "win32" && target.pid) {
+            try { process.kill(-target.pid, name); } catch { /* already exited */ }
+          } else target.kill(name);
+        };
+        const timer = setTimeout(() => signal("SIGKILL"), 5_000);
+        target.once("exit", () => {
+          clearTimeout(timer);
+          // A tool can outlive the app-server leader; terminate its process group.
+          if (!dependencies.spawn && process.platform !== "win32" && target.pid) {
+            try { process.kill(-target.pid, "SIGKILL"); } catch { /* group exited */ }
+          }
+          resolve();
+        });
+        signal("SIGTERM");
+      });
+      await stopping;
+      await stateClosing;
     },
   };
 }

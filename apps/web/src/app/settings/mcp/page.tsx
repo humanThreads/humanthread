@@ -12,10 +12,17 @@ import { McpCredentialForm } from "./mcp-credential-form";
 import { McpCredentialList } from "./mcp-credential-list";
 
 export const dynamic = "force-dynamic";
-export const MCP_CONFIG_SNIPPET_LINES = ["server: humanthread", "transport: http", "auth: bearer"] as const;
+export const MCP_CONFIG_SNIPPET_LINES = [
+  "[mcp_servers.humanthread]",
+  'bearer_token_env_var = "HUMANTHREAD_MCP_TOKEN"',
+] as const;
 
 function buildMcpConfigSnippet(mcpUrl: string) {
-  return ["server: humanthread", `url: ${mcpUrl}`, "transport: http", "auth: bearer"].join("\n");
+  return [
+    "[mcp_servers.humanthread]",
+    `url = "${mcpUrl}"`,
+    'bearer_token_env_var = "HUMANTHREAD_MCP_TOKEN"',
+  ].join("\n");
 }
 
 export default async function McpSettingsPage() {
@@ -35,8 +42,7 @@ export default async function McpSettingsPage() {
   return (
     <WorkbenchShell
       activeKey="settings"
-      title="MCP 凭据"
-      subtitle="凭据归当前个人账号所有，并继承该用户可访问的空间与文档权限。"
+      title="设置"
       loginEmail={session.account?.email ?? session.loginEmail}
       spaceLabel={selectedSpace.label}
       selectedSpaceKey={selectedSpace.key}
@@ -44,17 +50,23 @@ export default async function McpSettingsPage() {
       {...getWorkbenchShellLoginProps(session)}
     >
       <SettingsLayout activeKey="mcp" context={settingsContext}>
-        <div className="mx-auto max-w-3xl">
-          <SettingsSection title="当前配置" description="将配置和个人 token 提供给受信任的 MCP 客户端。">
-            <pre className="overflow-x-auto rounded-md border border-[#d0d7de] bg-[#f6f8fa] p-4 text-sm leading-6 text-[#24292f]"><code>{buildMcpConfigSnippet(siteSettings.mcpUrl)}</code></pre>
+        <>
+          <SettingsSection title="当前配置" description="Codex 使用的 Streamable HTTP 配置。Token 不会写入配置，只通过环境变量提供。">
+            <pre className="dashboard-settings-code"><code>{buildMcpConfigSnippet(siteSettings.mcpUrl)}</code></pre>
+            <p className="dashboard-footnote">
+              先设置 <code>HUMANTHREAD_MCP_TOKEN</code> 环境变量，再执行
+              {" "}
+              <code>codex mcp add humanthread --url {siteSettings.mcpUrl} --bearer-token-env-var HUMANTHREAD_MCP_TOKEN</code>
+              。配置后重启 Codex 会话，并先调用 <code>list_spaces</code>、<code>list_projects</code> 验证权限范围。
+            </p>
           </SettingsSection>
           <SettingsSection title="个人 MCP 凭据" description="每个凭据都归当前个人账号所有，撤销后立即失效。">
             <McpCredentialList credentials={credentials} />
           </SettingsSection>
           <SettingsSection title="创建凭据" description="完整 token 只会在创建成功后展示一次。">
-            <div className="md:max-w-xl"><McpCredentialForm /></div>
+            <McpCredentialForm />
           </SettingsSection>
-        </div>
+        </>
       </SettingsLayout>
     </WorkbenchShell>
   );

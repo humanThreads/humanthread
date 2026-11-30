@@ -10,7 +10,7 @@
       "@humanthread/workbench-client": ["packages/workbench-client/src/index.ts"],
       "@humanthread/workflow-core": ["packages/workflow-core/src/index.ts"],
       "@humanthread/orchestration-core": ["packages/orchestration-core/src/index.ts"],
-      "@humanthread/cli-wrapper": ["packages/cli-wrapper/src/index.ts"],
+      "@humanthread/ht-cli": ["packages/cli-wrapper/src/index.ts"],
       "@humanthread/db": ["packages/db/src/index.ts"]
     },
     "strict": true,

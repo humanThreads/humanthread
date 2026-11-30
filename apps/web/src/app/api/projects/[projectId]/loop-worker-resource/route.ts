@@ -18,6 +18,7 @@ export async function PUT(request: Request, context: Context) {
       commandId: body.commandId,
       expectedVersion: body.expectedVersion,
       workerPoolId: body.workerPoolId,
+      resourcePolicy: body.resourcePolicy,
       workerRepositoryUrl: body.workerRepositoryUrl,
       workerBranchPolicy: body.workerBranchPolicy,
       ...(body.workerImageRepository && body.workerImageTag && body.workerImageDigest ? {

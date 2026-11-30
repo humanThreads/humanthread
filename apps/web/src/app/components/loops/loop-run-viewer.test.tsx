@@ -109,6 +109,31 @@ function failedTaskProjection(): LoopRunProjection {
   } as LoopRunProjection;
 }
 
+function tuiPageInteractionProjection(): LoopRunProjection {
+  const interactionId = "a".repeat(32);
+  return {
+    ...projection(),
+    run: {
+      ...projection().run,
+      status: "waiting",
+      statusReason: `tui_page_interaction:${interactionId}`,
+    },
+    nodes: [
+      {
+        nodeKey: "review",
+        label: "质量门禁",
+        type: "agent_action",
+        status: "waiting_tui_interaction",
+        currentNodeRunId: "node_review_1",
+        attemptNo: 1,
+        waitingReason: `tui_page_interaction:${interactionId}`,
+        attempts: [],
+      },
+    ],
+    edges: [],
+  } as LoopRunProjection;
+}
+
 function runtimeInterventionInteraction(overrides: Record<string, unknown> = {}) {
   return {
     id: "interaction_1",
@@ -211,6 +236,51 @@ describe("LoopRunViewer", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
+  it("continues a failed task Loop from its failed node with a counter reset", async () => {
+    const user = userEvent.setup();
+    const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      requests.push({ url, init });
+      if (url === "/api/loop-runs/run_1/commands") {
+        return new Response(JSON.stringify({ ok: true, result: { nodeKey: "review", activationNo: 2 } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.includes("/timeline")) return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ interactions: [], capabilities: {} }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const loadProjection = vi.fn().mockResolvedValue(failedTaskProjection());
+    render(<LoopRunViewer initialProjection={failedTaskProjection()} fetchBatch={vi.fn().mockResolvedValue({ cursor: 12, events: [] })} loadProjection={loadProjection} pollIntervalMs={60_000} />);
+
+    expect(screen.getByText(/继续操作仅从失败节点重新执行/)).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "从失败节点继续" }));
+
+    await waitFor(() => expect(requests.some((request) => request.url === "/api/loop-runs/run_1/commands")).toBe(true));
+    const request = requests.find((candidate) => candidate.url === "/api/loop-runs/run_1/commands");
+    expect(JSON.parse(String(request?.init?.body))).toEqual({
+      command: "continue",
+      commandId: expect.any(String),
+    });
+    await waitFor(() => expect(loadProjection).toHaveBeenCalledWith("run_1"));
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("offers failed-node continuation for a waiting runtime intervention", async () => {
+    const waitingForHuman: LoopRunProjection = {
+      ...projection(),
+      run: {
+        ...projection().run,
+        taskId: "task_1",
+        status: "waiting",
+        statusReason: "intervention:manual_request",
+        stopReason: null,
+      },
+    };
+    render(<LoopRunViewer initialProjection={waitingForHuman} fetchBatch={vi.fn().mockResolvedValue({ cursor: 12, events: [] })} pollIntervalMs={60_000} />);
+
+    expect(screen.getByText(/继续操作仅从失败节点重新执行/)).not.toBeNull();
+    expect(screen.getByRole("button", { name: "从失败节点继续" })).not.toBeNull();
+  });
+
   it("disables node restart on an active run and for nodes without execution", async () => {
     render(<LoopRunViewer initialProjection={projection()} fetchBatch={vi.fn().mockResolvedValue({ cursor: 12, events: [] })} pollIntervalMs={60_000} />);
 
@@ -298,11 +368,11 @@ describe("LoopRunViewer", () => {
       ...projection(),
       run: {
         ...projection().run,
-        executionTarget: { type: "linux_worker_pool", displayName: "default-pool" },
+        executionTarget: { type: "linux_worker_pool", displayName: "yunmeng" },
       },
     }} />);
 
-    expect(screen.getByText("Linux Worker · default-pool")).toBeTruthy();
+    expect(screen.getByText("Linux Worker · yunmeng")).toBeTruthy();
   });
 
   it("renders an AI-generated execution checklist with its terminal evidence", async () => {
@@ -362,6 +432,40 @@ describe("LoopRunViewer", () => {
     await user.selectOptions(screen.getByLabelText("节点"), "work");
     expect(screen.getByRole("alert").textContent).toContain("delivery_not_pushed");
     expect(screen.getByRole("alert").textContent).toContain("Task branch does not contain a pushed Worker commit");
+  });
+
+  it("shows a plugin wait reason and recovery time without internal ticket material", async () => {
+    const user = userEvent.setup();
+    const withPluginWait: LoopRunProjection = {
+      ...projection(),
+      run: { ...projection().run, status: "waiting", statusReason: "plugin_wait" },
+      nodes: [{
+        ...projection().nodes[0]!,
+        status: "waiting_input",
+        waitingReason: "plugin_wait",
+        wakeAt: "2026-08-24T07:59:00.000Z",
+        attempts: [{
+          attemptId: "loop_attempt:plugin_wait",
+          attempt: 1,
+          status: "waiting",
+          executorType: "local",
+          startedAt: "2026-08-24T07:58:00.000Z",
+          finishedAt: null,
+          result: null,
+          error: null,
+          executionPhase: null,
+        }],
+      }, projection().nodes[1]!],
+    };
+
+    render(<LoopRunViewer initialProjection={withPluginWait} />);
+    await user.click(screen.getByRole("tab", { name: "节点与证据" }));
+    await user.selectOptions(screen.getByLabelText("节点"), "work");
+
+    expect(screen.getByText("等待插件恢复")).not.toBeNull();
+    expect(screen.getByText(/预计恢复/u).textContent).toContain("2026");
+    expect(document.body.textContent).not.toContain("resumeToken");
+    expect(document.body.textContent).not.toContain("privateStep");
   });
 
   it("wires speaker confirmation without an aggregate version", async () => {
@@ -466,6 +570,17 @@ describe("LoopRunViewer", () => {
 
     await user.click(screen.getAllByRole("button", { name: "立即审批" })[0]!);
     expect(await screen.findByRole("dialog", { name: "审批 · 确认需求" })).not.toBeNull();
+  });
+
+  it("links the project member to the Worker page while the run waits for a TUI interaction", async () => {
+    const interactionId = "a".repeat(32);
+    mockInteractionFetch(runtimeInterventionInteraction());
+    render(<LoopRunViewer initialProjection={tuiPageInteractionProjection()} fetchBatch={vi.fn().mockResolvedValue({ cursor: 12, events: [] })} pollIntervalMs={60_000} />);
+
+    const link = await screen.findByRole("link", { name: /打开页面/u });
+    expect(link.getAttribute("href")).toBe(`/loop-interactions/${interactionId}`);
+    expect(screen.getByText(/等待项目成员提交页面/u)).not.toBeNull();
+    expect(screen.queryByRole("link", { name: /打开页面/u })).not.toBeNull();
   });
 
   it("does not reopen a dismissed approval after an ordinary event update", async () => {
@@ -602,6 +717,27 @@ describe("LoopRunViewer", () => {
     }));
   });
 
+  it("does not offer automatic platform nodes as recovery targets", () => {
+    render(<LoopRunViewer
+      initialProjection={{
+        ...projection(),
+        run: { ...projection().run, status: "failed", stopReason: "stage_failed" },
+        parentRun: { id: "parent:run/1", status: "waiting" },
+        nodes: [
+          { nodeKey: "start", label: "开始", type: "start", status: "succeeded", currentNodeRunId: "node_start", attemptNo: 1, waitingReason: null, attempts: [] },
+          { nodeKey: "sync_worker_git", label: "同步 Worker Git 规则", type: "platform_action", executionTarget: "worker", status: "succeeded", currentNodeRunId: "node_sync", attemptNo: 1, waitingReason: null, attempts: [] },
+          { nodeKey: "work", label: "执行工作", type: "agent_action", status: "failed", currentNodeRunId: "node_work", attemptNo: 1, waitingReason: null, attempts: [] },
+        ],
+      }}
+      fetchBatch={vi.fn().mockResolvedValue({ cursor: 12, events: [] })}
+      pollIntervalMs={60_000}
+    />);
+
+    const selector = screen.getByLabelText("恢复节点") as HTMLSelectElement;
+    expect([...selector.options].map((option) => option.value)).toEqual(["work"]);
+    expect(within(screen.getByTestId("node-sync_worker_git")).getByText("Worker 执行")).toBeTruthy();
+  });
+
   it("offers explicit recovery for a cancelled child", () => {
     render(<LoopRunViewer
       initialProjection={{
@@ -639,6 +775,28 @@ describe("LoopRunViewer", () => {
     })));
     expect(push).toHaveBeenCalledWith("/loop-runs/run_restarted_1");
     expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("retries a failed task Loop with the managed gateway target", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/tasks/task_1/loop/execution-options") {
+        return new Response(JSON.stringify({ ok: true, options: [{ type: "execution_gateway", id: "c".repeat(32), displayName: "执行网关 · 内网", ready: true, reason: null }], defaultTarget: { type: "execution_gateway", id: "c".repeat(32), displayName: "执行网关 · 内网", ready: true, reason: null } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url === "/api/tasks/task_1/loop" && init?.method === "POST") {
+        return new Response(JSON.stringify({ ok: true, result: { id: "run_restarted_gateway" } }), { status: 201, headers: { "content-type": "application/json" } });
+      }
+      if (url.includes("/timeline")) return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ interactions: [], capabilities: {} }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    render(<LoopRunViewer initialProjection={failedTaskProjection()} fetchBatch={vi.fn().mockResolvedValue({ cursor: 12, events: [] })} pollIntervalMs={60_000} />);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "重新开始任务 Loop" }));
+
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/tasks/task_1/loop", expect.objectContaining({
+      method: "POST",
+      body: expect.stringContaining('"executionTarget":{"type":"execution_gateway"}'),
+    })));
   });
 
   it("offers cancellation while a top-level task Loop is active", async () => {

@@ -1,0 +1,16 @@
+{
+  "profiles": [
+    {
+      "name": "standard-verified",
+      "codexVersion": "0.160.0",
+      "npmRegistry": "http://internal.example.com:8081/repository/npm-public/",
+      "protocolStatus": "verified"
+    },
+    {
+      "name": "experimental-next",
+      "codexVersion": "0.160.0",
+      "npmRegistry": "http://internal.example.com:8081/repository/npm-public/",
+      "protocolStatus": "experimental"
+    }
+  ]
+}

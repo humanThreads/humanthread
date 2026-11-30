@@ -25,5 +25,8 @@ describe("Live sessions page", () => {
     expect(source).toContain('contentMode="workspace"');
     expect(source).toContain('title="在线会话"');
     expect(source).toContain('subtitle="仅显示进行中的 Agent 与 Worker TUI 会话；公网服务不保存会话正文。"');
+    expect(source).toContain('className="dashboard-tabs"');
+    expect(source).toContain('className="dashboard-tab-panels"');
+    expect(source).toContain('className="dashboard-tab-panel is-active"');
   });
 });

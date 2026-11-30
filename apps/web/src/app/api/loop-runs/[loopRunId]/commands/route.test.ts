@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { assertCanDispatchTaskAgent, assertCanWriteProject, handleReleasePlanLoopEvent, invalidateLoopRunAgentLeases, prisma, restartLoopRunFromNode } from "@humanthread/db";
+import { assertCanDispatchTaskAgent, assertCanWriteProject, continueLoopRun, handleReleasePlanLoopEvent, invalidateLoopRunAgentLeases, prisma, restartLoopRunFromNode } from "@humanthread/db";
 import { resolveWorkbenchApiActor } from "@/lib/workbench/workbench-api-session";
 import { POST } from "./route";
 
@@ -16,6 +16,7 @@ vi.mock("@humanthread/db", () => ({
   handleReleasePlanLoopEvent: vi.fn(),
   invalidateLoopRunAgentLeases: vi.fn(),
   restartLoopRunFromNode: vi.fn(),
+  continueLoopRun: vi.fn(),
   prisma: {
     loopRun: { findUnique: vi.fn() },
     approvalRequest: { count: vi.fn() },
@@ -86,6 +87,29 @@ describe("POST /api/loop-runs/:loopRunId/commands", () => {
     }), context);
 
     expect(response.status).toBe(400);
+    expect(restartLoopRunFromNode).not.toHaveBeenCalled();
+  });
+
+  it("continues a failed Loop from its failed node and resets the counters", async () => {
+    vi.mocked(prisma.loopRun.findUnique).mockResolvedValue({ id: "loop_run_task", projectId: "project_1", taskId: "task_1", status: "exhausted", version: 7, budgetSnapshot: {}, usageAggregate: {} } as never);
+    vi.mocked(continueLoopRun).mockResolvedValue({ loopRunId: "loop_run_task", nodeKey: "agent-action-7", nodeRunId: "loop-node:2", activationNo: 2, loopRunVersion: 8 } as never);
+
+    const response = await POST(new Request("http://localhost/api/loop-runs/loop_run_task/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: "continue", commandId: "continue-1", reason: "预算已重置" }),
+    }), { params: Promise.resolve({ loopRunId: "loop_run_task" }) });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ ok: true, result: { nodeKey: "agent-action-7", activationNo: 2 } });
+    expect(continueLoopRun).toHaveBeenCalledWith({
+      loopRunId: "loop_run_task",
+      reason: "预算已重置",
+      actorUserId: "user_1",
+      commandId: "continue-1",
+      occurredAt: expect.any(Date),
+    });
+    // Continue must not silently degrade into an explicit restart from a chosen node.
     expect(restartLoopRunFromNode).not.toHaveBeenCalled();
   });
 });

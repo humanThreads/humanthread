@@ -1,8 +1,6 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { CheckCircle2, CircleAlert, LoaderCircle } from "lucide-react";
-import { WorkbenchButton } from "./workbench-ui";
 
 export function SettingsSection({
   title,
@@ -16,16 +14,14 @@ export function SettingsSection({
   action?: ReactNode;
 }) {
   return (
-    <section className="border-b border-[#d8dee4] py-6 first:pt-1 last:border-b-0 last:pb-0">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold text-[#24292f]">{title}</h2>
-          {description ? (
-            <p className="mt-1 max-w-2xl text-sm leading-6 text-[#57606a]">{description}</p>
-          ) : null}
+    <section className="dashboard-settings-section">
+      <header>
+        <div>
+          <h3>{title}</h3>
+          {description ? <small>{description}</small> : null}
         </div>
         {action}
-      </div>
+      </header>
       {children}
     </section>
   );
@@ -38,6 +34,7 @@ export function SettingsFormActions({
   successMessage,
   errorMessage,
   saveLabel = "保存",
+  alwaysVisible = false,
 }: {
   dirty: boolean;
   pending: boolean;
@@ -45,34 +42,29 @@ export function SettingsFormActions({
   successMessage?: string;
   errorMessage?: string;
   saveLabel?: string;
+  /**
+   * The reviewed platform forms always render their save row so the section
+   * height does not change after the first edit. Account forms keep the
+   * save-on-change behaviour.
+   */
+  alwaysVisible?: boolean;
 }) {
-  if (!dirty && !pending && !successMessage && !errorMessage) {
+  if (!dirty && !pending && !successMessage && !errorMessage && !alwaysVisible) {
     return null;
   }
 
   return (
-    <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-[#d8dee4] pt-4" aria-live="polite">
+    <div className="dashboard-decision-actions" aria-live="polite">
       {successMessage ? (
-        <span className="mr-auto inline-flex items-center gap-1.5 text-sm font-medium text-[#116329]">
-          <CheckCircle2 size={16} aria-hidden="true" />
-          {successMessage}
-        </span>
+        <span className="dashboard-footnote" role="status">{successMessage}</span>
       ) : null}
       {errorMessage ? (
-        <span role="alert" className="mr-auto inline-flex items-center gap-1.5 text-sm font-medium text-[#cf222e]">
-          <CircleAlert size={16} aria-hidden="true" />
-          {errorMessage}
-        </span>
+        <span role="alert" className="dashboard-footnote">{errorMessage}</span>
       ) : null}
-      {dirty || pending ? (
+      {dirty || pending || alwaysVisible ? (
         <>
-          <WorkbenchButton type="button" variant="ghost" disabled={pending} onClick={onCancel}>
-            取消
-          </WorkbenchButton>
-          <WorkbenchButton type="submit" variant="primary" disabled={pending || !dirty}>
-            {pending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={16} aria-hidden="true" /> : null}
-            {pending ? "保存中" : saveLabel}
-          </WorkbenchButton>
+          {dirty || pending ? <button type="button" className="dashboard-secondary-button" disabled={pending} onClick={onCancel}>取消</button> : null}
+          <button type="submit" className="dashboard-primary-button" disabled={pending || !dirty}>{pending ? "保存中" : saveLabel}</button>
         </>
       ) : null}
     </div>

@@ -1,4 +1,5 @@
-import { Building2, Eye, Settings2, UsersRound } from "lucide-react";
+import { Building2, UsersRound } from "lucide-react";
+import Link from "next/link";
 import { getWorkbenchShellLoginProps } from "../../../lib/workbench/workbench-avatar";
 import { getWorkbenchCompanyFilters } from "../../../lib/workbench/workbench-companies";
 import { requireWorkbenchSession } from "../../../lib/workbench/workbench-route-auth";
@@ -7,7 +8,7 @@ import { getWorkbenchSelectedSpaceFilter } from "../../../lib/workbench/workbenc
 import { SettingsSection } from "../../components/settings-form";
 import { SettingsLayout } from "../../components/settings-layout";
 import { WorkbenchShell } from "../../components/workbench-shell";
-import { EmptyState, StatusPill, WorkbenchButton } from "../../components/workbench-ui";
+import { EmptyState } from "../../components/workbench-ui";
 import { CompanyCreateDialog } from "./company-create-dialog";
 
 export const dynamic = "force-dynamic";
@@ -52,7 +53,7 @@ export default async function CompanySettingsPage({
       {...getWorkbenchShellLoginProps(session)}
     >
       <SettingsLayout activeKey="companies" context={settingsContext}>
-        <div className="mx-auto max-w-4xl">
+        <>
           <SettingsSection
             title={choosingMembers ? "所属公司" : "公司目录"}
             description={choosingMembers
@@ -61,36 +62,25 @@ export default async function CompanySettingsPage({
             action={choosingMembers ? undefined : <CompanyCreateDialog />}
           >
             {settingsContext.companies.length > 0 ? (
-              <div className="divide-y divide-[#d8dee4] border-y border-[#d8dee4]">
+              <div className="dashboard-settings-list">
                 {settingsContext.companies.map((company) => {
                   const target = choosingMembers
                     ? `/companies/${company.id}/members`
                     : `/companies/${company.id}`;
 
                   return (
-                    <div key={company.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex min-w-0 items-start gap-3">
-                        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-md border border-[#d0d7de] bg-[#f6f8fa] text-[#57606a]">
-                          <Building2 size={18} aria-hidden="true" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-semibold text-[#24292f]">{company.name}</div>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#57606a]">
-                            <span>当前角色：{company.role}</span>
-                            <span className="inline-flex items-center gap-1">
-                              {company.canManage ? <Settings2 size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
-                              {company.canManage ? "可管理资料与成员" : "可查看公司关系"}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <StatusPill tone="success">成员关系有效</StatusPill>
-                        <WorkbenchButton href={target} size="small">
-                          {choosingMembers ? <UsersRound size={14} aria-hidden="true" /> : null}
+                    <div key={company.id} className="dashboard-settings-row">
+                      <span className="dashboard-settings-row__icon"><Building2 size={16} aria-hidden="true" /></span>
+                      <span className="dashboard-settings-row__body">
+                        <strong>{company.name}</strong>
+                        <small>当前角色：{company.role} · {company.canManage ? "可管理资料与成员" : "可查看公司关系"}</small>
+                      </span>
+                      <span className="dashboard-settings-row__actions">
+                        <span className="dashboard-status dashboard-status--positive">成员关系有效</span>
+                        <Link href={target} className="dashboard-secondary-button">
                           {choosingMembers ? "查看成员" : company.canManage ? "管理公司" : "查看公司"}
-                        </WorkbenchButton>
-                      </div>
+                        </Link>
+                      </span>
                     </div>
                   );
                 })}
@@ -104,7 +94,25 @@ export default async function CompanySettingsPage({
               />
             )}
           </SettingsSection>
-        </div>
+          {!choosingMembers && settingsContext.companies.length > 0 ? (
+            <SettingsSection title="成员与角色" description="成员关系是独立权限边界，需要明确选择要进入的公司。">
+              <div className="dashboard-settings-list">
+                {settingsContext.companies.map((company) => (
+                  <div key={company.id} className="dashboard-settings-row">
+                    <span className="dashboard-settings-row__icon"><UsersRound size={16} aria-hidden="true" /></span>
+                    <span className="dashboard-settings-row__body">
+                      <strong>{company.name}</strong>
+                      <small>{company.role} · {company.canManage ? "可管理" : "只读"}</small>
+                    </span>
+                    <Link href={`/companies/${company.id}/members`} className="dashboard-secondary-button">
+                      <UsersRound size={14} aria-hidden="true" />查看成员
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            </SettingsSection>
+          ) : null}
+        </>
       </SettingsLayout>
     </WorkbenchShell>
   );

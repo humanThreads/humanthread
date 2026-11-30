@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { Laptop, LogOut, X } from "lucide-react";
+import { Laptop, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import type { WebSessionSummary } from "../../../lib/workbench/web-session-store";
@@ -62,70 +62,65 @@ export function LoginDeviceList({
   }
 
   if (sessions.length === 0) {
-    return <p className="text-sm text-[#57606a]">当前没有可管理的登录设备。</p>;
+    return <p className="dashboard-task-empty">当前没有可管理的登录设备。</p>;
   }
 
   return (
     <>
-      <div className="divide-y divide-[#d8dee4] border-y border-[#d8dee4]">
+      <div className="dashboard-settings-list">
         {sessions.map((session) => {
           const current = session.id === currentSessionId;
           return (
-            <div key={session.id} className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="grid size-9 shrink-0 place-items-center rounded-md bg-[#f6f8fa] text-[#57606a]">
-                  <Laptop size={18} aria-hidden="true" />
+            <div key={session.id} className="dashboard-settings-row">
+              <span className="dashboard-settings-row__icon">
+                <Laptop size={18} aria-hidden="true" />
+              </span>
+              <span className="dashboard-settings-row__body">
+                <strong>{session.deviceName}{current ? " · 当前设备" : ""}</strong>
+                <small>{session.browserName} · {session.operatingSystem}</small>
+              </span>
+              <span className="dashboard-settings-row__actions">
+                <span className={`dashboard-status ${current ? "dashboard-status--positive" : "dashboard-status--neutral"}`}>
+                  {current ? "当前设备" : `最近活动 ${DATE_FORMAT.format(session.lastSeenAt)}`}
                 </span>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-[#24292f]">{session.deviceName}</span>
-                    {current ? <span className="rounded-full bg-[#dafbe1] px-2 py-0.5 text-xs font-semibold text-[#116329]">当前设备</span> : null}
-                  </div>
-                  <p className="mt-1 text-sm text-[#57606a]">{session.browserName} · {session.operatingSystem}</p>
-                  <p className="mt-1 text-xs leading-5 text-[#6e7781]">
-                    最近活动 {DATE_FORMAT.format(session.lastSeenAt)} · 登录于 {DATE_FORMAT.format(session.createdAt)}
-                  </p>
-                </div>
-              </div>
+                <span className="dashboard-settings-session__stamp">登录于 {DATE_FORMAT.format(session.createdAt)}</span>
               {!current ? (
-                <WorkbenchButton
+                <button
                   type="button"
-                  variant="danger"
-                  size="small"
-                  className="w-full sm:w-auto"
+                  className="dashboard-secondary-button dashboard-secondary-button--danger"
                   onClick={() => setTarget(session)}
                 >
-                  <LogOut size={14} aria-hidden="true" />
                   退出此设备
-                </WorkbenchButton>
+                </button>
               ) : null}
+              </span>
             </div>
           );
         })}
       </div>
       <Dialog.Root open={Boolean(target)} onOpenChange={(open) => !open && close()}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-[#1f2328]/45" />
-          <Dialog.Content className="fixed inset-x-4 top-1/2 z-50 -translate-y-1/2 rounded-lg border border-[#d0d7de] bg-white shadow-2xl outline-none sm:left-1/2 sm:w-[min(92vw,520px)] sm:-translate-x-1/2">
-            <div className="flex items-start justify-between gap-4 border-b border-[#d8dee4] px-5 py-4">
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-[#17233a]/45" />
+          <Dialog.Content className="fixed inset-x-4 top-1/2 z-50 -translate-y-1/2 rounded-lg border border-[#ccd5e1] bg-white shadow-2xl outline-none sm:left-1/2 sm:w-[min(92vw,520px)] sm:-translate-x-1/2">
+            <div className="flex items-start justify-between gap-4 border-b border-[#dde4ee] px-5 py-4">
               <div>
-                <Dialog.Title className="text-base font-semibold text-[#24292f]">退出登录设备</Dialog.Title>
-                <Dialog.Description className="mt-1 text-sm leading-5 text-[#57606a]">
+                <Dialog.Title className="text-base font-semibold text-[#17233a]">退出登录设备</Dialog.Title>
+                <Dialog.Description className="mt-1 text-sm leading-5 text-[#5d6b83]">
                   {target ? `${target.deviceName} 上的 Web 登录将立即失效。` : ""}
                 </Dialog.Description>
               </div>
-              <Dialog.Close disabled={pending} className="grid size-8 place-items-center rounded-md hover:bg-[#f6f8fa]" aria-label="关闭退出登录设备">
+              <Dialog.Close disabled={pending} className="grid size-8 place-items-center rounded-md hover:bg-[#f2f5fa]" aria-label="关闭退出登录设备">
                 <X size={17} aria-hidden="true" />
               </Dialog.Close>
             </div>
             <div className="grid gap-3 px-5 py-5">
-              <label className="flex items-center gap-2 text-sm font-medium text-[#24292f]">
+              <label className="flex items-center gap-2 text-sm font-medium text-[#17233a]">
                 <input type="checkbox" checked={confirmed} disabled={pending} onChange={(event) => setConfirmed(event.target.checked)} />
                 我已确认
               </label>
               {error ? <p role="alert" className="text-sm font-medium text-[#cf222e]">{error}</p> : null}
             </div>
-            <div className="flex justify-end gap-2 border-t border-[#d8dee4] bg-[#fbfcfd] px-5 py-3">
+            <div className="flex justify-end gap-2 border-t border-[#dde4ee] bg-[#fbfcfd] px-5 py-3">
               <WorkbenchButton type="button" variant="ghost" disabled={pending} onClick={close}>取消</WorkbenchButton>
               <WorkbenchButton type="button" variant="danger" disabled={!confirmed || pending} onClick={submit}>
                 {pending ? "处理中" : "确认退出"}

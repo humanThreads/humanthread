@@ -22,7 +22,7 @@ describe("Task detail page", () => {
     expect(dynamic).toBe("force-dynamic");
     expect(TASK_DETAIL_SECTION_TITLES).toEqual(["任务字段", "正文", "协作", "关联", "Loop"]);
     const markup = renderToStaticMarkup(await TaskDetailPage({ params: Promise.resolve({ taskId: "task_1" }) }));
-    expect(getTaskDetailView).toHaveBeenCalledWith({ userId: "user_owner", taskId: "task_1", includeArchived: true });
+    expect(getTaskDetailView).toHaveBeenCalledWith({ userId: "user_owner", taskId: "task_1", includeArchived: true, detailMode: "paged-v1" });
     expect(markup).toContain('data-content-mode="workspace"');
     expect(markup).toContain('data-layout="page"');
     expect(markup).toContain("共享任务详情");
@@ -36,6 +36,22 @@ describe("Task detail page", () => {
 
     await TaskDetailPage({ params: Promise.resolve({ taskId: encodeURIComponent(taskId) }) });
 
-    expect(getTaskDetailView).toHaveBeenCalledWith({ userId: "user_owner", taskId, includeArchived: true });
+    expect(getTaskDetailView).toHaveBeenCalledWith({ userId: "user_owner", taskId, includeArchived: true, detailMode: "paged-v1" });
   });
+});
+
+import { getDatabaseRoute as routeContext } from "@humanthread/db";
+import { requireWorkbenchSession as contextSession } from "../../../lib/workbench/workbench-route-auth";
+
+it("固定页面模板贯穿异步鉴权并原样抛出异常，结束恢复background", async () => {
+  const seen: string[] = [];
+  const sentinel = new Error("页面上下文哨兵");
+  vi.mocked(contextSession).mockImplementationOnce(async () => {
+    seen.push(routeContext()); await Promise.resolve(); seen.push(routeContext()); throw sentinel;
+  });
+  const page = (await import("./page")).default;
+  const props = { params: Promise.resolve({ taskId: "secret-task" }) };
+  await expect(page(props)).rejects.toBe(sentinel);
+  expect(seen).toEqual(["page:/tasks/[taskId]", "page:/tasks/[taskId]"]);
+  expect(routeContext()).toBe("background");
 });

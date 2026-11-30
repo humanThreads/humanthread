@@ -9,6 +9,7 @@ describe("delivery health report", () => {
   it("defaults invalid ranges to 30 days", () => {
     expect(normalizeDeliveryHealthRange(undefined)).toBe("30d");
     expect(normalizeDeliveryHealthRange("90d")).toBe("90d");
+    expect(normalizeDeliveryHealthRange("quarter")).toBe("quarter");
     expect(normalizeDeliveryHealthRange("year")).toBe("30d");
   });
 
@@ -39,6 +40,33 @@ describe("delivery health report", () => {
     expect(result.completedTasks).toBe(1);
     expect(result.humanWaitMedianAgeHours).toBe(5);
     expect(result.automationSuccess).toMatchObject({ state: "known", rate: 50 });
+  });
+
+  it("splits loop run outcomes for the result distribution chart", () => {
+    const result = buildDeliveryHealthSnapshot({
+      now: new Date("2026-07-24T12:00:00.000Z"),
+      rangeStart: new Date("2026-06-24T12:00:00.000Z"),
+      tasks: [],
+      approvals: [],
+      runs: [
+        { status: "succeeded" },
+        { status: "succeeded" },
+        { status: "failed" },
+        { status: "cancelled" },
+        { status: "waiting_approval" },
+        { status: "running" },
+      ],
+    });
+
+    // Finished runs are split into success / failure; runs still parked on a
+    // human gate are reported separately, and live runs are not counted.
+    expect(result.automationOutcome).toEqual({
+      succeeded: 2,
+      failed: 2,
+      waiting: 1,
+      inFlight: 1,
+      total: 5,
+    });
   });
 
   it("counts completed throughput only inside the selected range", () => {

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { LoopGraph, LoopGraphV2, RunGraphSnapshot, RunGraphSnapshotV2 } from "@humanthread/shared";
-import { triggerProjectLoop, triggerTaskLoop } from "./loop-trigger-commands";
+import {
+  loopTriggerBindingSelect,
+  triggerProjectLoop,
+  triggerTaskLoop,
+} from "./loop-trigger-commands";
 
 const projectGraph = {
   schemaVersion: 1,
@@ -91,6 +95,27 @@ const grantSnapshot = {
   permission: "workspace_full",
 };
 
+const resourcePolicy = {
+  schemaVersion: 1,
+  allowedWorkerPoolIds: ["a".repeat(32)],
+  allowedPackageVersions: [],
+  limits: {
+    maxConcurrency: 1,
+    maxCpu: 8,
+    maxMemoryMb: 16_384,
+    maxGpu: 0,
+    maxDurationMs: 3_600_000,
+    maxCostUsd: 10,
+  },
+  network: { mode: "none", targets: [] },
+  dataBoundaries: {
+    allowedAssetKinds: ["text"],
+    desktopCrossProjectRead: false,
+    allowedSecretScopes: ["project"],
+  },
+  approval: { requiredForNewPermissions: true, requiredForProduction: true },
+} as const;
+
 function dependencies() {
   return {
     flags: { graphV1: true },
@@ -105,8 +130,10 @@ function dependencies() {
 
 function taskDependencies() {
   return {
+    readExistingTaskLoopRunByTaskCommand: vi.fn().mockResolvedValue(null),
     flags: { graphV1: true },
     now: () => new Date("2026-07-30T04:00:00.000Z"),
+    cancelSupersededTaskRuns: vi.fn().mockResolvedValue(undefined),
     assertCanDispatchTask: vi.fn().mockResolvedValue({ role: "maintainer" }),
     readTask: vi.fn().mockResolvedValue({
       id: "task_1",
@@ -136,8 +163,22 @@ function taskDependencies() {
     readPublishedVersions: vi.fn().mockResolvedValue(publishedVersions),
     snapshotBindingGrants: vi.fn().mockResolvedValue([grantSnapshot]),
     createGraphLoopRun: vi.fn().mockResolvedValue({ id: "loop_run_existing", engineKind: "graph_v1" }),
+    createGatewayTaskIntent: vi.fn(),
+    resolveGatewayProjectRoute: vi.fn().mockResolvedValue(null),
   };
 }
+
+describe("loop trigger binding projection", () => {
+  it("selects the project fields required to build a gateway task intent", () => {
+    expect(loopTriggerBindingSelect.project.select).toMatchObject({
+      id: true,
+      name: true,
+      shortCode: true,
+      companyId: true,
+      environmentConfiguration: true,
+    });
+  });
+});
 
 describe("triggerProjectLoop", () => {
   it("resolves the latest published root at Run creation time and freezes it", async () => {
@@ -177,6 +218,23 @@ describe("triggerProjectLoop", () => {
       runGraphSnapshot: expect.objectContaining({ rootLoopVersionId: "loop_version_2" }),
       bindingSnapshot: expect.objectContaining({ activeVersionId: "loop_version_2", versionPolicy: "latest" }),
     }));
+  });
+
+  it.each([false, true])("requires a Worker binding for manual sync graphs (configured=%s)", async (configured) => {
+    const deps = dependencies();
+    const graph: LoopGraph = { ...projectGraph, nodes: projectGraph.nodes.map((node) => node.key === "develop"
+      ? { key: "develop", label: "同步", type: "platform_action", executionTarget: "worker", action: "worker.git.sync" } : node) };
+    deps.readPublishedVersions.mockResolvedValue([{ ...publishedVersions[0], graph }]);
+    if (configured) deps.readEnabledBinding.mockResolvedValue({ ...binding,
+      project: { workerPoolId: "a".repeat(32), resourcePolicy, workerRepositoryUrl: "https://example.com/repo.git", workerBranchPolicy: { allowedBranches: ["main"] } },
+      workerStageConfigurations: {},
+    });
+    const result = triggerProjectLoop({ actorUserId: "user_1", projectId: "project_1", bindingId: "binding_1", commandId: `manual_sync_${configured}`, payload: {} }, deps);
+    if (configured) await expect(result).resolves.toBeDefined();
+    else {
+      await expect(result).rejects.toThrow("请配置 Linux Worker");
+      expect(deps.createGraphLoopRun).not.toHaveBeenCalled();
+    }
   });
 
   it("freezes the enabled project root and only its reachable task SubLoop", async () => {
@@ -307,6 +365,291 @@ describe("triggerProjectLoop", () => {
 });
 
 describe("triggerTaskLoop", () => {
+  it("不允许普通 Loop 直接执行智能团队父任务", async () => {
+    const deps = taskDependencies();
+    deps.readTask.mockResolvedValue({ ...await deps.readTask(), scopePolicy: { smartTeamRunId: "a".repeat(32) } });
+    await expect(triggerTaskLoop({ actorUserId: "user_1", taskId: "task_1", commandId: "plain-loop", payload: {} }, deps)).rejects.toMatchObject({ code: "validation_failed", reason: "smart_team_execution_required" });
+    expect(deps.readEnabledTaskBinding).not.toHaveBeenCalled();
+    expect(deps.createGraphLoopRun).not.toHaveBeenCalled();
+  });
+  it("freezes a secret-free gateway intent after creating a Run for a bound project", async () => {
+    const deps = taskDependencies();
+    deps.readEnabledTaskBinding.mockResolvedValue({
+      ...binding,
+      project: {
+        id: "project_1",
+        name: "HumanThread",
+        shortCode: "HT",
+        companyId: "company_1",
+        workerPoolId: "a".repeat(32),
+        resourcePolicy,
+        workerRepositoryUrl: "https://gitlab.internal/openclaw/humanthread.git",
+        workerBranchPolicy: { allowedBranches: ["main", "task/*"] },
+        environmentConfiguration: {
+          entries: [{ name: "DATABASE_URL", purpose: "database", status: "configured", revision: 3 }],
+        },
+      },
+      workerStageConfigurations: {
+        develop: {
+          provider: "codex",
+          siteId: "b".repeat(32),
+          model: "opaque-model-v1",
+          reasoningEffort: "high",
+        },
+      },
+    });
+    deps.resolveGatewayProjectRoute.mockResolvedValue({
+      companyId: "company_1",
+      haGroupId: "c".repeat(32),
+    });
+
+    await triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "task_start_gateway",
+      payload: {},
+      executionTarget: { type: "execution_gateway" },
+    }, deps);
+
+    expect(deps.createGatewayTaskIntent).toHaveBeenCalledWith(expect.objectContaining({
+      companyId: "company_1",
+      projectId: "project_1",
+      taskId: "task_1",
+      loopRunId: "loop_run_existing",
+      projectSlug: "humanthread",
+      taskShortId: "HT100023",
+      modelRouteRef: "opaque-model-v1",
+      workflowVersionRef: "loop_version_1",
+      budgetVersion: 1,
+      budgetLimitMicroUsd: 10_000_000,
+      credentialRequirements: [
+        { name: "DATABASE_URL", purpose: "database", version: 3 },
+      ],
+    }));
+    const intent = deps.createGatewayTaskIntent.mock.calls[0]?.[0];
+    expect(JSON.stringify(intent)).not.toMatch(/configured-key|database:\/\/|password|secret-value/iu);
+    expect(intent).not.toHaveProperty("haGroupId");
+  });
+
+  it("freezes the resolved gateway company and HA group into the execution snapshot", async () => {
+    const deps = taskDependencies();
+    deps.readEnabledTaskBinding.mockResolvedValue({
+      ...binding,
+      project: {
+        id: "project_1",
+        name: "HumanThread",
+        shortCode: "HT",
+        companyId: "company_1",
+        environmentConfiguration: { entries: [] },
+      },
+    });
+    deps.resolveGatewayProjectRoute.mockResolvedValue({
+      companyId: "company_1",
+      haGroupId: "c".repeat(32),
+    });
+
+    await triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "task_start_gateway_snapshot",
+      payload: {},
+      executionTarget: { type: "execution_gateway" },
+    }, deps);
+
+    expect(deps.createGraphLoopRun).toHaveBeenCalledWith(expect.objectContaining({
+      executionSnapshot: {
+        target: {
+          type: "execution_gateway",
+          companyId: "company_1",
+          haGroupId: "c".repeat(32),
+        },
+        resolvedAt: "2026-07-30T04:00:00.000Z",
+      },
+    }));
+  });
+
+  it("leaves an unbound project on the existing execution path", async () => {
+    const deps = taskDependencies();
+
+    await triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "task_start_unbound",
+      payload: {},
+    }, deps);
+
+    expect(deps.createGatewayTaskIntent).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-gateway execution target for a project bound to an active gateway", async () => {
+    const deps = taskDependencies();
+    deps.resolveGatewayProjectRoute.mockResolvedValue({
+      companyId: "company_1",
+      haGroupId: "c".repeat(32),
+    });
+
+    await expect(triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "task_start_gateway_local_agent",
+      payload: {},
+      executionTarget: { type: "local_agent", agentProfileId: "profile_codex" },
+    }, deps)).rejects.toMatchObject({
+      code: "validation_failed",
+      reason: "gateway_execution_target_required",
+    });
+
+    expect(deps.createGraphLoopRun).not.toHaveBeenCalled();
+    expect(deps.createGatewayTaskIntent).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to a Local Agent when a gateway-bound project omits the target", async () => {
+    const deps = taskDependencies();
+    deps.resolveGatewayProjectRoute.mockResolvedValue({
+      companyId: "company_1",
+      haGroupId: "c".repeat(32),
+    });
+
+    await expect(triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "task_start_gateway_without_target",
+      payload: {},
+    }, deps)).rejects.toMatchObject({
+      code: "validation_failed",
+      reason: "gateway_execution_target_required",
+    });
+
+    expect(deps.resolveExecutionTarget).not.toHaveBeenCalled();
+    expect(deps.createGraphLoopRun).not.toHaveBeenCalled();
+  });
+
+  it("rejects a gateway target when the project has no active gateway binding", async () => {
+    const deps = taskDependencies();
+
+    await expect(triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "task_start_unbound_gateway_target",
+      payload: {},
+      executionTarget: { type: "execution_gateway" },
+    }, deps)).rejects.toMatchObject({
+      code: "validation_failed",
+      reason: "gateway_project_binding_required",
+    });
+
+    expect(deps.createGraphLoopRun).not.toHaveBeenCalled();
+  });
+
+  it("does not report success when a bound project intent cannot be persisted", async () => {
+    const deps = taskDependencies();
+    deps.resolveGatewayProjectRoute.mockResolvedValue({
+      companyId: "company_1",
+      haGroupId: "c".repeat(32),
+    });
+    deps.createGatewayTaskIntent.mockResolvedValue({ code: "gateway_intent_conflict" });
+
+    await expect(triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "task_start_gateway_conflict",
+      payload: {},
+      executionTarget: { type: "execution_gateway" },
+    }, deps)).rejects.toMatchObject({ code: "gateway_intent_conflict" });
+  });
+
+  it("requests atomic supersession so a concurrent automatic successor cannot survive a manual restart", async () => {
+    const deps = taskDependencies();
+    await triggerTaskLoop({ actorUserId: "user_owner", taskId: "task_1", commandId: "restart-race", payload: {} }, deps);
+    expect(deps.createGraphLoopRun).toHaveBeenCalledWith(expect.objectContaining({ supersedeTaskRuns: true }));
+  });
+  it("returns the existing Run without cancelling or creating work for a repeated command", async () => {
+    const deps = taskDependencies();
+    deps.readExistingTaskLoopRunByTaskCommand.mockResolvedValue({ id: "original_run", engineKind: "graph_v1" });
+    const result = await triggerTaskLoop({
+      actorUserId: "user_1", taskId: "task_1", commandId: "repeated_command", payload: {},
+    }, deps);
+    expect(result).toEqual({ id: "original_run", engineKind: "graph_v1" });
+    expect(deps.readExistingTaskLoopRunByTaskCommand).toHaveBeenCalledWith(expect.objectContaining({ projectId: "project_1", taskId: "task_1" }));
+    expect(deps.cancelSupersededTaskRuns).not.toHaveBeenCalled();
+    expect(deps.assignTaskBranch).not.toHaveBeenCalled();
+    expect(deps.createGraphLoopRun).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes Task starts that share a command ID and preserves an idempotent replay", async () => {
+    const deps = taskDependencies();
+    deps.readTask.mockImplementation(async (taskId: string) => ({
+      id: taskId,
+      projectId: "project_1",
+      version: 3,
+      createdAt: new Date("2026-07-29T04:00:00.000Z"),
+      taskNumber: taskId === "task_1" ? 100023 : 100024,
+      shortId: taskId === "task_1" ? "HT100023" : "HT100024",
+      taskBranch: null,
+      developmentTemplateKey: "branch-development",
+      developmentTemplateKind: "branch-development",
+      productionBranch: "main",
+      stagingBranch: "staging",
+    }));
+    const executionTarget = { type: "local_agent" as const, agentProfileId: "profile_codex" };
+
+    await triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "shared_start_command",
+      payload: {},
+      executionTarget,
+    }, deps);
+    await triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_2",
+      commandId: "shared_start_command",
+      payload: {},
+      executionTarget,
+    }, deps);
+
+    const firstSourceEventId = deps.createGraphLoopRun.mock.calls[0]?.[0].sourceEventId;
+    const secondSourceEventId = deps.createGraphLoopRun.mock.calls[1]?.[0].sourceEventId;
+    expect(firstSourceEventId).not.toBe(secondSourceEventId);
+    expect(deps.createGraphLoopRun).toHaveBeenCalledWith(expect.objectContaining({
+      commandId: "shared_start_command",
+      inputSnapshot: expect.objectContaining({ commandId: "shared_start_command" }),
+    }));
+  });
+
+  it("freezes the aggressive recommendation adoption choice into the Run policy snapshot", async () => {
+    const deps = taskDependencies();
+
+    await triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "task_start_auto_adopt",
+      payload: {},
+      autoAdoptRecommendation: true,
+    }, deps);
+
+    const input = deps.createGraphLoopRun.mock.calls[0]?.[0];
+    expect(input?.policySnapshot).toMatchObject({
+      autoAdoptRecommendation: true,
+    });
+  });
+
+  it("defaults recommendation adoption to disabled when the caller omits it", async () => {
+    const deps = taskDependencies();
+
+    await triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "task_start_default_safe",
+      payload: {},
+    }, deps);
+
+    const input = deps.createGraphLoopRun.mock.calls[0]?.[0];
+    expect(input?.policySnapshot).toMatchObject({
+      autoAdoptRecommendation: false,
+    });
+  });
+
   it("freezes a V2 run graph snapshot when the active task-development root is V2", async () => {
     const deps = {
       ...taskDependencies(),
@@ -352,6 +695,7 @@ describe("triggerTaskLoop", () => {
     expect(deps.assignTaskBranch.mock.calls[0]?.[0].commandId).toMatch(/^[a-f0-9]{32}$/u);
     expect(deps.createGraphLoopRun).toHaveBeenCalledWith(expect.objectContaining({
       inputSnapshot: {
+        commandId: "task_start_with_identity",
         taskId: "task_1",
         projectId: "project_1",
         taskNumber: 100023,
@@ -461,7 +805,7 @@ describe("triggerTaskLoop", () => {
     expect(deps.createGraphLoopRun).toHaveBeenNthCalledWith(2, expect.objectContaining({
       id: expect.any(String),
       triggerType: "task_event",
-      sourceEventId: "task_start_1",
+      sourceEventId: expect.stringMatching(/^[a-f0-9]{32}$/u),
       projectId: "project_1",
       taskId: "task_1",
       correlationId: "task:task_1",
@@ -470,12 +814,45 @@ describe("triggerTaskLoop", () => {
     }));
   });
 
+  it.each(["local_agent", "linux_worker_pool"] as const)("requires Linux Worker for a reachable sync action (%s)", async (type) => {
+    const deps = taskDependencies();
+    const syncGraph: LoopGraph = {
+      ...taskGraph, limits: { ...taskGraph.limits, maxStages: 3 },
+      nodes: [taskGraph.nodes[0]!, { key: "sync", label: "同步", type: "platform_action", executionTarget: "worker", action: "worker.git.sync" }, taskGraph.nodes[1]!],
+      edges: [
+        { id: "start-sync", source: "start", target: "sync", kind: "normal", outcome: "success" },
+        { id: "sync-end", source: "sync", target: "end", kind: "normal", outcome: "success" },
+      ],
+    };
+    deps.readPublishedVersions.mockResolvedValue(publishedVersions.map((version) => version.loopVersionId === "task_version_1" ? { ...version, graph: syncGraph } : version));
+    deps.readEnabledTaskBinding.mockResolvedValue({
+      ...binding,
+      project: {
+        workerPoolId: "a".repeat(32),
+        resourcePolicy,
+        workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+        workerBranchPolicy: { allowedBranches: ["*-HT-*"] },
+      },
+      workerStageConfigurations: {},
+    });
+    if (type === "linux_worker_pool") {
+      deps.resolveExecutionTarget.mockResolvedValue({ type, workerPoolId: "a".repeat(32), poolDisplayName: "worker" });
+    }
+    const result = triggerTaskLoop({ actorUserId: "user_1", taskId: "task_1", commandId: `sync_${type}`, payload: {} }, deps);
+    if (type === "local_agent") {
+      await expect(result).rejects.toThrow("请选择 Linux Worker");
+      expect(deps.cancelSupersededTaskRuns).not.toHaveBeenCalled();
+      expect(deps.createGraphLoopRun).not.toHaveBeenCalled();
+    } else await expect(result).resolves.toBeDefined();
+  });
+
   it("freezes the explicitly selected Linux Worker Pool before creating the Task Run", async () => {
     const deps = taskDependencies();
     deps.readEnabledTaskBinding.mockResolvedValue({
       ...binding,
       project: {
         workerPoolId: "a".repeat(32),
+        resourcePolicy,
         workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
         workerBranchPolicy: { allowedBranches: ["*-HT-*"] },
       },
@@ -487,6 +864,16 @@ describe("triggerTaskLoop", () => {
       type: "linux_worker_pool",
       workerPoolId: "a".repeat(32),
       poolDisplayName: "ht-agent",
+      pool: {
+        id: "a".repeat(32),
+        ownerType: "personal",
+        displayName: "ht-agent",
+        status: "active",
+        health: "offline",
+        maxConcurrentRuns: 2,
+        currentRuns: 0,
+        capacity: 0,
+      },
     });
 
     await triggerTaskLoop({
@@ -503,9 +890,57 @@ describe("triggerTaskLoop", () => {
     });
     expect(deps.createGraphLoopRun).toHaveBeenCalledWith(expect.objectContaining({
       executionSnapshot: expect.objectContaining({
-        target: { type: "linux_worker_pool", workerPoolId: "a".repeat(32), poolDisplayName: "ht-agent" },
+        target: {
+          type: "linux_worker_pool",
+          workerPoolId: "a".repeat(32),
+          poolDisplayName: "ht-agent",
+          pool: {
+            id: "a".repeat(32),
+            ownerType: "personal",
+            displayName: "ht-agent",
+            status: "active",
+            health: "offline",
+            maxConcurrentRuns: 2,
+            currentRuns: 0,
+            capacity: 0,
+          },
+        },
+        workerExecution: expect.objectContaining({ resourcePolicy }),
+        resourcePolicyVersion: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u),
       }),
     }));
+    const snapshot = deps.createGraphLoopRun.mock.calls[0]?.[0].executionSnapshot;
+    expect(JSON.stringify(snapshot)).not.toMatch(/token|password|database_url|environment/iu);
+  });
+
+  it.each([
+    ["a different Pool", "b".repeat(32)],
+    ["an empty allowlist", ""],
+  ])("rejects %s before resolving or creating a Worker Run", async (_name, poolId) => {
+    const deps = taskDependencies();
+    deps.readEnabledTaskBinding.mockResolvedValue({
+      ...binding,
+      project: {
+        workerPoolId: poolId || "a".repeat(32),
+        resourcePolicy: poolId ? resourcePolicy : { ...resourcePolicy, allowedWorkerPoolIds: [] },
+        workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+        workerBranchPolicy: { allowedBranches: ["*-HT-*"] },
+      },
+      workerStageConfigurations: {
+        develop: { siteId: "b".repeat(32), model: "configured-model", reasoningEffort: "high" },
+      },
+    });
+
+    await expect(triggerTaskLoop({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: `task_reject_pool_${_name}`,
+      payload: {},
+      executionTarget: { type: "linux_worker_pool", workerPoolId: poolId || "a".repeat(32) },
+    }, deps)).rejects.toMatchObject({ code: "validation_failed" });
+
+    expect(deps.resolveExecutionTarget).not.toHaveBeenCalled();
+    expect(deps.createGraphLoopRun).not.toHaveBeenCalled();
   });
 
   it("starts the explicitly selected configured Project Loop instead of the legacy default binding", async () => {

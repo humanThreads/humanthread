@@ -2,6 +2,7 @@ import {
   applyTransitionBudget,
   calculateMaxTransitions,
   createEventEnvelope,
+  planLoopContinuation,
   parseRunGraphSnapshot as parseVerifiedRunGraphSnapshot,
   parseRunGraphSnapshotV2 as parseVerifiedRunGraphSnapshotV2,
   selectNextEdge,
@@ -48,12 +49,16 @@ import type {
 } from "@humanthread/shared";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { createAgentRunRecord } from "./agent-orchestration";
+import { createAgentRunRecord, invalidateLoopRunAgentLeases } from "./agent-orchestration";
 import { boundedPersistenceId } from "./bounded-id";
 import { decideLoopFailure, effectiveMaxRetries, type FailureDecision } from "./loop-failure-decision";
+import { gatewayCompanyDigest, gatewayProjectDigest } from "./local-gateway";
 import { createLoopNotificationIntentInTransaction } from "./loop-notifications";
 import { prisma } from "./prisma";
+import { decryptWorkerSecret, encryptWorkerSecret } from "./worker-pools";
+import { WORKER_ATTEMPT_ABANDONED_REASON, WORKER_LEASE_ACTIVE_STATUSES } from "./worker-process";
 import {
+  TUI_PAGE_ATTEMPT_KEY_SENTINEL,
   appendWorkflowInteractionMessageRecord,
   closeWorkflowInteraction,
   createWorkflowInteractionRecord,
@@ -78,6 +83,7 @@ function isRunGraphSnapshotV2(
 }
 
 type RuntimeTx = Pick<Prisma.TransactionClient,
+  | "$queryRaw"
   | "commandReceipt"
   | "agentRun"
   | "agentWorker"
@@ -92,7 +98,13 @@ type RuntimeTx = Pick<Prisma.TransactionClient,
   | "outboxMessage"
   | "projectLoopBinding"
   | "projectScheduledTaskRun"
+  | "project"
+  | "gatewayHaGroup"
+  | "gatewayNode"
+  | "gatewayProjectBinding"
   | "triggerReceipt"
+  | "task"
+  | "workerPoolSession"
   | "workflowInteraction"
   | "workflowInteractionMessage"
   | "workflowInteractionAttachment"
@@ -124,7 +136,460 @@ export interface LoopFailureDecisionRollout {
 
 const DEFAULTS: RuntimeDependencies = { db: prisma, now: () => new Date() };
 const SUBLOOP_ATTEMPT_LIMIT_REASON = "subloop_attempt_limit_exceeded";
+/**
+ * Ceiling for infrastructure-only reclaims of the same activation. Technical
+ * abandonments do not consume content-optimization rounds, but a permanently
+ * broken Worker still must not retry forever.
+ */
+const TECHNICAL_RECOVERY_LIMIT = 10;
+/**
+ * `LoopNodeRun.waitingReason` / `LoopRun.statusReason` prefix that marks a Run
+ * parked on a Worker-hosted page interaction. Recovery must accept this state:
+ * the run is waiting for a human, not for a dead lease.
+ */
+const TUI_PAGE_INTERACTION_WAITING_REASON_PREFIX = "tui_page_interaction:";
+const WORKER_PROCESS_REPLACED_REASON = "worker_process_replaced";
+/** Attempt and NodeRun statuses a live Worker process still owns. */
+const ACTIVE_ATTEMPT_STATUSES = ["running", "waiting_tui_interaction"] as const;
 const SCHEDULED_ATTEMPT_STATUS = "scheduled";
+const PLUGIN_WAIT_REASON = "plugin_wait";
+const PLUGIN_WAIT_ENCRYPTION_KEY_NAME = "HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY";
+
+export interface WaitWorkerPluginAttemptInput {
+  loopRunId: string;
+  nodeRunId: string;
+  nodeRunVersion: number;
+  attemptId: string;
+  attemptNo: number;
+  attemptVersion: number;
+  agentRunId: string;
+  linuxWorkerPoolSessionId: string;
+  leaseGeneration: number;
+  resumeToken: string;
+  reason: string;
+  wakeAt: Date;
+  state: unknown;
+  occurredAt: Date;
+  correlationId: string;
+  actor: OrchestrationActor;
+}
+
+export interface ResumeDueWorkerPluginWaitInput {
+  loopRunId: string;
+  nodeRunId: string;
+  nodeRunVersion: number;
+  attemptId: string;
+  attemptNo: number;
+  attemptVersion: number;
+  commandId: string;
+  occurredAt: Date;
+  correlationId: string;
+  actor: OrchestrationActor;
+}
+
+export interface WorkerPluginWaitResumeHandoff {
+  wakeAt: string;
+  reason: string;
+  state: unknown;
+  resumeTokenEncrypted: string;
+  resumeTokenHash: string;
+}
+
+export async function waitWorkerPluginAttempt(
+  input: WaitWorkerPluginAttemptInput,
+  dependencies: RuntimeDependencies = DEFAULTS,
+): Promise<void> {
+  assertValidDate(input.occurredAt, "Plugin wait occurredAt");
+  assertValidDate(input.wakeAt, "Plugin wait wakeAt");
+  if (input.wakeAt <= input.occurredAt) throw validationError("Plugin wait wakeAt must be in the future");
+  assertBoundedText(input.resumeToken, "Plugin wait resume token", 512);
+  if (input.resumeToken.length < 16) throw validationError("Plugin wait resume token is invalid");
+  assertBoundedText(input.reason, "Plugin wait reason", 512);
+  assertBoundedText(input.agentRunId, "Plugin wait AgentRun id", 96);
+  assertBoundedText(input.loopRunId, "Plugin wait LoopRun id", 96);
+  assertBoundedText(input.nodeRunId, "Plugin wait NodeRun id", 96);
+  assertBoundedText(input.attemptId, "Plugin wait Attempt id", 128);
+  if (!/^[a-f0-9]{32}$/u.test(input.linuxWorkerPoolSessionId)) throw staleLeaseError();
+  if (!Number.isInteger(input.leaseGeneration) || input.leaseGeneration < 1) throw staleLeaseError();
+
+  const encryptionKey = process.env.HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY ?? "";
+  const resumeTokenEncrypted = encryptWorkerSecret(
+    input.resumeToken,
+    encryptionKey,
+    PLUGIN_WAIT_ENCRYPTION_KEY_NAME,
+  );
+  const resumeTokenHash = createHash("sha256").update(input.resumeToken).digest("hex");
+  await dependencies.db.$transaction(async (tx) => {
+    const serverNow = dependencies.now?.() ?? new Date();
+    const attempt = await tx.loopNodeAttempt.findUnique({
+      where: { id: input.attemptId },
+      select: {
+        id: true,
+        loopNodeRunId: true,
+        attempt: true,
+        executorType: true,
+        status: true,
+        agentRunId: true,
+        version: true,
+        loopNodeRun: {
+          select: { loopRunId: true, version: true, status: true },
+        },
+      },
+    });
+    if (
+      !attempt
+      || attempt.loopNodeRunId !== input.nodeRunId
+      || attempt.loopNodeRun.loopRunId !== input.loopRunId
+      || attempt.loopNodeRun.version !== input.nodeRunVersion
+      || attempt.loopNodeRun.status !== "running"
+      || attempt.attempt !== input.attemptNo
+      || attempt.version !== input.attemptVersion
+      || attempt.executorType !== "local"
+      || attempt.agentRunId !== input.agentRunId
+      || attempt.status !== "running"
+    ) throw staleLeaseError();
+
+    const agentRun = await tx.agentRun.findUnique({
+      where: { id: input.agentRunId },
+      select: {
+        id: true,
+        status: true,
+        attempt: true,
+        loopRunId: true,
+        loopNodeRunId: true,
+        linuxWorkerPoolSessionId: true,
+        leaseGeneration: true,
+        leaseExpiresAt: true,
+      },
+    });
+    if (
+      !agentRun
+      || agentRun.status !== "running"
+      || agentRun.attempt !== input.attemptNo
+      || agentRun.loopRunId !== input.loopRunId
+      || agentRun.loopNodeRunId !== input.nodeRunId
+      || agentRun.linuxWorkerPoolSessionId !== input.linuxWorkerPoolSessionId
+      || agentRun.leaseGeneration !== input.leaseGeneration
+      || !agentRun.leaseExpiresAt
+      || agentRun.leaseExpiresAt <= serverNow
+    ) throw staleLeaseError();
+
+    const run = await tx.loopRun.findUnique({
+      where: { id: input.loopRunId },
+      select: {
+        id: true,
+        engineKind: true,
+        status: true,
+        version: true,
+        projectionVersion: true,
+      },
+    });
+    if (!run || run.engineKind !== "graph_v1" || run.status !== "running") throw staleLeaseError();
+
+    const checkpoint = {
+      waitingReason: PLUGIN_WAIT_REASON,
+      wakeAt: input.wakeAt.toISOString(),
+      reason: input.reason,
+      state: input.state,
+      resumeTokenEncrypted,
+      resumeTokenHash,
+    };
+    const updatedAttempt = await tx.loopNodeAttempt.updateMany({
+      where: {
+        id: input.attemptId,
+        loopNodeRunId: input.nodeRunId,
+        attempt: input.attemptNo,
+        executorType: "local",
+        agentRunId: input.agentRunId,
+        status: "running",
+        version: input.attemptVersion,
+      },
+      data: {
+        status: "waiting",
+        checkpoint: toPrismaJson(checkpoint),
+        version: { increment: 1 },
+      },
+    });
+    if (updatedAttempt.count !== 1) throw staleLeaseError();
+    const updatedRun = await tx.agentRun.updateMany({
+      where: {
+        id: input.agentRunId,
+        status: "running",
+        loopRunId: input.loopRunId,
+        loopNodeRunId: input.nodeRunId,
+        linuxWorkerPoolSessionId: input.linuxWorkerPoolSessionId,
+        leaseGeneration: input.leaseGeneration,
+        leaseExpiresAt: { gt: serverNow },
+      },
+      data: {
+        status: "waiting",
+        linuxWorkerPoolSessionId: null,
+        leaseExpiresAt: null,
+        lastHeartbeatAt: serverNow,
+        version: { increment: 1 },
+      },
+    });
+    if (updatedRun.count !== 1) throw staleLeaseError();
+    const updatedNode = await tx.loopNodeRun.updateMany({
+      where: {
+        id: input.nodeRunId,
+        loopRunId: input.loopRunId,
+        version: input.nodeRunVersion,
+        status: "running",
+      },
+      data: {
+        status: "waiting_input",
+        waitingReason: PLUGIN_WAIT_REASON,
+        version: { increment: 1 },
+      },
+    });
+    if (updatedNode.count !== 1) throw staleLeaseError();
+    const suspendedLoop = await tx.loopRun.updateMany({
+      where: {
+        id: input.loopRunId,
+        engineKind: "graph_v1",
+        status: "running",
+        version: run.version,
+        projectionVersion: run.projectionVersion,
+      },
+      data: {
+        status: "waiting",
+        statusReason: PLUGIN_WAIT_REASON,
+        projectionVersion: { increment: 1 },
+        version: { increment: 1 },
+      },
+    });
+    if (suspendedLoop.count !== 1) throw staleLeaseError();
+
+    await appendRuntimeEvents(tx, [runtimeEvent({
+      eventType: "loop.node.waiting",
+      aggregateType: "loop_node",
+      aggregateId: input.nodeRunId,
+      aggregateVersion: input.nodeRunVersion + 1,
+      sequence: input.nodeRunVersion + 1,
+      correlationId: input.correlationId,
+      actor: input.actor,
+      occurredAt: input.occurredAt,
+      payload: {
+        loopRunId: input.loopRunId,
+        attemptId: input.attemptId,
+        waitingReason: PLUGIN_WAIT_REASON,
+        wakeAt: input.wakeAt.toISOString(),
+        reason: input.reason,
+      },
+    })]);
+  }, { isolationLevel: "Serializable" });
+}
+
+export async function resumeDueWorkerPluginWait(
+  input: ResumeDueWorkerPluginWaitInput,
+  dependencies: RuntimeDependencies = DEFAULTS,
+): Promise<{ resumed: boolean; duplicate: boolean }> {
+  assertBoundedText(input.commandId, "Plugin wait resume command id", 128);
+  assertValidDate(input.occurredAt, "Plugin wait resume time");
+  return dependencies.db.$transaction(async (tx) => {
+    const attempt = await tx.loopNodeAttempt.findUnique({
+      where: { id: input.attemptId },
+      select: {
+        id: true,
+        loopNodeRunId: true,
+        attempt: true,
+        executorType: true,
+        status: true,
+        agentRunId: true,
+        version: true,
+        checkpoint: true,
+        loopNodeRun: {
+          select: {
+            id: true,
+            loopRunId: true,
+            nodeKey: true,
+            version: true,
+            status: true,
+            waitingReason: true,
+            loopRun: { select: { id: true, engineKind: true, status: true, statusReason: true } },
+          },
+        },
+      },
+    });
+    if (
+      !attempt
+      || attempt.loopNodeRunId !== input.nodeRunId
+      || attempt.attempt !== input.attemptNo
+      || attempt.executorType !== "local"
+      || attempt.agentRunId === null
+      || attempt.loopNodeRun.loopRunId !== input.loopRunId
+      || attempt.loopNodeRun.nodeKey.length === 0
+    ) throw staleLeaseError();
+
+    const checkpoint = isPlainObject(attempt.checkpoint) ? attempt.checkpoint : null;
+    if (
+      checkpoint?.waitingReason !== PLUGIN_WAIT_REASON
+      || checkpoint.resumedCommandId === input.commandId
+    ) {
+      if (checkpoint?.waitingReason === PLUGIN_WAIT_REASON
+        && checkpoint.resumedCommandId === input.commandId
+        && attempt.status === "running") return { resumed: false, duplicate: true };
+      throw staleLeaseError();
+    }
+    const wakeAt = typeof checkpoint.wakeAt === "string" ? new Date(checkpoint.wakeAt) : null;
+    if (
+      !wakeAt
+      || !Number.isFinite(wakeAt.getTime())
+      || wakeAt > input.occurredAt
+      || typeof checkpoint.reason !== "string"
+      || checkpoint.reason.length === 0
+      || checkpoint.reason.length > 512
+      || typeof checkpoint.resumeTokenEncrypted !== "string"
+      || checkpoint.resumeTokenEncrypted.length === 0
+      || typeof checkpoint.resumeTokenHash !== "string"
+      || !/^[a-f0-9]{64}$/u.test(checkpoint.resumeTokenHash)
+    ) throw validationError("Plugin wait checkpoint is invalid");
+    let decryptedResumeToken: string;
+    try {
+      decryptedResumeToken = decryptWorkerSecret(
+        checkpoint.resumeTokenEncrypted,
+        process.env.HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY ?? "",
+        PLUGIN_WAIT_ENCRYPTION_KEY_NAME,
+      );
+    } catch {
+      throw validationError("Plugin wait recovery ticket cannot be authenticated");
+    }
+    if (!timingSafeEqual(
+      createHash("sha256").update(decryptedResumeToken).digest(),
+      Buffer.from(checkpoint.resumeTokenHash, "hex"),
+    )) throw validationError("Plugin wait recovery ticket does not match its digest");
+    if (
+      attempt.status !== "waiting"
+      || attempt.version !== input.attemptVersion
+      || attempt.loopNodeRun.version !== input.nodeRunVersion
+      || attempt.loopNodeRun.status !== "waiting_input"
+      || attempt.loopNodeRun.waitingReason !== PLUGIN_WAIT_REASON
+      || attempt.loopNodeRun.loopRun.id !== input.loopRunId
+      || attempt.loopNodeRun.loopRun.engineKind !== "graph_v1"
+      || attempt.loopNodeRun.loopRun.status !== "waiting"
+      || attempt.loopNodeRun.loopRun.statusReason !== PLUGIN_WAIT_REASON
+    ) throw staleLeaseError();
+
+    const agentRun = await tx.agentRun.findUnique({
+      where: { id: attempt.agentRunId },
+      select: {
+        id: true,
+        status: true,
+        attempt: true,
+        loopRunId: true,
+        loopNodeRunId: true,
+        linuxWorkerPoolSessionId: true,
+        leaseExpiresAt: true,
+      },
+    });
+    if (
+      !agentRun
+      || agentRun.status !== "waiting"
+      || agentRun.attempt !== input.attemptNo
+      || agentRun.loopRunId !== input.loopRunId
+      || agentRun.loopNodeRunId !== input.nodeRunId
+      || agentRun.linuxWorkerPoolSessionId !== null
+      || agentRun.leaseExpiresAt !== null
+    ) throw staleLeaseError();
+
+    const handoff: WorkerPluginWaitResumeHandoff = {
+      wakeAt: wakeAt.toISOString(),
+      reason: checkpoint.reason,
+      state: checkpoint.state,
+      resumeTokenEncrypted: checkpoint.resumeTokenEncrypted,
+      resumeTokenHash: checkpoint.resumeTokenHash,
+    };
+    const updatedAttempt = await tx.loopNodeAttempt.updateMany({
+      where: {
+        id: input.attemptId,
+        loopNodeRunId: input.nodeRunId,
+        attempt: input.attemptNo,
+        executorType: "local",
+        agentRunId: attempt.agentRunId,
+        status: "waiting",
+        version: input.attemptVersion,
+      },
+      data: {
+        status: "running",
+        checkpoint: toPrismaJson({
+          ...checkpoint,
+          pluginWaitResume: handoff,
+          resumedCommandId: input.commandId,
+          resumedAt: input.occurredAt.toISOString(),
+        }),
+        version: { increment: 1 },
+      },
+    });
+    if (updatedAttempt.count !== 1) throw staleLeaseError();
+    const queuedRun = await tx.agentRun.updateMany({
+      where: {
+        id: attempt.agentRunId,
+        status: "waiting",
+        loopRunId: input.loopRunId,
+        loopNodeRunId: input.nodeRunId,
+        linuxWorkerPoolSessionId: null,
+        leaseExpiresAt: null,
+      },
+      data: {
+        status: "queued",
+        leaseGeneration: { increment: 1 },
+        lastHeartbeatAt: input.occurredAt,
+        version: { increment: 1 },
+      },
+    });
+    if (queuedRun.count !== 1) throw staleLeaseError();
+    const updatedNode = await tx.loopNodeRun.updateMany({
+      where: {
+        id: input.nodeRunId,
+        loopRunId: input.loopRunId,
+        version: input.nodeRunVersion,
+        status: "waiting_input",
+        waitingReason: PLUGIN_WAIT_REASON,
+      },
+      data: {
+        status: "running",
+        waitingReason: null,
+        version: { increment: 1 },
+      },
+    });
+    if (updatedNode.count !== 1) throw staleLeaseError();
+    const resumedLoop = await tx.loopRun.updateMany({
+      where: {
+        id: input.loopRunId,
+        engineKind: "graph_v1",
+        status: "waiting",
+        statusReason: PLUGIN_WAIT_REASON,
+      },
+      data: {
+        status: "running",
+        statusReason: null,
+        projectionVersion: { increment: 1 },
+        version: { increment: 1 },
+      },
+    });
+    if (resumedLoop.count !== 1) throw staleLeaseError();
+
+    await appendRuntimeEvents(tx, [runtimeEvent({
+      eventType: "loop.node.resumed",
+      aggregateType: "loop_node",
+      aggregateId: input.nodeRunId,
+      aggregateVersion: input.nodeRunVersion + 1,
+      sequence: input.nodeRunVersion + 1,
+      correlationId: input.correlationId,
+      actor: input.actor,
+      occurredAt: input.occurredAt,
+      payload: {
+        loopRunId: input.loopRunId,
+        attemptId: input.attemptId,
+        waitingReason: PLUGIN_WAIT_REASON,
+        wakeAt: wakeAt.toISOString(),
+        reason: checkpoint.reason,
+      },
+    })]);
+    return { resumed: true, duplicate: false };
+  }, { isolationLevel: "Serializable" });
+}
 
 // Keep retry Attempt IDs aligned with the scheduler's existing deterministic ID
 // so a transaction-created continuation can be claimed by the normal ready scan.
@@ -146,14 +611,19 @@ export function getLoopFailureDecisionRollout(
   };
 }
 
+function isRequirementInputPause(attempt: { status: string; error: unknown }): boolean {
+  return attempt.status === "cancelled" && isPlainObject(attempt.error) && attempt.error.code === "requirement_input";
+}
+
 function legacyFailureDecision(classified: FailureDecision): FailureDecision {
   const base = {
     category: classified.category,
     code: classified.code,
     attemptNo: classified.attemptNo,
     maxRetries: classified.maxRetries,
+    ...(classified.retryBudgetAttemptNo === undefined ? {} : { retryBudgetAttemptNo: classified.retryBudgetAttemptNo }),
   };
-  if (classified.attemptNo <= classified.maxRetries) {
+  if ((classified.retryBudgetAttemptNo ?? classified.attemptNo) <= classified.maxRetries) {
     return {
       ...base,
       disposition: "retry_attempt",
@@ -188,6 +658,8 @@ export interface RequestRuntimeInterventionInput {
   commandId: string;
   reason: string;
   evidence?: unknown;
+  /** A graph node the Agent proved the Run must return to. */
+  suggestedRoute?: string;
   /**
    * References to pages the human must read, already registered with the
    * short-lived proxy. The platform stores only these references in the
@@ -205,6 +677,42 @@ export interface RequestRuntimeInterventionResult {
   loopRunId: string;
   loopNodeRunId: string;
   recovered: boolean;
+}
+
+function resolveAutomationSuggestedRoute(input: {
+  node: {
+    nodeKey: string;
+    loopRun: {
+      runGraphSnapshot: unknown;
+      loopVersion: { graph: unknown } | null;
+    };
+  };
+  run: {
+    runGraphSnapshot: unknown;
+    loopVersion: { graph: unknown } | null;
+  };
+  suggestedRoute: string;
+}): { targetNode: LoopNodeDefinition; edge: LoopEdgeDefinition; graph: LoopGraph } | null {
+  const requested = input.suggestedRoute.trim();
+  if (!requested) return null;
+  try {
+    const graph = parsePublishedLoopVersionGraph(input.run.runGraphSnapshot ?? input.run.loopVersion?.graph);
+    const targetNode = resolveSuggestedRouteNode(graph, requested);
+    if (!targetNode || targetNode.type === "start" || targetNode.key === input.node.nodeKey) return null;
+    const traversals = graph.edges.filter((edge) => edge.source === input.node.nodeKey && edge.target === targetNode.key);
+    const edge = traversals.find((candidate) => candidate.kind === "feedback")
+      ?? traversals[0]
+      ?? {
+        id: virtualDecisionEdgeId(targetNode.key),
+        source: input.node.nodeKey,
+        target: targetNode.key,
+        kind: "feedback" as const,
+        outcome: "rework" as const,
+      };
+    return { targetNode, edge, graph };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -255,6 +763,7 @@ export async function requestRuntimeIntervention(
               nodeKey: true,
               activationNo: true,
               attemptCount: true,
+              inputSnapshot: true,
               status: true,
               version: true,
               loopRun: {
@@ -262,10 +771,25 @@ export async function requestRuntimeIntervention(
                   id: true,
                   projectId: true,
                   taskId: true,
+                  engineKind: true,
+                  loopVersionId: true,
                   status: true,
                   statusReason: true,
                   version: true,
                   projectionVersion: true,
+                  transitionCount: true,
+                  repeatCount: true,
+                  usageAggregate: true,
+                  budgetSnapshot: true,
+                  runGraphSnapshot: true,
+                  loopVersion: {
+                    select: {
+                      id: true,
+                      graph: true,
+                      maxRepeatCount: true,
+                      platformMaxTransitions: true,
+                    },
+                  },
                   task: { select: { assigneeUserId: true, createdById: true } },
                 },
               },
@@ -277,11 +801,20 @@ export async function requestRuntimeIntervention(
 
       const node = attempt.loopNodeRun;
       const run = node.loopRun;
+      // Status alone is insufficient: pre-fix activations can remain running
+      // after a restart. Fence their writes against the latest activation.
+      const currentActivation = await tx.loopNodeRun.findFirst({
+        where: { loopRunId: run.id, nodeKey: node.nodeKey },
+        orderBy: [{ activationNo: "desc" }, { id: "desc" }],
+        select: { activationNo: true },
+      });
+      if (!currentActivation || currentActivation.activationNo !== node.activationNo) throw staleLeaseError();
       const existing = await tx.workflowInteraction.findUnique({
         where: {
-          loopNodeRunId_activationNo_kind: {
+          loopNodeRunId_activationNo_attemptKey_kind: {
             loopNodeRunId: node.id,
             activationNo: node.activationNo,
+            attemptKey: TUI_PAGE_ATTEMPT_KEY_SENTINEL,
             kind: "runtime_intervention",
           },
         },
@@ -312,6 +845,205 @@ export async function requestRuntimeIntervention(
           || attempt.status !== "running"
           || attempt.attempt !== node.attemptCount
         ) throw staleLeaseError();
+
+        const automationRoute = run.engineKind === "graph_v1" && input.suggestedRoute && run.loopVersion
+          ? resolveAutomationSuggestedRoute({ node, run, suggestedRoute: input.suggestedRoute })
+          : null;
+
+        if (automationRoute) {
+          const transition = applyTransitionBudget({
+            counters: parseTransitionCounters(run.usageAggregate),
+            edge: automationRoute.edge,
+            limits: {
+              maxRepeatCount: Math.min(
+                parseRuntimeBudget(run.budgetSnapshot).maxRepeatCount,
+                run.loopVersion?.maxRepeatCount ?? 1,
+                automationRoute.graph.limits.maxRepeatCount,
+                20,
+              ),
+              maxTransitions: Math.min(
+                parseRuntimeBudget(run.budgetSnapshot).maxTransitions,
+                run.loopVersion?.platformMaxTransitions ?? calculateMaxTransitions(automationRoute.graph),
+                calculateMaxTransitions(automationRoute.graph),
+                1_024,
+              ),
+            },
+            progressFingerprint: fingerprintJsonValue({
+              targetNodeKey: automationRoute.targetNode.key,
+              reason,
+              evidence: input.evidence ?? null,
+            }),
+          });
+          if (!transition.ok) throw validationError(`Automation route is exhausted: ${transition.reason}`);
+
+          const previousTarget = await tx.loopNodeRun.findFirst({
+            where: { loopRunId: run.id, nodeKey: automationRoute.targetNode.key },
+            orderBy: { activationNo: "desc" },
+            select: { activationNo: true, inputSnapshot: true },
+          });
+          if (!previousTarget || typeof previousTarget.activationNo !== "number") {
+            throw validationError("Automation route has no prior target activation");
+          }
+
+          const targetActivationNo = previousTarget.activationNo + 1;
+          await tx.loopNodeRun.create({
+            data: {
+              id: buildNodeRunId(run.id, automationRoute.targetNode.key, targetActivationNo),
+              loopRunId: run.id,
+              nodeKey: automationRoute.targetNode.key,
+              activationNo: targetActivationNo,
+              status: "ready",
+              inputSnapshot: previousTarget.inputSnapshot as never,
+              attemptCount: 0,
+              version: 1,
+              readyAt: input.occurredAt,
+            },
+          });
+
+          const routedAttempt = await tx.loopNodeAttempt.updateMany({
+            where: { id: attempt.id, loopNodeRunId: node.id, status: "running", version: attempt.version },
+            data: {
+              status: "failed",
+              error: toPrismaJson({
+                code: "automation_route_requested",
+                reason,
+                suggestedRoute: automationRoute.targetNode.key,
+              }),
+              finishedAt: input.occurredAt,
+              version: { increment: 1 },
+            },
+          });
+          if (routedAttempt.count !== 1) throw staleLeaseError();
+
+          const routedNode = await tx.loopNodeRun.updateMany({
+            where: { id: node.id, loopRunId: run.id, status: "running", version: node.version },
+            data: {
+              status: "blocked",
+              waitingReason: "automation:routed",
+              selectedEdgeId: automationRoute.edge.id,
+              finishedAt: input.occurredAt,
+              version: { increment: 1 },
+            },
+          });
+          if (routedNode.count !== 1) throw staleLeaseError();
+
+          const routedRun = await tx.loopRun.updateMany({
+            where: {
+              id: run.id,
+              engineKind: "graph_v1",
+              status: "running",
+              version: run.version,
+              projectionVersion: run.projectionVersion,
+            },
+            data: {
+              status: "running",
+              statusReason: null,
+              transitionCount: transition.counters.transitions,
+              repeatCount: transition.counters.repeats,
+              usageAggregate: toPrismaJson(transition.counters),
+              version: { increment: 1 },
+              projectionVersion: { increment: 1 },
+            },
+          });
+          if (routedRun.count !== 1) throw staleLeaseError();
+
+          const command = {
+            commandId: input.commandId,
+            correlationId: input.correlationId ?? `loop:${run.id}`,
+            causationId: attempt.id,
+            actor: input.actor,
+            payload: { source: input.actor.type, reason, suggestedRoute: automationRoute.targetNode.key },
+            issuedAt: input.occurredAt,
+          } as const;
+          const opened = await createWorkflowInteractionRecord({
+            command,
+            projectId: run.projectId,
+            taskId: run.taskId,
+            loopRunId: run.id,
+            loopNodeRunId: node.id,
+            activationNo: node.activationNo,
+            kind: "runtime_intervention",
+            policySnapshot: {
+              source: input.actor.type,
+              reason,
+              automationRoute: automationRoute.targetNode.key,
+              evidence: input.evidence ?? null,
+            },
+          }, tx as never);
+          await appendWorkflowInteractionMessageRecord({
+            command: {
+              ...command,
+              commandId: `${input.commandId}:route`,
+              causationId: input.commandId,
+            },
+            interactionId: opened.result.id,
+            message: {
+              body: `自动回流到 ${automationRoute.targetNode.key}：${reason}`,
+              answers: {},
+              attachmentIds: [],
+              mentionedUserIds: [],
+            },
+          }, tx as never);
+          const closed = await closeWorkflowInteraction({
+            interactionId: opened.result.id,
+            expectedVersion: opened.result.version,
+            status: "confirmed",
+            actor: toWorkflowDecisionActor(input.actor),
+            commandId: input.commandId,
+            reason,
+            selectedEdgeId: automationRoute.edge.id,
+            occurredAt: input.occurredAt,
+          }, tx as never);
+
+          applied = {
+            result: {
+              interactionId: opened.result.id,
+              status: "routed",
+              version: closed.version,
+              loopRunId: run.id,
+              loopNodeRunId: node.id,
+              recovered: false,
+            },
+            events: [
+              ...opened.events,
+              runtimeEvent({
+                eventType: "loop.node.failed",
+                aggregateType: "loop_node",
+                aggregateId: node.id,
+                aggregateVersion: node.version + 1,
+                sequence: node.version + 1,
+                correlationId: command.correlationId,
+                commandId: input.commandId,
+                actor: input.actor,
+                occurredAt: input.occurredAt,
+                payload: {
+                  loopRunId: run.id,
+                  nodeKey: node.nodeKey,
+                  activationNo: node.activationNo,
+                  reason: "automation:suggested_route",
+                  targetNodeKey: automationRoute.targetNode.key,
+                },
+              }),
+              runtimeEvent({
+                eventType: "loop.intervention.requested",
+                aggregateType: "run",
+                aggregateId: run.id,
+                aggregateVersion: run.version + 1,
+                sequence: run.version + 1,
+                correlationId: command.correlationId,
+                commandId: input.commandId,
+                actor: input.actor,
+                occurredAt: input.occurredAt,
+                payload: {
+                  loopNodeRunId: node.id,
+                  loopNodeAttemptId: attempt.id,
+                  reason,
+                  automationRoute: automationRoute.targetNode.key,
+                },
+              }),
+            ],
+          };
+        } else {
 
         const blockedAttempt = await tx.loopNodeAttempt.updateMany({
           where: { id: attempt.id, loopNodeRunId: node.id, status: "running", version: attempt.version },
@@ -435,6 +1167,7 @@ export async function requestRuntimeIntervention(
           },
           events,
         };
+        }
       }
 
       await appendRuntimeEvents(tx, applied.events);
@@ -524,6 +1257,7 @@ export async function recoverLegacyLoopIntervention(
         activationNo: true,
         status: true,
         waitingReason: true,
+        selectedEdgeId: true,
         version: true,
         inputSnapshot: true,
         attempts: {
@@ -554,9 +1288,10 @@ export async function recoverLegacyLoopIntervention(
 
     const existing = await tx.workflowInteraction.findUnique({
       where: {
-        loopNodeRunId_activationNo_kind: {
+        loopNodeRunId_activationNo_attemptKey_kind: {
           loopNodeRunId: node.id,
           activationNo: node.activationNo,
+          attemptKey: TUI_PAGE_ATTEMPT_KEY_SENTINEL,
           kind: "runtime_intervention",
         },
       },
@@ -566,6 +1301,7 @@ export async function recoverLegacyLoopIntervention(
       const superseded = latestActivation === null
         || latestActivation.id !== node.id
         || latestActivation.activationNo !== node.activationNo
+        || Boolean(node.selectedEdgeId)
         || node.status !== "waiting_intervention";
       if (superseded && existing.status === "open") {
         const expired = await closeWorkflowInteraction({
@@ -578,8 +1314,17 @@ export async function recoverLegacyLoopIntervention(
           selectedEdgeId: null,
           occurredAt: input.occurredAt,
         }, tx as never);
+        // A routed failure remains failed as historical evidence. Its active
+        // successor may already hold a Worker lease and must not be restarted.
+        if (node.selectedEdgeId && node.status === "waiting_intervention") {
+          const restored = await tx.loopNodeRun.updateMany({
+            where: { id: node.id, status: "waiting_intervention", version: node.version, selectedEdgeId: node.selectedEdgeId },
+            data: { status: "failed", waitingReason: null, version: { increment: 1 } },
+          });
+          if (restored.count !== 1) throw staleLeaseError();
+        }
         const readyNode = await tx.loopNodeRun.findFirst({
-          where: { loopRunId: input.loopRunId, status: "ready" },
+          where: { loopRunId: input.loopRunId, status: { in: ["ready", "running"] } },
           orderBy: [{ activationNo: "desc" }, { updatedAt: "desc" }],
           select: { id: true, activationNo: true },
         });
@@ -641,6 +1386,12 @@ export async function recoverLegacyLoopIntervention(
           reasonCode: node.waitingReason?.replace(/^runtime_intervention:/u, "") ?? null,
         };
       }
+      return { recovered: false, interactionId: null, loopNodeRunId: node.id, reasonCode: null };
+    }
+
+    // Historical failed activations remain as evidence, but must never pause
+    // a newer execution just because the Run is read by a client.
+    if (node.selectedEdgeId || !latestActivation || latestActivation.id !== node.id || latestActivation.activationNo !== node.activationNo) {
       return { recovered: false, interactionId: null, loopNodeRunId: node.id, reasonCode: null };
     }
 
@@ -896,6 +1647,9 @@ function legacyFailureResult(value: unknown): LoopNodeResult {
 }
 
 function legacyInterventionDescription(code: string, output: unknown): string {
+  if (code === "stage_artifact_ambiguous") {
+    return "阶段结果检查已暂停：执行规则中的文件路径未能解析，无法定位应检查的文件。这是执行规则问题，无需重新提交确认，也无需填写内部变量。请联系维护人员检查任务与章节的路径绑定，修复后从当前节点继续。";
+  }
   const source = recordValue(output);
   const detail = typeof source.summary === "string" ? source.summary : typeof source.message === "string" ? source.message : "历史失败状态需要人工确认。";
   return `历史 Loop 失败（${code}）需要人工介入：${detail}`;
@@ -908,6 +1662,9 @@ export interface CreateGraphLoopRunInput {
   triggerType: string;
   sourceEventId: string;
   commandId?: string;
+  /** Rechecked inside the same Serializable transaction as receipt/Run creation. */
+  continuationFence?: { loopRunId: string; version: number; sourceNodeId: string };
+  supersedeTaskRuns?: boolean;
   scheduledTaskRunId?: string;
   scheduledTaskPreparationFence?: {
     scheduledTaskRunId: string;
@@ -952,6 +1709,15 @@ export async function createGraphLoopRun(
   const runGraphSnapshot = verifiedRunGraph?.snapshot;
   const runGraphSnapshotVersion = verifiedRunGraph?.snapshotVersion;
   const createRun = (): Promise<{ id: string; engineKind: "graph_v1" }> => dependencies.db.$transaction(async (tx) => {
+      const serialTaskEntry = input.continuationFence || input.supersedeTaskRuns;
+      if (serialTaskEntry) {
+        if (!input.taskId || parent !== undefined) throw validationError("Root Task identity is required for continuation or restart");
+        // Take the Task lock before any Serializable read. A receipt read first
+        // can hold a shared index-gap lock while waiting here, deadlocking the
+        // current owner when it inserts its receipt.
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM Task WHERE id = ${input.taskId} FOR UPDATE`;
+        if (locked.length !== 1) throw validationError("Task is unavailable");
+      }
       const existing = await tx.triggerReceipt.findUnique({
         where: { bindingId_triggerType_sourceEventId: {
           bindingId: input.bindingId,
@@ -961,6 +1727,15 @@ export async function createGraphLoopRun(
         include: { loopRun: { select: { id: true, engineKind: true } } },
       });
       if (existing?.loopRun) return graphRunResult(existing.loopRun);
+
+      let taskRunCreatedAt: Date | undefined;
+      if (serialTaskEntry) {
+        const latest = await tx.loopRun.findFirst({ where: { taskId: input.taskId!, parentLoopRunId: null }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+        // Keep a strict per-Task insertion order even within the same DB clock
+        // millisecond, and when a caller captured occurredAt before taking lock.
+        taskRunCreatedAt = new Date(Math.max(Date.now(), (latest?.createdAt.getTime() ?? 0) + 1));
+      }
+      if (input.continuationFence) await assertLoopContinuationFence(tx, input);
 
       const preparationFence = input.scheduledTaskPreparationFence;
       if (preparationFence !== undefined) {
@@ -1083,6 +1858,23 @@ export async function createGraphLoopRun(
       const startNode = startNodes[0];
       const startNodeRunId = buildNodeRunId(input.id, startNode.key, 1);
 
+      if (input.supersedeTaskRuns) {
+        const active = await tx.loopRun.findMany({ where: {
+          taskId: input.taskId!, parentLoopRunId: null,
+          status: { in: ["created", "pending", "running", "paused", "waiting", "waiting_approval"] },
+        }, select: { id: true, status: true, version: true } });
+        for (const prior of active) {
+          const changed = await tx.loopRun.updateMany({ where: { id: prior.id, status: prior.status, version: prior.version },
+            data: { status: "cancelled", stopReason: "superseded_by_restart", finishedAt: input.occurredAt, version: { increment: 1 } } });
+          if (changed.count !== 1) throw staleLeaseError();
+          await invalidateLoopRunAgentLeases({ tx, loopRunId: prior.id, reason: "cancel", now: input.occurredAt });
+          await appendRuntimeEvents(tx, [runtimeEvent({ eventType: "loop.run.cancelled", aggregateType: "run", aggregateId: prior.id,
+            aggregateVersion: prior.version + 1, sequence: prior.version + 1, correlationId: input.correlationId,
+            actor: input.actor, occurredAt: input.occurredAt,
+            payload: { reason: "superseded_by_restart", successorRunId: input.id, projectId: input.projectId } })]);
+        }
+      }
+
       await tx.triggerReceipt.create({
         data: {
           id: input.triggerReceiptId,
@@ -1127,6 +1919,7 @@ export async function createGraphLoopRun(
           projectionVersion: 1,
           version: 1,
           startedAt: input.occurredAt,
+          ...(taskRunCreatedAt ? { createdAt: taskRunCreatedAt } : {}),
         },
       });
       await tx.loopNodeRun.create({
@@ -1210,6 +2003,36 @@ export async function createGraphLoopRun(
   }
 }
 
+async function assertLoopContinuationFence(tx: RuntimeTx, input: CreateGraphLoopRunInput): Promise<void> {
+  const fence = input.continuationFence!;
+  const source = await tx.loopRun.findUnique({ where: { id: fence.loopRunId }, include: { nodeRuns: true } });
+  const reject = (code: string): never => { throw Object.assign(new Error("自动续跑条件已变化，已停止创建后续运行。"), { code }); };
+  if (!source || source.version !== fence.version || source.status !== "completed"
+    || source.taskId !== input.taskId || source.projectId !== input.projectId
+    || source.bindingId !== input.bindingId || source.loopVersionId !== input.loopVersionId
+    || source.parentLoopRunId !== null) return reject("loop_continuation_source_changed");
+  const plan = planLoopContinuation(source);
+  if (plan.kind !== "continue" || plan.sourceNodeId !== fence.sourceNodeId) return reject("loop_continuation_source_changed");
+  const nextInput = { ...recordValue(source.inputSnapshot), _loopContinuation: plan.marker };
+  if (fingerprintJsonValue(nextInput) !== fingerprintJsonValue(input.inputSnapshot)) reject("loop_continuation_source_changed");
+  for (const key of ["bindingSnapshot", "executionSnapshot", "policySnapshot", "grantSnapshot", "runGraphSnapshot", "budgetSnapshot"] as const) {
+    if (fingerprintJsonValue(source[key] ?? null) !== fingerprintJsonValue(input[key] ?? null)) reject("loop_continuation_source_changed");
+  }
+  const task = await tx.task.findUnique({ where: { id: input.taskId! }, select: { id: true, projectId: true, statusCategory: true, archivedAt: true } });
+  if (!task || task.projectId !== input.projectId || task.archivedAt
+    || task.statusCategory === "completed" || task.statusCategory === "cancelled") reject("loop_continuation_task_closed");
+  // An old completion event must not overtake a manual restart, even when the
+  // newer Run has already finished. Serializable isolation protects this scan.
+  const superseding = await tx.loopRun.findFirst({ where: {
+    taskId: input.taskId!, parentLoopRunId: null, id: { not: source.id },
+    OR: [
+      { createdAt: { gte: source.createdAt } },
+      { status: { in: ["pending", "running", "paused", "waiting", "waiting_approval"] } },
+    ],
+  }, select: { id: true } });
+  if (superseding) reject("loop_continuation_superseded");
+}
+
 export interface ActivateLoopNodeInput {
   loopRunId: string;
   nodeRunId: string;
@@ -1218,12 +2041,20 @@ export interface ActivateLoopNodeInput {
   activationNo: number;
   inputSnapshot: unknown;
   executionTarget: "platform" | "local";
+  /**
+   * Persisted plane marker for targets whose machine executor sits behind the
+   * company execution gateway. Execution still runs on the local plane, but the
+   * NodeRun records the gateway so desktop Workers can never claim that lease.
+   */
+  persistedExecutionTarget?: "platform" | "local" | "execution_gateway";
   attemptId: string;
   agentRun?: {
     id: string;
     projectId?: string | null;
     agentProfileId: string;
     inputSnapshot: unknown;
+    leaseGeneration?: number;
+    lastEventSequence?: number;
   };
   occurredAt: Date;
   correlationId: string;
@@ -1290,9 +2121,14 @@ export async function activateLoopNode(
       throw validationError("Graph AgentRun project does not match its LoopRun");
     }
 
-    const subloopAttemptCount = await tx.loopNodeAttempt.count({
+    const activationAttempts = await tx.loopNodeAttempt.findMany({
       where: { loopNodeRunId: readyNode.id },
+      select: { status: true, error: true },
     });
+    const subloopAttemptCount = activationAttempts.filter((candidate) => !(
+      isRequirementInputPause(candidate)
+      || (isPlainObject(candidate.error) && candidate.error.code === WORKER_ATTEMPT_ABANDONED_REASON)
+    )).length;
     const attemptNo = readyNode.attemptCount + 1;
     const scheduledAttempt = await tx.loopNodeAttempt.findUnique({
       where: { loopNodeRunId_attempt: { loopNodeRunId: readyNode.id, attempt: attemptNo } },
@@ -1409,7 +2245,7 @@ export async function activateLoopNode(
       },
       data: {
         status: "running",
-        selectedExecutionTarget: input.executionTarget,
+        selectedExecutionTarget: input.persistedExecutionTarget ?? input.executionTarget,
         attemptCount: { increment: 1 },
         version: { increment: 1 },
         startedAt: input.occurredAt,
@@ -1428,6 +2264,8 @@ export async function activateLoopNode(
           attempt: attemptNo,
           agentProfileId: input.agentRun.agentProfileId,
           status: "queued",
+          ...(input.agentRun.leaseGeneration === undefined ? {} : { leaseGeneration: input.agentRun.leaseGeneration }),
+          ...(input.agentRun.lastEventSequence === undefined ? {} : { lastEventSequence: input.agentRun.lastEventSequence }),
           inputSnapshot: toPrismaJson(input.agentRun.inputSnapshot),
         },
       });
@@ -1509,6 +2347,598 @@ export async function activateLoopNode(
   return activation;
 }
 
+/**
+ * Stable code recorded when a gateway assignment stays unclaimed past its
+ * lease window. The Attempt and AgentRun fail closed; the NodeRun is requeued
+ * so the normal retry policy decides whether the Run may try again.
+ */
+export const GATEWAY_EXECUTION_CLAIM_TIMEOUT_CODE = "gateway_execution_claim_timeout";
+/**
+ * Stable code recorded once an assignment exhausted its claim-timeout budget.
+ * At that point the NodeRun fails instead of returning to Ready, so the
+ * scheduler cannot reactivate it forever.
+ */
+export const GATEWAY_EXECUTION_CLAIM_TIMEOUT_EXHAUSTED_CODE = "gateway_execution_claim_timeout_exhausted";
+/**
+ * A gateway may only dispatch while it holds leadership, so a leader whose
+ * heartbeat is older than this window is not a dispatch candidate.
+ */
+export const GATEWAY_EXECUTION_LEADER_HEARTBEAT_STALE_MS = 90_000;
+/**
+ * Default number of consecutive unclaimed-assignment timeouts tolerated before
+ * the NodeRun fails closed. Mirrors the bounded technical-recovery precedent:
+ * infrastructure retries are limited instead of unbounded.
+ */
+export const GATEWAY_EXECUTION_DEFAULT_MAX_CLAIM_TIMEOUTS = 3;
+const GATEWAY_EXECUTION_DEFAULT_CLAIM_TIMEOUT_MS = 30 * 60_000;
+const GATEWAY_EXECUTION_PERSISTED_TARGET = "execution_gateway" as const;
+
+export interface GatewayExecutionTargetSnapshot {
+  type: "execution_gateway";
+  companyId: string | null;
+  haGroupId: string | null;
+  installationId: string | null;
+}
+
+/**
+ * Reads the frozen `executionSnapshot.target` of a Run that executes on the
+ * company execution gateway. Older Runs may only carry `{type}`; the HA group
+ * is then resolved from the Project binding at readiness time.
+ */
+export function parseGatewayExecutionTarget(value: unknown): GatewayExecutionTargetSnapshot | null {
+  const snapshot = isPlainObject(value) ? value : null;
+  const target = snapshot && isPlainObject(snapshot.target) ? snapshot.target : null;
+  if (target?.type !== GATEWAY_EXECUTION_PERSISTED_TARGET) return null;
+  return {
+    type: GATEWAY_EXECUTION_PERSISTED_TARGET,
+    companyId: target.companyId === undefined
+      ? null
+      : gatewayBoundedText(target.companyId, "Gateway execution target company", 64),
+    haGroupId: target.haGroupId === undefined
+      ? null
+      : gatewayHexId(target.haGroupId, "Gateway execution target HA group"),
+    installationId: target.installationId === undefined
+      ? null
+      : gatewayBoundedText(target.installationId, "Gateway execution target installation", 191),
+  };
+}
+
+/** Deterministic AgentRun identity for one gateway Attempt; never re-synthesized per retry. */
+export function buildGatewayExecutionAgentRunId(nodeRunId: string, attemptNo: number): string {
+  if (!Number.isInteger(attemptNo) || attemptNo < 1) throw validationError("Gateway execution attempt number is invalid");
+  return boundedPersistenceId("agent_run", [nodeRunId, `attempt:${attemptNo}`], 96);
+}
+
+export interface GatewayExecutionReadinessInput {
+  projectId: string;
+  executionSnapshot: unknown;
+  bindingSnapshot: unknown;
+  now: Date;
+}
+
+export interface GatewayExecutionReadiness {
+  ready: boolean;
+  reason: LoopConfigurationWaitingReason | null;
+  configurationVersion: string;
+  evidence: LoopConfigurationReadinessEvidence;
+  companyId: string;
+  haGroupId: string;
+  installationId: string | null;
+}
+
+/**
+ * Derives gateway dispatch readiness from persisted facts only: the Project's
+ * company scope, the bound HA group and a fresh leader of that group. It never
+ * creates an Attempt lease; the caller either activates or parks the NodeRun.
+ */
+export async function readGatewayExecutionReadiness(
+  input: GatewayExecutionReadinessInput,
+  dependencies: { db: RuntimeDb } = DEFAULTS,
+): Promise<GatewayExecutionReadiness> {
+  assertBoundedText(input.projectId, "Gateway execution projectId", 64);
+  assertValidDate(input.now, "Gateway execution readiness time");
+  const target = parseGatewayExecutionTarget(input.executionSnapshot);
+  if (!target) throw validationError("Gateway execution target is missing");
+  const binding = parseGatewayBindingSnapshot(input.bindingSnapshot);
+  return dependencies.db.$transaction(async (tx) => {
+    const project = await tx.project.findUnique({
+      where: { id: input.projectId },
+      select: { id: true, companyId: true, ownerType: true, ownerUserId: true },
+    });
+    if (!project) throw validationError("Gateway execution Project is unavailable");
+    if (
+      project.ownerType !== "company"
+      || typeof project.companyId !== "string"
+      || project.companyId.trim() === ""
+      || project.ownerUserId
+    ) {
+      throw validationError("Gateway execution requires a company Project");
+    }
+    const companyId = project.companyId.trim();
+    if (target.companyId !== null && target.companyId !== companyId) {
+      throw validationError("Gateway execution target belongs to another company");
+    }
+    const companyDigest = gatewayCompanyDigest(companyId);
+    let haGroupId = target.haGroupId;
+    if (haGroupId === null) {
+      const bindings = await tx.gatewayProjectBinding.findMany({
+        where: {
+          projectDigest: gatewayProjectDigest(input.projectId),
+          companyDigest,
+          status: "active",
+        },
+        take: 2,
+      });
+      if (bindings.length === 0) throw validationError("Gateway execution Project is not bound to a gateway");
+      if (bindings.length > 1) throw validationError("Gateway execution Project has ambiguous gateway bindings");
+      haGroupId = String(bindings[0]!.haGroupId);
+    }
+    const group = await tx.gatewayHaGroup.findUnique({ where: { id: haGroupId } });
+    const groupUsable = Boolean(group)
+      && group!.companyDigest === companyDigest
+      && !group!.archivedAt;
+    const leader = groupUsable
+      ? await tx.gatewayNode.findFirst({
+          where: {
+            companyDigest,
+            haGroupId,
+            role: "leader",
+            status: "online",
+            revokedAt: null,
+            lastSeenAt: { gt: new Date(input.now.getTime() - GATEWAY_EXECUTION_LEADER_HEARTBEAT_STALE_MS) },
+          },
+          orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }],
+          select: { id: true },
+        })
+      : null;
+    const agentProfileId = binding.allowedAgentProfileIds[0] ?? null;
+    const evidence: LoopConfigurationReadinessEvidence = {
+      bindingId: binding.id,
+      bindingVersion: binding.version,
+      agentProfileId,
+      provider: null,
+      workerId: leader ? `gateway:${String(leader.id)}` : null,
+      workerVersion: null,
+      deviceId: null,
+      runtimeProfileId: null,
+      runtimeVersion: null,
+      workspaceBindingId: null,
+      workspaceConfigurationVersion: null,
+      automationGrantId: null,
+      automationGrantVersion: null,
+    };
+    const reason: LoopConfigurationWaitingReason | null = agentProfileId === null
+      ? "profile_not_allowed"
+      : leader === null
+        ? "worker_offline"
+        : null;
+    return {
+      ready: reason === null,
+      reason,
+      configurationVersion: gatewayReadinessConfigurationVersion(evidence),
+      evidence,
+      companyId,
+      haGroupId,
+      installationId: target.installationId,
+    };
+  });
+}
+
+export interface ActivateGatewayExecutionTargetInput {
+  loopRunId: string;
+  projectId: string;
+  nodeRunId: string;
+  nodeRunVersion: number;
+  nodeKey: string;
+  activationNo: number;
+  attemptCount: number;
+  inputSnapshot: unknown;
+  occurredAt: Date;
+  correlationId: string;
+  actor: OrchestrationActor;
+}
+
+export type ActivateGatewayExecutionTargetResult =
+  | {
+      status: "activated" | "already_activated";
+      nodeRunId: string;
+      attemptId: string;
+      agentRunId: string;
+      attemptNo: number;
+      leaseGeneration: number;
+    }
+  | {
+      status: "waiting_configuration";
+      reason: LoopConfigurationWaitingReason;
+      configurationVersion: string;
+      evidence: LoopConfigurationReadinessEvidence;
+      recipientUserId: string;
+    };
+
+/**
+ * Activates one Ready graph node whose frozen execution target is the company
+ * execution gateway. The write path reuses the standard activation CAS so an
+ * offline gateway, a retried scheduler tick or an HA leader switch can never
+ * create a second Attempt or AgentRun.
+ */
+export async function activateGatewayExecutionTarget(
+  input: ActivateGatewayExecutionTargetInput,
+  dependencies: { db: RuntimeDb } = DEFAULTS,
+): Promise<ActivateGatewayExecutionTargetResult> {
+  assertBoundedText(input.loopRunId, "Gateway execution LoopRun id", 96);
+  assertBoundedText(input.projectId, "Gateway execution projectId", 64);
+  assertBoundedText(input.nodeRunId, "Gateway execution NodeRun id", 96);
+  assertBoundedText(input.nodeKey, "Gateway execution nodeKey", 96);
+  assertBoundedText(input.correlationId, "Gateway execution correlationId", 96);
+  if (!Number.isInteger(input.nodeRunVersion) || input.nodeRunVersion < 1) {
+    throw validationError("Gateway execution NodeRun version is invalid");
+  }
+  if (!Number.isInteger(input.activationNo) || input.activationNo < 1) {
+    throw validationError("Gateway execution activation number is invalid");
+  }
+  if (!Number.isInteger(input.attemptCount) || input.attemptCount < 0) {
+    throw validationError("Gateway execution attempt count is invalid");
+  }
+  assertValidDate(input.occurredAt, "Gateway execution activation time");
+
+  const replay = await loadExistingGatewayActivation(dependencies, input);
+  if (replay) return { status: "already_activated", nodeRunId: input.nodeRunId, ...replay };
+
+  const run = await dependencies.db.$transaction(async (tx) => tx.loopRun.findUnique({
+    where: { id: input.loopRunId },
+    select: { projectId: true, executionSnapshot: true, bindingSnapshot: true },
+  }));
+  if (!run) throw validationError("Gateway execution LoopRun is unavailable");
+  if (run.projectId !== input.projectId) throw validationError("Gateway execution LoopRun belongs to another Project");
+  const binding = parseGatewayBindingSnapshot(run.bindingSnapshot);
+  if (!binding.createdByUserId) throw validationError("Gateway execution binding creator is invalid");
+  const readiness = await readGatewayExecutionReadiness({
+    projectId: input.projectId,
+    executionSnapshot: run.executionSnapshot,
+    bindingSnapshot: run.bindingSnapshot,
+    now: input.occurredAt,
+  }, dependencies);
+  if (!readiness.ready) {
+    if (readiness.reason === null) throw validationError("Gateway execution readiness is inconsistent");
+    return {
+      status: "waiting_configuration",
+      reason: readiness.reason,
+      configurationVersion: readiness.configurationVersion,
+      evidence: readiness.evidence,
+      recipientUserId: binding.createdByUserId,
+    };
+  }
+  const agentProfileId = readiness.evidence.agentProfileId;
+  if (!agentProfileId) throw validationError("Gateway execution Agent Profile identity is missing");
+
+  const attemptNo = input.attemptCount + 1;
+  const attemptId = buildLoopNodeAttemptId(input.nodeRunId, attemptNo);
+  const agentRunId = buildGatewayExecutionAgentRunId(input.nodeRunId, attemptNo);
+  try {
+    await activateLoopNode({
+      loopRunId: input.loopRunId,
+      nodeRunId: input.nodeRunId,
+      nodeRunVersion: input.nodeRunVersion,
+      nodeKey: input.nodeKey,
+      activationNo: input.activationNo,
+      inputSnapshot: input.inputSnapshot,
+      executionTarget: "local",
+      persistedExecutionTarget: GATEWAY_EXECUTION_PERSISTED_TARGET,
+      attemptId,
+      agentRun: {
+        id: agentRunId,
+        projectId: input.projectId,
+        agentProfileId,
+        inputSnapshot: input.inputSnapshot,
+        // First lease is released explicitly so gateway claims start from a
+        // known generation and event sequence instead of an implicit default.
+        leaseGeneration: 0,
+        lastEventSequence: 0,
+      },
+      occurredAt: input.occurredAt,
+      correlationId: input.correlationId,
+      actor: input.actor,
+    }, dependencies);
+  } catch (error) {
+    if (gatewayErrorCode(error) !== "stale_lease") throw error;
+    const concurrent = await loadExistingGatewayActivation(dependencies, input);
+    if (concurrent) return { status: "already_activated", nodeRunId: input.nodeRunId, ...concurrent };
+    throw error;
+  }
+  return {
+    status: "activated",
+    nodeRunId: input.nodeRunId,
+    attemptId,
+    agentRunId,
+    attemptNo,
+    leaseGeneration: 0,
+  };
+}
+
+export interface ExpireUnclaimedGatewayAssignmentsInput {
+  now: Date;
+  timeoutMs?: number;
+  /**
+   * Consecutive claim timeouts tolerated before the NodeRun fails closed.
+   * Defaults to `GATEWAY_EXECUTION_DEFAULT_MAX_CLAIM_TIMEOUTS`.
+   */
+  maxClaimTimeouts?: number;
+  limit?: number;
+  correlationId?: string;
+  actor?: OrchestrationActor;
+}
+
+/**
+ * Fails closed on gateway assignments that were activated but never claimed by
+ * a Worker within `timeoutMs`. Timeouts are bounded: while the budget lasts the
+ * NodeRun returns to Ready with the plain timeout code, and on the last
+ * tolerated timeout the NodeRun, Attempt and AgentRun all record the
+ * `gateway_execution_claim_timeout_exhausted` code and the node never reactivates.
+ */
+export async function expireUnclaimedGatewayAssignments(
+  input: ExpireUnclaimedGatewayAssignmentsInput,
+  dependencies: { db: RuntimeDb } = DEFAULTS,
+): Promise<{ scanned: number; expired: number }> {
+  assertValidDate(input.now, "Gateway claim timeout scan time");
+  const timeoutMs = input.timeoutMs ?? GATEWAY_EXECUTION_DEFAULT_CLAIM_TIMEOUT_MS;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1) throw validationError("Gateway claim timeout is invalid");
+  const maxClaimTimeouts = input.maxClaimTimeouts ?? GATEWAY_EXECUTION_DEFAULT_MAX_CLAIM_TIMEOUTS;
+  if (!Number.isInteger(maxClaimTimeouts) || maxClaimTimeouts < 1 || maxClaimTimeouts > 100) {
+    throw validationError("Gateway claim timeout budget is invalid");
+  }
+  const limit = input.limit ?? 100;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1_000) throw validationError("Gateway claim timeout limit is invalid");
+  const cutoff = new Date(input.now.getTime() - timeoutMs);
+  const actor = input.actor ?? { type: "system" as const, id: "gateway-claim-timeout" };
+  return dependencies.db.$transaction(async (tx) => {
+    const candidates = await tx.loopNodeRun.findMany({
+      where: {
+        status: "running",
+        selectedExecutionTarget: GATEWAY_EXECUTION_PERSISTED_TARGET,
+        startedAt: { lte: cutoff },
+      },
+      orderBy: [{ startedAt: "asc" }, { id: "asc" }],
+      take: limit,
+      select: {
+        id: true,
+        loopRunId: true,
+        nodeKey: true,
+        activationNo: true,
+        version: true,
+        startedAt: true,
+      },
+    });
+    let expired = 0;
+    for (const nodeRun of candidates) {
+      const attempt = await tx.loopNodeAttempt.findFirst({
+        where: { loopNodeRunId: nodeRun.id, status: "running", agentRunId: { not: null } },
+        orderBy: [{ attempt: "desc" }],
+        select: { id: true, attempt: true, agentRunId: true, version: true },
+      });
+      if (!attempt || typeof attempt.agentRunId !== "string" || attempt.agentRunId.trim() === "") continue;
+      const agentRun = await tx.agentRun.findUnique({
+        where: { id: attempt.agentRunId },
+        select: { id: true, status: true, version: true, loopRunId: true, loopNodeRunId: true },
+      });
+      // A claimed or running lease belongs to Worker lease recovery, not here.
+      if (!agentRun || agentRun.status !== "queued") continue;
+      if (agentRun.loopRunId !== nodeRun.loopRunId || agentRun.loopNodeRunId !== nodeRun.id) continue;
+      // Count the earlier bounded retries for this activation so the timeout
+      // budget is enforced from persisted Attempts, not in-memory state.
+      const priorAttempts = await tx.loopNodeAttempt.findMany({
+        where: { loopNodeRunId: nodeRun.id, status: "failed" },
+        select: { id: true, error: true },
+      });
+      const priorTimeouts = priorAttempts.filter((entry) => {
+        const error = entry.error;
+        return isPlainObject(error) && error.code === GATEWAY_EXECUTION_CLAIM_TIMEOUT_CODE;
+      }).length;
+      const claimTimeoutCount = priorTimeouts + 1;
+      const exhausted = claimTimeoutCount >= maxClaimTimeouts;
+      const code = exhausted
+        ? GATEWAY_EXECUTION_CLAIM_TIMEOUT_EXHAUSTED_CODE
+        : GATEWAY_EXECUTION_CLAIM_TIMEOUT_CODE;
+      const failedAgentRun = await tx.agentRun.updateMany({
+        where: { id: agentRun.id, status: "queued", version: agentRun.version },
+        data: {
+          status: "failed",
+          exitReason: code,
+          finishedAt: input.now,
+          version: { increment: 1 },
+        },
+      });
+      if (failedAgentRun.count !== 1) continue;
+      const failedAttempt = await tx.loopNodeAttempt.updateMany({
+        where: {
+          id: attempt.id,
+          loopNodeRunId: nodeRun.id,
+          agentRunId: attempt.agentRunId,
+          status: "running",
+          version: attempt.version,
+        },
+        data: {
+          status: "failed",
+          error: toPrismaJson({
+            code,
+            agentRunId: attempt.agentRunId,
+            claimTimeoutCount,
+          }),
+          finishedAt: input.now,
+          version: { increment: 1 },
+        },
+      });
+      if (failedAttempt.count !== 1) throw staleLeaseError();
+      const settledNode = await tx.loopNodeRun.updateMany({
+        where: {
+          id: nodeRun.id,
+          loopRunId: nodeRun.loopRunId,
+          status: "running",
+          version: nodeRun.version,
+        },
+        data: exhausted
+          ? {
+              status: "failed",
+              selectedExecutionTarget: null,
+              waitingReason: null,
+              structuredOutput: toPrismaJson({
+                error: { code: GATEWAY_EXECUTION_CLAIM_TIMEOUT_EXHAUSTED_CODE },
+              }),
+              finishedAt: input.now,
+              version: { increment: 1 },
+            }
+          : {
+              status: "ready",
+              selectedExecutionTarget: null,
+              waitingReason: null,
+              startedAt: null,
+              readyAt: input.now,
+              version: { increment: 1 },
+            },
+      });
+      if (settledNode.count !== 1) throw staleLeaseError();
+      if (exhausted) {
+        // The Run cannot make progress without this node, so fail it closed
+        // with the same stable code instead of leaving it silently running.
+        await tx.loopRun.updateMany({
+          where: {
+            id: nodeRun.loopRunId,
+            status: { in: ["pending", "running", "waiting", "waiting_approval", "paused"] },
+          },
+          data: {
+            status: "failed",
+            statusReason: code,
+            finishedAt: input.now,
+            version: { increment: 1 },
+            projectionVersion: { increment: 1 },
+          },
+        });
+      }
+      await appendRuntimeEvents(tx, [runtimeEvent({
+        eventType: exhausted ? "loop.node.failed" : "loop.node.ready",
+        aggregateType: "loop_node",
+        aggregateId: nodeRun.id,
+        aggregateVersion: nodeRun.version + 1,
+        sequence: nodeRun.version + 1,
+        correlationId: input.correlationId ?? `loop:${nodeRun.loopRunId}`,
+        actor,
+        occurredAt: input.now,
+        payload: {
+          loopRunId: nodeRun.loopRunId,
+          nodeKey: nodeRun.nodeKey,
+          activationNo: nodeRun.activationNo,
+          attemptNo: Number(attempt.attempt),
+          agentRunId: attempt.agentRunId,
+          reason: code,
+          claimTimeoutCount,
+          ...(exhausted ? { exhausted: true } : {}),
+        },
+      })]);
+      expired += 1;
+    }
+    return { scanned: candidates.length, expired };
+  });
+}
+
+async function loadExistingGatewayActivation(
+  dependencies: { db: RuntimeDb },
+  input: ActivateGatewayExecutionTargetInput,
+): Promise<{ attemptId: string; agentRunId: string; attemptNo: number; leaseGeneration: number } | null> {
+  return dependencies.db.$transaction(async (tx) => {
+    const nodeRun = await tx.loopNodeRun.findUnique({
+      where: { id: input.nodeRunId },
+      select: { id: true, loopRunId: true, nodeKey: true, activationNo: true, status: true },
+    });
+    if (
+      !nodeRun
+      || nodeRun.loopRunId !== input.loopRunId
+      || nodeRun.nodeKey !== input.nodeKey
+      || nodeRun.activationNo !== input.activationNo
+    ) throw staleLeaseError();
+    if (nodeRun.status !== "running") return null;
+    const attempt = await tx.loopNodeAttempt.findFirst({
+      where: { loopNodeRunId: nodeRun.id, status: "running", agentRunId: { not: null } },
+      orderBy: [{ attempt: "desc" }],
+      select: { id: true, attempt: true, agentRunId: true },
+    });
+    if (!attempt || typeof attempt.agentRunId !== "string" || attempt.agentRunId.trim() === "") {
+      throw staleLeaseError();
+    }
+    const agentRun = await tx.agentRun.findUnique({
+      where: { id: attempt.agentRunId },
+      select: { id: true, leaseGeneration: true },
+    });
+    if (!agentRun) throw staleLeaseError();
+    return {
+      attemptId: String(attempt.id),
+      agentRunId: String(attempt.agentRunId),
+      attemptNo: Number(attempt.attempt),
+      leaseGeneration: Number(agentRun.leaseGeneration ?? 0),
+    };
+  });
+}
+
+function parseGatewayBindingSnapshot(value: unknown): {
+  id: string;
+  version: number;
+  createdByUserId: string;
+  allowedAgentProfileIds: string[];
+} {
+  if (!isPlainObject(value)) throw validationError("Gateway execution binding snapshot is invalid");
+  const id = gatewayBoundedText(value.id, "Gateway execution binding id", 96);
+  const version = Number(value.version);
+  if (!Number.isInteger(version) || version < 1) throw validationError("Gateway execution binding version is invalid");
+  const createdByUserId = typeof value.createdByUserId === "string" ? value.createdByUserId.trim() : "";
+  if (createdByUserId.length > 64) throw validationError("Gateway execution binding creator is invalid");
+  const allowedAgentProfileIds = Array.isArray(value.allowedAgentProfileIds)
+    ? [...new Set(value.allowedAgentProfileIds.filter(
+        (entry): entry is string => typeof entry === "string" && entry.trim() !== "",
+      ).map((entry) => entry.trim()))]
+    : [];
+  return { id, version, createdByUserId, allowedAgentProfileIds };
+}
+
+function gatewayBoundedText(value: unknown, name: string, maxLength: number): string {
+  if (typeof value !== "string" || value.trim() === "" || value.trim().length > maxLength) {
+    throw validationError(`${name} is invalid`);
+  }
+  return value.trim();
+}
+
+function gatewayHexId(value: unknown, name: string): string {
+  const text = gatewayBoundedText(value, name, 32);
+  if (!/^[a-f0-9]{32}$/u.test(text)) throw validationError(`${name} is invalid`);
+  return text;
+}
+
+function gatewayReadinessConfigurationVersion(evidence: LoopConfigurationReadinessEvidence): string {
+  const digest = createHash("sha256").update(JSON.stringify([
+    evidence.bindingId,
+    evidence.bindingVersion,
+    evidence.agentProfileId,
+    evidence.provider,
+    evidence.workerId,
+    evidence.workerVersion,
+    evidence.deviceId,
+    evidence.runtimeProfileId,
+    evidence.runtimeVersion,
+    evidence.workspaceBindingId,
+    evidence.workspaceConfigurationVersion,
+    evidence.automationGrantId,
+    evidence.automationGrantVersion,
+    null,
+    null,
+    null,
+    null,
+  ])).digest("hex");
+  return `configuration:${digest}`;
+}
+
+function gatewayErrorCode(error: unknown): string | null {
+  return error && typeof error === "object" && "code" in error && typeof error.code === "string"
+    ? error.code
+    : null;
+}
+
 export interface LoopConfigurationReadinessEvidence {
   bindingId: string;
   bindingVersion: number;
@@ -1534,12 +2964,14 @@ export interface WaitForLoopNodeConfigurationInput {
   waitingReason: LoopConfigurationWaitingReason;
   configurationVersion: string;
   evidence: LoopConfigurationReadinessEvidence;
+  /** A claimed Worker keeps its already-created Attempt while parked. */
+  resumeStatus?: "ready" | "running";
   occurredAt: Date;
   correlationId: string;
   actor: OrchestrationActor;
 }
 
-type ConfigurationGateDependencies = {
+export type ConfigurationGateDependencies = {
   db: RuntimeDb;
   loadNodeRun?(input: { nodeRunId: string }): Promise<{
     id: string;
@@ -1579,7 +3011,8 @@ export async function waitForLoopNodeConfiguration(
     || nodeRun.version !== input.nodeRunVersion
   ) throw staleLeaseError();
   const refreshingWait = nodeRun.status === "waiting_configuration";
-  if (!refreshingWait && nodeRun.status !== "ready") throw staleLeaseError();
+  const claimCanPark = nodeRun.status === "running";
+  if (!refreshingWait && nodeRun.status !== "ready" && !claimCanPark) throw staleLeaseError();
   if (
     refreshingWait
     && nodeRun.waitingReason === input.waitingReason
@@ -1606,7 +3039,9 @@ export async function waitForLoopNodeConfiguration(
       || run.engineKind !== "graph_v1"
       || (refreshingWait
         ? run.status !== "waiting"
-        : run.status !== "pending" && run.status !== "running")
+        : claimCanPark
+          ? run.status !== "running"
+          : run.status !== "pending" && run.status !== "running")
     ) throw staleLeaseError();
 
     const nextNodeVersion = nodeRun.version + 1;
@@ -1615,7 +3050,7 @@ export async function waitForLoopNodeConfiguration(
         id: nodeRun.id,
         loopRunId: nodeRun.loopRunId,
         activationNo: nodeRun.activationNo,
-        status: refreshingWait ? "waiting_configuration" : "ready",
+        status: refreshingWait ? "waiting_configuration" : claimCanPark ? "running" : "ready",
         version: nodeRun.version,
       },
       data: {
@@ -1624,6 +3059,7 @@ export async function waitForLoopNodeConfiguration(
         readinessEvidence: toPrismaJson({
           configurationVersion: input.configurationVersion,
           evidence: input.evidence,
+          ...(claimCanPark ? { resumeStatus: "running" as const } : {}),
         }),
         version: { increment: 1 },
       },
@@ -1633,7 +3069,7 @@ export async function waitForLoopNodeConfiguration(
       where: {
         id: run.id,
         engineKind: "graph_v1",
-        status: refreshingWait ? "waiting" : { in: ["pending", "running"] },
+        status: refreshingWait ? "waiting" : claimCanPark ? "running" : { in: ["pending", "running"] },
         version: run.version,
         projectionVersion: run.projectionVersion,
       },
@@ -1689,12 +3125,13 @@ export async function resumeLoopNodeAfterConfiguration(
     loopRunId: string;
     nodeRunId: string;
     nodeRunVersion: number;
+    targetStatus?: "ready" | "running";
     occurredAt: Date;
     correlationId: string;
     actor: OrchestrationActor;
   },
   dependencies: ConfigurationGateDependencies = DEFAULTS,
-): Promise<{ status: "ready"; nodeRunVersion: number }> {
+): Promise<{ status: "ready" | "running"; nodeRunVersion: number }> {
   validateConfigurationResumeInput(input);
   const loadNodeRun = dependencies.loadNodeRun
     ?? ((lookup: { nodeRunId: string }) => prisma.loopNodeRun.findUnique({
@@ -1717,6 +3154,7 @@ export async function resumeLoopNodeAfterConfiguration(
     || nodeRun.status !== "waiting_configuration"
     || nodeRun.version !== input.nodeRunVersion
   ) throw staleLeaseError();
+  const targetStatus = input.targetStatus ?? storedResumeStatus(nodeRun.readinessEvidence) ?? "ready";
 
   return dependencies.db.$transaction(async (tx) => {
     const run = await tx.loopRun.findUnique({
@@ -1734,10 +3172,10 @@ export async function resumeLoopNodeAfterConfiguration(
         version: nodeRun.version,
       },
       data: {
-        status: "ready",
+        status: targetStatus,
         waitingReason: null,
         readinessEvidence: Prisma.JsonNull,
-        readyAt: input.occurredAt,
+        ...(targetStatus === "ready" ? { readyAt: input.occurredAt } : {}),
         version: { increment: 1 },
       },
     });
@@ -1773,7 +3211,7 @@ export async function resumeLoopNodeAfterConfiguration(
         activationNo: nodeRun.activationNo,
       },
     })]);
-    return { status: "ready", nodeRunVersion: nextNodeVersion };
+    return { status: targetStatus, nodeRunVersion: nextNodeVersion };
   });
 }
 
@@ -1791,6 +3229,12 @@ function storedConfigurationVersion(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const version = (value as Record<string, unknown>).configurationVersion;
   return typeof version === "string" ? version : null;
+}
+
+function storedResumeStatus(value: unknown): "ready" | "running" | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const status = (value as Record<string, unknown>).resumeStatus;
+  return status === "ready" || status === "running" ? status : null;
 }
 
 function validateConfigurationResumeInput(input: {
@@ -1822,6 +3266,16 @@ function configurationActionDescription(reason: LoopConfigurationWaitingReason):
     worker_offline: "本地 Agent 当前离线，请启动客户端并保持连接。",
     repository_credential_unverified: "项目仓库凭证尚未通过校验，请完成仓库配置校验后继续运行。",
     grant_missing: "当前自动化授权不覆盖此本地执行配置。",
+    plugin_capability_missing: "当前 Worker 未安装此节点的精确插件版本，请同步插件能力后继续。",
+    plugin_grant_missing: "当前项目没有此插件版本的授权，请由公司管理员完成授权后继续。",
+    plugin_installation_unavailable: "此插件版本当前不可用，请重新安装或选择已启用的版本。",
+    plugin_scan_pending: "插件安全扫描尚未通过，完成后会自动重新调度，无需重新安装。",
+    worker_pool_not_allowed: "项目未授权当前 Worker Pool，请选择公司内健康且启用的资源。",
+    worker_capability_mismatch: "Worker 能力与节点所需的精确插件版本不一致，请同步能力后继续。",
+    resource_limit_exceeded: "运行资源或预算超过项目上限，请降低需求或调整授权后继续。",
+    network_not_allowed: "运行所需的网络目标不在项目白名单内，请调整网络授权后继续。",
+    data_boundary_violation: "运行所需的资产或凭证超出项目数据边界，请调整授权后继续。",
+    resource_policy_invalid: "项目资源策略无效，请重新保存策略后继续。",
   };
   return descriptions[reason] ?? "请完成本地执行配置后继续运行。";
 }
@@ -1832,6 +3286,19 @@ function configurationActionRoute(input: WaitForLoopNodeConfigurationInput): str
   }
   if (input.waitingReason === "repository_credential_unverified") {
     return `/projects/${input.projectId}/settings?tab=environment`;
+  }
+  if (input.waitingReason.startsWith("plugin_")) {
+    return `/projects/${input.projectId}/settings?tab=plugins`;
+  }
+  if (
+    input.waitingReason === "worker_pool_not_allowed"
+    || input.waitingReason === "worker_capability_mismatch"
+    || input.waitingReason === "resource_limit_exceeded"
+    || input.waitingReason === "network_not_allowed"
+    || input.waitingReason === "data_boundary_violation"
+    || input.waitingReason === "resource_policy_invalid"
+  ) {
+    return `/projects/${input.projectId}/settings?tab=workers`;
   }
   return "/settings/agents";
 }
@@ -1857,10 +3324,12 @@ export async function recoverOrphanedGraphNode(
         status: true,
         loopRunId: true,
         loopNodeRunId: true,
+        exitReason: true,
         loopRun: {
           select: {
             engineKind: true,
             status: true,
+            statusReason: true,
             version: true,
             projectionVersion: true,
             loopVersion: { select: { graph: true } },
@@ -1868,13 +3337,21 @@ export async function recoverOrphanedGraphNode(
         },
       },
     });
+    // A Run parked on a page interaction is `waiting` with a
+    // `tui_page_interaction:<id>` reason. It has to be recoverable too: the
+    // process that could still confirm the callback is gone, so the node must
+    // go back to the scheduler instead of waiting for a dead Worker.
+    const pageInteractionId = agentRun?.loopRun?.status === "waiting"
+      && agentRun.loopRun.statusReason?.startsWith(TUI_PAGE_INTERACTION_WAITING_REASON_PREFIX) === true
+      ? agentRun.loopRun.statusReason.slice(TUI_PAGE_INTERACTION_WAITING_REASON_PREFIX.length)
+      : null;
     if (
       !agentRun
       || agentRun.status !== "orphaned"
       || agentRun.loopRunId !== input.loopRunId
       || !agentRun.loopNodeRunId
       || agentRun.loopRun?.engineKind !== "graph_v1"
-      || agentRun.loopRun.status !== "running"
+      || (agentRun.loopRun.status !== "running" && pageInteractionId === null)
     ) {
       return { recovered: false, nodeRunId: agentRun?.loopNodeRunId ?? null };
     }
@@ -1908,17 +3385,31 @@ export async function recoverOrphanedGraphNode(
       || attempt.loopNodeRunId !== agentRun.loopNodeRunId
       || attempt.agentRunId !== input.agentRunId
       || attempt.executorType !== "local"
-      || attempt.status !== "running"
+      || !hasStatus(ACTIVE_ATTEMPT_STATUSES, attempt.status)
       || !nodeRun
       || nodeRun.loopRunId !== input.loopRunId
-      || nodeRun.status !== "running"
+      || !hasStatus(ACTIVE_ATTEMPT_STATUSES, nodeRun.status)
     ) {
       return { recovered: false, nodeRunId: agentRun.loopNodeRunId };
     }
 
-    const subloopAttemptCount = await tx.loopNodeAttempt.count({
+    // Technical abandonments do not consume the content-optimization rounds.
+    // Only Attempts that actually produced a content outcome may exhaust the
+    // stage retry limit; infrastructure reclamation has its own ceiling so a
+    // permanently broken Worker can never retry forever.
+    const attemptErrors = await tx.loopNodeAttempt.findMany({
       where: { loopNodeRunId: nodeRun.id },
+      select: { status: true, error: true },
     });
+    const technicalRecoveryCount = attemptErrors.filter((candidate) => (
+      isPlainObject(candidate.error)
+      && (
+        candidate.error.code === WORKER_ATTEMPT_ABANDONED_REASON
+        || candidate.error.code === "lease_expired"
+      )
+    )).length;
+    const subloopAttemptCount = attemptErrors.length - technicalRecoveryCount
+      - attemptErrors.filter((candidate) => isRequirementInputPause(candidate)).length;
     const recoveryGraph = agentRun.loopRun.loopVersion?.graph === undefined
       ? null
       : parsePublishedLoopVersionGraph(agentRun.loopRun.loopVersion.graph);
@@ -1931,7 +3422,8 @@ export async function recoverOrphanedGraphNode(
       ...(recoveryGraph?.retryPolicy?.maxRetries === undefined ? {} : { loopMaxRetries: recoveryGraph.retryPolicy.maxRetries }),
       ...(recoveryNodeMaxRetries === undefined ? {} : { nodeMaxRetries: recoveryNodeMaxRetries }),
     });
-    const exhausted = subloopAttemptCount >= recoveryMaxRetries + 1;
+    const exhausted = subloopAttemptCount >= recoveryMaxRetries + 1
+      || technicalRecoveryCount >= TECHNICAL_RECOVERY_LIMIT;
 
     const failedAttempt = await tx.loopNodeAttempt.updateMany({
       where: {
@@ -1939,12 +3431,12 @@ export async function recoverOrphanedGraphNode(
         loopNodeRunId: nodeRun.id,
         agentRunId: input.agentRunId,
         executorType: "local",
-        status: "running",
+        status: { in: [...ACTIVE_ATTEMPT_STATUSES] },
         version: attempt.version,
       },
       data: {
         status: "failed",
-        error: toPrismaJson({ code: "lease_expired", agentRunId: input.agentRunId }),
+        error: toPrismaJson({ code: recoveryReason(agentRun.exitReason), agentRunId: input.agentRunId }),
         finishedAt: input.occurredAt,
         version: { increment: 1 },
       },
@@ -1955,7 +3447,7 @@ export async function recoverOrphanedGraphNode(
       where: {
         id: nodeRun.id,
         loopRunId: input.loopRunId,
-        status: "running",
+        status: { in: [...ACTIVE_ATTEMPT_STATUSES] },
         version: nodeRun.version,
       },
       data: {
@@ -1975,7 +3467,7 @@ export async function recoverOrphanedGraphNode(
         where: {
           id: input.loopRunId,
           engineKind: "graph_v1",
-          status: "running",
+          status: { in: ["running", "waiting"] },
           version: agentRun.loopRun.version,
           projectionVersion: agentRun.loopRun.projectionVersion,
         },
@@ -1989,6 +3481,42 @@ export async function recoverOrphanedGraphNode(
         },
       });
       if (failedRun.count !== 1) throw staleLeaseError();
+    } else if (pageInteractionId !== null) {
+      // The Run was parked on the page interaction; the node is schedulable
+      // again, so the Run has to leave `waiting` for the ready scan to pick it
+      // up. Only the page-wait branch flips the Run: a plain running Run is
+      // already in the only status the scheduler accepts.
+      const resumedRun = await tx.loopRun.updateMany({
+        where: {
+          id: input.loopRunId,
+          engineKind: "graph_v1",
+          status: "waiting",
+          version: agentRun.loopRun.version,
+          projectionVersion: agentRun.loopRun.projectionVersion,
+        },
+        data: {
+          status: "running",
+          statusReason: null,
+          version: { increment: 1 },
+          projectionVersion: { increment: 1 },
+        },
+      });
+      if (resumedRun.count !== 1) throw staleLeaseError();
+    }
+
+    if (pageInteractionId !== null) {
+      // Nobody can confirm the page callback any more, and once the node run is
+      // converged its waitingReason is gone: the interaction must reach a
+      // terminal state on every recovery path, including an exhausted budget,
+      // or the page keeps rendering a Worker that no longer exists and a later
+      // human submission has nobody to deliver it to.
+      await expireTuiPageInteractionTx(tx, {
+        interactionId: pageInteractionId,
+        reason: agentRun.exitReason === WORKER_PROCESS_REPLACED_REASON
+          ? WORKER_PROCESS_REPLACED_REASON
+          : "worker_process_gone",
+        occurredAt: input.occurredAt,
+      });
     }
 
     await appendRuntimeEvents(tx, [runtimeEvent({
@@ -2007,10 +3535,291 @@ export async function recoverOrphanedGraphNode(
         activationNo: nodeRun.activationNo,
         reason: exhausted ? SUBLOOP_ATTEMPT_LIMIT_REASON : "lease_recovery",
         agentRunId: input.agentRunId,
+        ...(pageInteractionId === null ? {} : { interactionId: pageInteractionId }),
       },
     })]);
     return { recovered: true, nodeRunId: nodeRun.id };
   });
+}
+
+export interface ExpireTuiPageInteractionInput {
+  interactionId: string;
+  /**
+   * Why the page interaction can no longer be answered: the Worker process was
+   * replaced by a new generation, or it is gone entirely.
+   */
+  reason: "worker_process_replaced" | "worker_process_gone";
+  occurredAt: Date;
+}
+
+export interface ExpireTuiPageInteractionResult {
+  expired: boolean;
+  loopRunId: string | null;
+  loopNodeRunId: string | null;
+}
+
+/**
+ * Moves one Worker-hosted page interaction to its terminal `expired` state.
+ *
+ * Only the interaction is converged here; the owning Run, node and Attempt are
+ * requeued by `recoverOrphanedGraphNode`, so the run-level state machine has a
+ * single authority instead of two that can drift. The call is idempotent: a
+ * second convergence of the same interaction reports `expired: false` and does
+ * not re-emit the expiry event.
+ */
+export async function expireTuiPageInteraction(
+  input: ExpireTuiPageInteractionInput,
+  dependencies: RuntimeDependencies = DEFAULTS,
+): Promise<ExpireTuiPageInteractionResult> {
+  assertBoundedText(input.interactionId, "TUI page interaction id", 96);
+  assertValidDate(input.occurredAt, "TUI page interaction expiry time");
+  return dependencies.db.$transaction(
+    (tx) => expireTuiPageInteractionTx(tx, input),
+    { isolationLevel: "Serializable" },
+  );
+}
+
+async function expireTuiPageInteractionTx(
+  tx: RuntimeTx,
+  input: ExpireTuiPageInteractionInput,
+): Promise<ExpireTuiPageInteractionResult> {
+  const interaction = await tx.workflowInteraction.findUnique({
+    where: { id: input.interactionId },
+    select: {
+      id: true,
+      kind: true,
+      status: true,
+      version: true,
+      attemptKey: true,
+      loopRunId: true,
+      loopNodeRunId: true,
+      policySnapshot: true,
+    },
+  });
+  if (!interaction || interaction.kind !== "tui_page_interaction") {
+    return {
+      expired: false,
+      loopRunId: interaction?.loopRunId ?? null,
+      loopNodeRunId: interaction?.loopNodeRunId ?? null,
+    };
+  }
+  if (interaction.status !== "open") {
+    return {
+      expired: false,
+      loopRunId: interaction.loopRunId,
+      loopNodeRunId: interaction.loopNodeRunId,
+    };
+  }
+
+  const policy = recordValue(interaction.policySnapshot);
+  const { submissionPayload: pendingSubmissionPayload, ...policyWithoutPayload } = policy;
+  const pendingSubmissionId = typeof policy.submissionId === "string" && policy.submissionId.length > 0
+    ? policy.submissionId
+    : null;
+  const pendingPayload = recordValue(pendingSubmissionPayload);
+  // 人已经提交、只是 TUI 还没来得及确认的答案必须交接给下一个 Attempt，而不是
+  // 随风消失：交互走 submitted 终态并留下一份一次性 handoff 记录。
+  const handedOff = policy.submissionStatus === "pending_delivery"
+    && pendingSubmissionId !== null
+    && pendingSubmissionPayload !== undefined;
+  const nextPolicy: JsonRecord = handedOff
+    ? {
+        ...policyWithoutPayload,
+        submissionStatus: "submitted",
+        acknowledgedBy: "recovery",
+        acknowledgedAt: input.occurredAt.toISOString(),
+        resumedHandoff: {
+          submissionId: pendingSubmissionId,
+          answers: recordValue(pendingPayload.answers),
+          body: typeof pendingPayload.body === "string" ? pendingPayload.body : "",
+          submittedAt: typeof policy.submittedAt === "string"
+            ? policy.submittedAt
+            : input.occurredAt.toISOString(),
+          supersededAttemptKey: interaction.attemptKey,
+          consumedByAttemptKey: null,
+        },
+      }
+    : {
+        ...policyWithoutPayload,
+        expiryReason: input.reason,
+        expiredAt: input.occurredAt.toISOString(),
+      };
+
+  const expired = await tx.workflowInteraction.updateMany({
+    where: {
+      id: input.interactionId,
+      kind: "tui_page_interaction",
+      loopNodeRunId: interaction.loopNodeRunId,
+      status: "open",
+      version: interaction.version,
+    },
+    data: {
+      status: handedOff ? "submitted" : "expired",
+      closedAt: input.occurredAt,
+      policySnapshot: toPrismaJson(nextPolicy),
+    },
+  });
+  if (expired.count !== 1) throw staleLeaseError();
+
+  const nodeRun = await tx.loopNodeRun.findUnique({
+    where: { id: interaction.loopNodeRunId },
+    select: { id: true, loopRunId: true, version: true },
+  });
+  if (!nodeRun || nodeRun.loopRunId !== interaction.loopRunId) throw staleLeaseError();
+
+  await appendRuntimeEvents(tx, [runtimeEvent({
+    eventType: "loop.node.tui_page_interaction.expired",
+    aggregateType: "loop_node",
+    aggregateId: nodeRun.id,
+    aggregateVersion: nodeRun.version + 1,
+    sequence: nodeRun.version + 1,
+    correlationId: `loop:${interaction.loopRunId}`,
+    // Namespaced by the interaction so a repeated convergence cannot collide
+    // on the global (commandId, eventType) idempotency key.
+    commandId: `tui-page-expire:${input.interactionId}`,
+    actor: { type: "system", id: "loop-recovery" },
+    occurredAt: input.occurredAt,
+    payload: {
+      loopRunId: interaction.loopRunId,
+      interactionId: input.interactionId,
+      reason: input.reason,
+      outcome: handedOff ? "handed_off" : "expired",
+    },
+  })]);
+
+  return {
+    expired: true,
+    loopRunId: interaction.loopRunId,
+    loopNodeRunId: interaction.loopNodeRunId,
+  };
+}
+
+export interface SupersedeWorkerProcessRunsInput {
+  workerPoolId: string;
+  instanceId: string;
+  /** Generation that served the work which is now owned by nobody. */
+  previousProcessEpoch: string;
+  occurredAt: Date;
+}
+
+/**
+ * Converges the in-flight work of a replaced Worker process generation.
+ *
+ * Triggered when the same instance re-registers under a new `processEpoch`:
+ * waiting page interactions are expired immediately (so the browser stops
+ * showing a page nobody serves) and every in-flight run is orphaned with a
+ * `run.recover` outbox message, whether or not its lease already expired.
+ */
+export async function supersedeWorkerProcessRuns(
+  input: SupersedeWorkerProcessRunsInput,
+  dependencies: RuntimeDependencies = DEFAULTS,
+): Promise<{ superseded: number }> {
+  assertBoundedText(input.workerPoolId, "Worker pool id", 64);
+  assertBoundedText(input.instanceId, "Worker instance id", 128);
+  assertBoundedText(input.previousProcessEpoch, "Previous Worker process generation", 64);
+  assertValidDate(input.occurredAt, "Worker process supersession time");
+
+  return dependencies.db.$transaction(async (tx) => {
+    const session = await tx.workerPoolSession.findUnique({
+      where: {
+        workerPoolId_instanceId: {
+          workerPoolId: input.workerPoolId,
+          instanceId: input.instanceId,
+        },
+      },
+      select: { id: true, processEpoch: true },
+    });
+    if (
+      !session
+      || session.processEpoch === null
+      || session.processEpoch === input.previousProcessEpoch
+    ) {
+      return { superseded: 0 };
+    }
+
+    const runs = await tx.agentRun.findMany({
+      where: {
+        linuxWorkerPoolSessionId: session.id,
+        workerProcessEpoch: input.previousProcessEpoch,
+        status: { in: [...WORKER_LEASE_ACTIVE_STATUSES] },
+      },
+      select: { id: true, loopRunId: true, loopNodeRunId: true, status: true },
+      orderBy: { id: "asc" },
+    });
+
+    let superseded = 0;
+    for (const run of runs) {
+      if (run.status === "waiting_tui_interaction" && run.loopNodeRunId !== null) {
+        const nodeRun = await tx.loopNodeRun.findUnique({
+          where: { id: run.loopNodeRunId },
+          select: { id: true, waitingReason: true },
+        });
+        const interactionId = parseTuiPageInteractionId(nodeRun?.waitingReason);
+        if (interactionId !== null) {
+          await expireTuiPageInteractionTx(tx, {
+            interactionId,
+            reason: WORKER_PROCESS_REPLACED_REASON,
+            occurredAt: input.occurredAt,
+          });
+        }
+      }
+
+      const orphaned = await tx.agentRun.updateMany({
+        where: {
+          id: run.id,
+          linuxWorkerPoolSessionId: session.id,
+          workerProcessEpoch: input.previousProcessEpoch,
+          status: { in: [...WORKER_LEASE_ACTIVE_STATUSES] },
+        },
+        data: {
+          status: "orphaned",
+          finishedAt: input.occurredAt,
+          exitReason: WORKER_PROCESS_REPLACED_REASON,
+          version: { increment: 1 },
+        },
+      });
+      if (orphaned.count !== 1) continue;
+      if (run.loopRunId !== null) {
+        await tx.outboxMessage.upsert({
+          where: { id: `recover:${run.id}` },
+          create: {
+            id: `recover:${run.id}`,
+            topic: "run.recover",
+            aggregateType: "loop",
+            aggregateId: run.loopRunId,
+            payload: { loopRunId: run.loopRunId, runId: run.id, reason: "orphaned" },
+            availableAt: input.occurredAt,
+          },
+          update: {},
+        });
+      }
+      superseded += 1;
+    }
+
+    await appendRuntimeEvents(tx, [runtimeEvent({
+      eventType: "worker.process.superseded",
+      aggregateType: "worker_pool_session",
+      aggregateId: session.id,
+      aggregateVersion: 1,
+      sequence: 1,
+      correlationId: `worker-session:${session.id}`,
+      // Namespaced by the replaced generation so one process restart is
+      // recorded once, even if the registration is retried.
+      commandId: `worker-process-superseded:${session.id}:${input.previousProcessEpoch}`,
+      actor: { type: "system", id: "worker-process-supersession" },
+      occurredAt: input.occurredAt,
+      payload: {
+        sessionId: session.id,
+        workerPoolId: input.workerPoolId,
+        instanceId: input.instanceId,
+        previousProcessEpoch: input.previousProcessEpoch,
+        processEpoch: session.processEpoch,
+        supersededRunCount: superseded,
+      },
+    })]);
+
+    return { superseded };
+  }, { isolationLevel: "Serializable" });
 }
 
 export interface CompleteLoopNodeInput {
@@ -2432,6 +4241,389 @@ export async function resumeWaitingLoopNode(
     },
   }, dependencies);
   return { completed, duplicate: !completed };
+}
+
+export interface OpenTuiPageInteractionInput {
+  agentRunId: string;
+  poolSessionId: string;
+  commandId: string;
+  interactionId: string;
+  occurredAt: Date;
+}
+
+export interface AcknowledgeTuiPageInteractionCallbackInput {
+  interactionId: string;
+  submissionId: string;
+  agentRunId: string;
+  leaseGeneration: number;
+  occurredAt: Date;
+}
+
+/**
+ * Moves one live Worker attempt into the normal page-interaction wait without
+ * fencing it. The Attempt, AgentRun lease, and Worker capacity all stay alive;
+ * only the scheduling projection changes until the original TUI acknowledges
+ * the human submission.
+ */
+export async function openTuiPageInteraction(
+  input: OpenTuiPageInteractionInput,
+  dependencies: RuntimeDependencies = DEFAULTS,
+): Promise<{ status: "waiting_tui_interaction"; loopRunId: string; loopNodeRunId: string }> {
+  assertBoundedText(input.agentRunId, "TUI page AgentRun id", 96);
+  assertBoundedText(input.poolSessionId, "TUI page pool session id", 32);
+  assertBoundedText(input.commandId, "TUI page command id", 128);
+  assertBoundedText(input.interactionId, "TUI page interaction id", 96);
+  assertValidDate(input.occurredAt, "TUI page interaction time");
+
+  return dependencies.db.$transaction(async (tx) => {
+    const agentRun = await tx.agentRun.findUnique({
+      where: { id: input.agentRunId },
+      select: {
+        id: true,
+        status: true,
+        attempt: true,
+        loopRunId: true,
+        loopNodeRunId: true,
+        leaseGeneration: true,
+        leaseExpiresAt: true,
+        linuxWorkerPoolSessionId: true,
+        loopNodeAttempt: { select: { id: true, status: true, version: true } },
+        loopNodeRun: {
+          select: {
+            id: true,
+            status: true,
+            version: true,
+            waitingReason: true,
+            loopRun: { select: { id: true, status: true, version: true, projectionVersion: true } },
+          },
+        },
+      },
+    });
+    if (
+      !agentRun
+      || !agentRun.loopRunId
+      || !agentRun.loopNodeRunId
+      || !agentRun.loopNodeAttempt
+      || !agentRun.loopNodeRun
+      || agentRun.linuxWorkerPoolSessionId !== input.poolSessionId
+      || !agentRun.leaseExpiresAt
+      || agentRun.leaseExpiresAt <= input.occurredAt
+      || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(agentRun.status)
+    ) throw staleLeaseError();
+    if (
+      agentRun.status === "waiting_tui_interaction"
+      && agentRun.loopNodeAttempt.status === "waiting_tui_interaction"
+      && agentRun.loopNodeRun.status === "waiting_tui_interaction"
+      && agentRun.loopNodeRun.waitingReason === `tui_page_interaction:${input.interactionId}`
+      && agentRun.loopNodeRun.loopRun.status === "waiting"
+    ) return { status: "waiting_tui_interaction" as const, loopRunId: agentRun.loopRunId, loopNodeRunId: agentRun.loopNodeRunId };
+    if (
+      agentRun.loopNodeAttempt.status !== "running"
+      || agentRun.loopNodeRun.status !== "running"
+      || agentRun.loopNodeRun.loopRun.status !== "running"
+    ) throw staleLeaseError();
+
+    const waitingAttempt = await tx.loopNodeAttempt.updateMany({
+      where: {
+        id: agentRun.loopNodeAttempt.id,
+        loopNodeRunId: agentRun.loopNodeRunId,
+        status: "running",
+        version: agentRun.loopNodeAttempt.version,
+      },
+      data: { status: "waiting_tui_interaction", version: { increment: 1 } },
+    });
+    if (waitingAttempt.count !== 1) throw staleLeaseError();
+
+    const waitingNode = await tx.loopNodeRun.updateMany({
+      where: {
+        id: agentRun.loopNodeRunId,
+        loopRunId: agentRun.loopRunId,
+        status: "running",
+        version: agentRun.loopNodeRun.version,
+      },
+      data: {
+        status: "waiting_tui_interaction",
+        waitingReason: `tui_page_interaction:${input.interactionId}`,
+        version: { increment: 1 },
+      },
+    });
+    if (waitingNode.count !== 1) throw staleLeaseError();
+
+    const waitingRun = await tx.loopRun.updateMany({
+      where: {
+        id: agentRun.loopRunId,
+        status: "running",
+        version: agentRun.loopNodeRun.loopRun.version,
+        projectionVersion: agentRun.loopNodeRun.loopRun.projectionVersion,
+      },
+      data: {
+        status: "waiting",
+        statusReason: `tui_page_interaction:${input.interactionId}`,
+        version: { increment: 1 },
+        projectionVersion: { increment: 1 },
+      },
+    });
+    if (waitingRun.count !== 1) throw staleLeaseError();
+
+    const waitingAgentRun = await tx.agentRun.updateMany({
+      where: {
+        id: agentRun.id,
+        loopRunId: agentRun.loopRunId,
+        loopNodeRunId: agentRun.loopNodeRunId,
+        attempt: agentRun.attempt,
+        leaseGeneration: agentRun.leaseGeneration,
+        status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
+        leaseExpiresAt: { gt: input.occurredAt },
+      },
+      data: { status: "waiting_tui_interaction", version: { increment: 1 } },
+    });
+    if (waitingAgentRun.count !== 1) throw staleLeaseError();
+
+    await appendRuntimeEvents(tx, [runtimeEvent({
+      eventType: "loop.node.waiting_tui_interaction",
+      aggregateType: "loop_node",
+      aggregateId: agentRun.loopNodeRunId,
+      aggregateVersion: agentRun.loopNodeRun.version + 1,
+      sequence: agentRun.loopNodeRun.version + 1,
+      correlationId: `loop:${agentRun.loopRunId}`,
+      // Namespaced by the interaction so the same Agent-chosen command id can
+      // be reused across Runs (and across an open retry) without colliding on
+      // the global (commandId, eventType) idempotency key.
+      commandId: `tui-page-open:${input.interactionId}`,
+      actor: { type: "agent", id: "worker:tui-page", runId: agentRun.id },
+      occurredAt: input.occurredAt,
+      payload: {
+        loopRunId: agentRun.loopRunId,
+        interactionId: input.interactionId,
+        attemptId: agentRun.loopNodeAttempt.id,
+      },
+    })]);
+
+    return {
+      status: "waiting_tui_interaction" as const,
+      loopRunId: agentRun.loopRunId,
+      loopNodeRunId: agentRun.loopNodeRunId,
+    };
+  }, { isolationLevel: "Serializable" });
+}
+
+/**
+ * Restores the exact Attempt that opened the page interaction. The callback is
+ * accepted only from the same AgentRun and lease generation, so a stale Worker
+ * cannot resume a node another execution now owns.
+ */
+export async function acknowledgeTuiPageInteractionCallback(
+  input: AcknowledgeTuiPageInteractionCallbackInput,
+  dependencies: RuntimeDependencies = DEFAULTS,
+): Promise<{ status: "running" | "duplicate"; loopRunId: string; loopNodeRunId: string }> {
+  assertBoundedText(input.interactionId, "TUI page interaction id", 96);
+  assertBoundedText(input.submissionId, "TUI page submission id", 128);
+  assertBoundedText(input.agentRunId, "TUI page AgentRun id", 96);
+  if (!Number.isSafeInteger(input.leaseGeneration) || input.leaseGeneration < 1) {
+    throw validationError("TUI page lease generation is invalid");
+  }
+  assertValidDate(input.occurredAt, "TUI page callback time");
+
+  return dependencies.db.$transaction(async (tx) => {
+    const agentRun = await tx.agentRun.findUnique({
+      where: { id: input.agentRunId },
+      select: {
+        id: true,
+        status: true,
+        attempt: true,
+        loopRunId: true,
+        loopNodeRunId: true,
+        leaseGeneration: true,
+        leaseExpiresAt: true,
+        loopNodeAttempt: { select: { id: true, status: true, version: true } },
+        loopNodeRun: {
+          select: {
+            id: true,
+            status: true,
+            version: true,
+            waitingReason: true,
+            loopRun: { select: { id: true, status: true, version: true, projectionVersion: true } },
+          },
+        },
+      },
+    });
+    if (
+      !agentRun
+      || !agentRun.loopRunId
+      || !agentRun.loopNodeRunId
+      || !agentRun.loopNodeAttempt
+      || !agentRun.loopNodeRun
+      || agentRun.leaseGeneration !== input.leaseGeneration
+      || !agentRun.leaseExpiresAt
+      || agentRun.leaseExpiresAt <= input.occurredAt
+    ) throw staleLeaseError();
+
+    const expectedReason = `tui_page_interaction:${input.interactionId}`;
+    if (
+      agentRun.status === "running"
+      && agentRun.loopNodeAttempt.status === "running"
+      && agentRun.loopNodeRun.status === "running"
+    ) {
+      // A retried acknowledgement still has to finish bookkeeping: the Attempt
+      // is already restored, but the interaction may never have been closed.
+      await closeTuiPageInteraction(tx, {
+        interactionId: input.interactionId,
+        loopNodeRunId: agentRun.loopNodeRunId,
+        submissionId: input.submissionId,
+        occurredAt: input.occurredAt,
+      });
+      return {
+        status: "duplicate" as const,
+        loopRunId: agentRun.loopRunId,
+        loopNodeRunId: agentRun.loopNodeRunId,
+      };
+    }
+    if (
+      agentRun.status !== "waiting_tui_interaction"
+      || agentRun.loopNodeAttempt.status !== "waiting_tui_interaction"
+      || agentRun.loopNodeRun.status !== "waiting_tui_interaction"
+      || agentRun.loopNodeRun.waitingReason !== expectedReason
+      || agentRun.loopNodeRun.loopRun.status !== "waiting"
+    ) throw staleLeaseError();
+
+    const resumedAttempt = await tx.loopNodeAttempt.updateMany({
+      where: {
+        id: agentRun.loopNodeAttempt.id,
+        loopNodeRunId: agentRun.loopNodeRunId,
+        status: "waiting_tui_interaction",
+        version: agentRun.loopNodeAttempt.version,
+      },
+      data: { status: "running", version: { increment: 1 } },
+    });
+    if (resumedAttempt.count !== 1) throw staleLeaseError();
+
+    const resumedNode = await tx.loopNodeRun.updateMany({
+      where: {
+        id: agentRun.loopNodeRunId,
+        loopRunId: agentRun.loopRunId,
+        status: "waiting_tui_interaction",
+        waitingReason: expectedReason,
+        version: agentRun.loopNodeRun.version,
+      },
+      data: { status: "running", waitingReason: null, version: { increment: 1 } },
+    });
+    if (resumedNode.count !== 1) throw staleLeaseError();
+
+    const resumedRun = await tx.loopRun.updateMany({
+      where: {
+        id: agentRun.loopRunId,
+        status: "waiting",
+        version: agentRun.loopNodeRun.loopRun.version,
+        projectionVersion: agentRun.loopNodeRun.loopRun.projectionVersion,
+      },
+      data: {
+        status: "running",
+        statusReason: null,
+        version: { increment: 1 },
+        projectionVersion: { increment: 1 },
+      },
+    });
+    if (resumedRun.count !== 1) throw staleLeaseError();
+
+    const resumedAgentRun = await tx.agentRun.updateMany({
+      where: {
+        id: agentRun.id,
+        loopRunId: agentRun.loopRunId,
+        loopNodeRunId: agentRun.loopNodeRunId,
+        attempt: agentRun.attempt,
+        leaseGeneration: agentRun.leaseGeneration,
+        status: "waiting_tui_interaction",
+        leaseExpiresAt: { gt: input.occurredAt },
+      },
+      data: { status: "running", version: { increment: 1 } },
+    });
+    if (resumedAgentRun.count !== 1) throw staleLeaseError();
+
+    await closeTuiPageInteraction(tx, {
+      interactionId: input.interactionId,
+      loopNodeRunId: agentRun.loopNodeRunId,
+      submissionId: input.submissionId,
+      occurredAt: input.occurredAt,
+    });
+
+    await appendRuntimeEvents(tx, [runtimeEvent({
+      eventType: "loop.node.tui_page_interaction.acknowledged",
+      aggregateType: "loop_node",
+      aggregateId: agentRun.loopNodeRunId,
+      aggregateVersion: agentRun.loopNodeRun.version + 1,
+      sequence: agentRun.loopNodeRun.version + 1,
+      correlationId: `loop:${agentRun.loopRunId}`,
+      commandId: `tui-page-ack:${input.submissionId}`,
+      actor: { type: "agent", id: "worker:tui-page", runId: agentRun.id },
+      occurredAt: input.occurredAt,
+      payload: {
+        loopRunId: agentRun.loopRunId,
+        interactionId: input.interactionId,
+        submissionId: input.submissionId,
+      },
+    })]);
+
+    return {
+      status: "running" as const,
+      loopRunId: agentRun.loopRunId,
+      loopNodeRunId: agentRun.loopNodeRunId,
+    };
+  }, { isolationLevel: "Serializable" });
+}
+
+/**
+ * Marks the page interaction as submitted only once the TUI accepted the
+ * callback. The submission is bound to the recorded submission id so a stale or
+ * mismatched acknowledgement cannot close another interaction.
+ */
+async function closeTuiPageInteraction(
+  tx: {
+    workflowInteraction: {
+      findUnique(input: unknown): Promise<unknown>;
+      updateMany(input: unknown): Promise<{ count: number }>;
+    };
+  },
+  input: { interactionId: string; loopNodeRunId: string; submissionId: string; occurredAt: Date },
+): Promise<void> {
+  const interaction = await tx.workflowInteraction.findUnique({
+    where: { id: input.interactionId },
+    select: { id: true, loopNodeRunId: true, status: true, policySnapshot: true },
+  });
+  const record = recordValue(interaction);
+  if (
+    record.id !== input.interactionId
+    || record.loopNodeRunId !== input.loopNodeRunId
+  ) throw staleLeaseError();
+  if (record.status !== "open") return;
+  const policy = recordValue(record.policySnapshot);
+  const acknowledgedSubmissionId = typeof policy.submissionId === "string" ? policy.submissionId : null;
+  if (acknowledgedSubmissionId !== input.submissionId) {
+    throw staleLeaseError();
+  }
+  const { submissionPayload: consumedPayload, ...policyWithoutPayload } = policy;
+  void consumedPayload;
+  const closed = await tx.workflowInteraction.updateMany({
+    where: { id: input.interactionId, status: "open", loopNodeRunId: input.loopNodeRunId },
+    data: {
+      status: "submitted",
+      closedAt: input.occurredAt,
+      // Keep the consumed answer in a recovery handoff: if the ACK response
+      // is lost, the same Attempt can read it again. Opening the next review
+      // revision replaces this handoff and the previous submission metadata.
+      policySnapshot: {
+        ...policyWithoutPayload,
+        submissionStatus: "submitted",
+        ...(consumedPayload === undefined ? {} : {resumedHandoff: {
+          submissionId: input.submissionId,
+          answers: recordValue(recordValue(consumedPayload).answers),
+          body: typeof recordValue(consumedPayload).body === "string" ? recordValue(consumedPayload).body : "",
+          submittedAt: typeof policy.submittedAt === "string" ? policy.submittedAt : input.occurredAt.toISOString(),
+          consumedByAttemptKey: null,
+        }}),
+      },
+    },
+  });
+  if (closed.count !== 1) throw staleLeaseError();
 }
 
 interface ChildLoopResumeLookupDb {
@@ -2953,6 +5145,7 @@ async function completeLoopNodeInternal(
         version: true,
         status: true,
         checkpoint: true,
+        error: true,
         claimToken: true,
         claimExpiresAt: true,
         agentRunId: true,
@@ -2964,6 +5157,7 @@ async function completeLoopNodeInternal(
             activationNo: true,
             version: true,
             status: true,
+            waitingReason: true,
           },
         },
       },
@@ -2986,6 +5180,33 @@ async function completeLoopNodeInternal(
       && isPlainObject(attempt.checkpoint)
       && attempt.checkpoint.completedCommandId === input.commandId
     );
+    // After an abandoned Attempt's late result is recovered, the AgentRun is
+    // already terminal and no longer matches an active lease. The completed
+    // command id on the Attempt is the idempotency identity for that replay.
+    const isRecoveredAbandonedReplay = (
+      isLocalAttempt
+      && input.commandId !== undefined
+      && attempt !== null
+      && attempt.loopNodeRunId === input.nodeRunId
+      && attempt.loopNodeRun.loopRunId === input.loopRunId
+      && attempt.attempt === input.attemptNo
+      && attempt.executorType === "local"
+      && attempt.agentRunId === input.agentRunId
+      && (attempt.status === "succeeded" || attempt.status === "failed")
+      && isPlainObject(attempt.error)
+      && attempt.error.code === WORKER_ATTEMPT_ABANDONED_REASON
+      && isPlainObject(attempt.checkpoint)
+      && attempt.checkpoint.completedCommandId === input.commandId
+      && (attempt.loopNodeRun.status === "succeeded" || attempt.loopNodeRun.status === "failed")
+    );
+    if (isRecoveredAbandonedReplay) {
+      const recoveredCheckpoint = attempt.checkpoint;
+      if (!isPlainObject(recoveredCheckpoint)) throw staleLeaseError();
+      if (recoveredCheckpoint.resultFingerprint !== localResultFingerprint) {
+        throw validationError("Local result command was already completed with different content");
+      }
+      return false;
+    }
     if (isLocalCompletedReplay) {
       const completedAgentRunId = input.agentRunId;
       const completedCheckpoint = attempt.checkpoint;
@@ -3053,8 +5274,29 @@ async function completeLoopNodeInternal(
       if (!isValidWaitingResume(attempt.checkpoint, waitingResume, serverNow)) throw staleLeaseError();
       return false;
     }
+    // A Worker that already emitted its terminal stage event is reclaimed as a
+    // technical abandonment so the node does not stay leased forever. Its
+    // terminal result can still arrive afterwards: the attempt identity and
+    // the untouched lease-recovery wait prove the result belongs to this node,
+    // so it is persisted once and routed normally instead of being discarded.
+    const isLateAbandonedResult = (
+      isLocalAttempt
+      && input.commandId !== undefined
+      && attempt !== null
+      && attempt.loopNodeRunId === input.nodeRunId
+      && attempt.loopNodeRun.loopRunId === input.loopRunId
+      && attempt.attempt === input.attemptNo
+      && attempt.executorType === "local"
+      && attempt.agentRunId === input.agentRunId
+      && attempt.status === "failed"
+      && isPlainObject(attempt.error)
+      && attempt.error.code === WORKER_ATTEMPT_ABANDONED_REASON
+      && attempt.loopNodeRun.status === "ready"
+      && attempt.loopNodeRun.waitingReason === "lease_recovery"
+    );
     const hasValidCompletionAuthority = (() => {
       if (!attempt) return false;
+      if (isLateAbandonedResult) return true;
       if (waitingResume) {
         return !isLocalAttempt
           && attempt.executorType === "platform"
@@ -3076,10 +5318,12 @@ async function completeLoopNodeInternal(
       || attempt.loopNodeRunId !== input.nodeRunId
       || attempt.loopNodeRun.loopRunId !== input.loopRunId
       || attempt.loopNodeRun.version !== input.nodeRunVersion
-      || attempt.loopNodeRun.status !== (waitingResume ? "waiting_input" : "running")
+      || attempt.loopNodeRun.status !== (
+        isLateAbandonedResult ? "ready" : waitingResume ? "waiting_input" : "running"
+      )
       || attempt.attempt !== input.attemptNo
       || attempt.version !== input.attemptVersion
-      || attempt.status !== (waitingResume ? "waiting" : "running")
+      || attempt.status !== (isLateAbandonedResult ? "failed" : waitingResume ? "waiting" : "running")
       || !hasValidCompletionAuthority
     ) throw staleLeaseError();
 
@@ -3152,6 +5396,7 @@ async function completeLoopNodeInternal(
           node: currentNode,
           loopVersionId: run.loopVersionId,
           routeDecision: input.routeDecision,
+          result,
           runGraphSnapshot: run.runGraphSnapshot,
           graphDigest: run.graphDigest,
           counters,
@@ -3161,6 +5406,15 @@ async function completeLoopNodeInternal(
         if (result.outcome !== "failure") throw error;
       }
     }
+    // Attempt numbers remain monotonic lease identities. Human-input pauses
+    // end a turn but do not consume the execution failure budget.
+    const requirementInputPauseCount = result.outcome === "failure"
+      ? (await tx.loopNodeAttempt.findMany({
+          where: { loopNodeRunId: input.nodeRunId, attempt: { lt: input.attemptNo } },
+          select: { status: true, error: true },
+        })).filter((candidate) => isRequirementInputPause(candidate)).length
+      : 0;
+    const retryBudgetAttemptNo = Math.max(1, input.attemptNo - requirementInputPauseCount);
     let failureDecision: FailureDecision | null = null;
     let proposedFailureDecision: FailureDecision | null = null;
     let shadowFailureDecision = false;
@@ -3176,27 +5430,80 @@ async function completeLoopNodeInternal(
         && edge.outcome === "rework"
         && edge.target !== currentNode.key
       ));
-      proposedFailureDecision = decideLoopFailure({
-        result,
-        attemptNo: input.attemptNo,
-        ...(graph.retryPolicy?.maxRetries === undefined ? {} : { loopMaxRetries: graph.retryPolicy.maxRetries }),
-        ...(nodeMaxRetries === undefined ? {} : { nodeMaxRetries }),
-        ...(feedbackEdge === undefined ? {} : {
-          feedbackRoute: {
-            edgeId: feedbackEdge.id,
-            targetNodeId: feedbackEdge.target,
-            currentNodeId: currentNode.key,
-          },
-        }),
-      });
-      const rolledOut = rolledOutFailureDecision(proposedFailureDecision, failureRollout);
-      failureDecision = rolledOut.applied;
-      shadowFailureDecision = rolledOut.shadow;
-      if (failureDecision.disposition === "route_rework" && feedbackEdge) {
-        const budget = applyTransitionBudget({ counters, edge: feedbackEdge, limits });
+      /*
+       * A stage that has already diagnosed which node produced the bad input
+       * returns there directly. The authored line is the default forward path,
+       * not a return allow-list, so a missing feedback edge must not degrade an
+       * explicit AI decision into a human intervention.
+       */
+      const suggestedRoute = suggestedRouteTarget(graph, currentNode, result);
+      if (suggestedRoute !== null) {
+        const virtualEdge = {
+          id: virtualDecisionEdgeId(suggestedRoute),
+          source: currentNode.key,
+          target: suggestedRoute,
+          kind: "feedback" as const,
+          outcome: "rework" as const,
+        };
+        const budget = applyTransitionBudget({
+          counters,
+          edge: virtualEdge,
+          limits,
+          progressFingerprint: fingerprintJsonValue({
+            targetNodeId: suggestedRoute,
+            reasonCode: result.failure?.code ?? "stage_suggested_route",
+            output: result.output,
+            failure: result.failure ?? null,
+          }),
+        });
         agentRoutedTransition = budget.ok
-          ? { status: "routed", edge: feedbackEdge, targetNodeKey: feedbackEdge.target, counters: budget.counters }
-          : { status: "exhausted", edge: feedbackEdge, targetNodeKey: feedbackEdge.target, reason: budget.reason };
+          ? { status: "routed", edge: virtualEdge, targetNodeKey: suggestedRoute, counters: budget.counters }
+          : { status: "exhausted", edge: virtualEdge, targetNodeKey: suggestedRoute, reason: budget.reason };
+      }
+      if (agentRoutedTransition === undefined) {
+        proposedFailureDecision = decideLoopFailure({
+          result,
+          attemptNo: input.attemptNo,
+          retryBudgetAttemptNo,
+          ...(graph.retryPolicy?.maxRetries === undefined ? {} : { loopMaxRetries: graph.retryPolicy.maxRetries }),
+          ...(nodeMaxRetries === undefined ? {} : { nodeMaxRetries }),
+          ...(feedbackEdge === undefined ? {} : {
+            feedbackRoute: {
+              edgeId: feedbackEdge.id,
+              targetNodeId: feedbackEdge.target,
+              currentNodeId: currentNode.key,
+            },
+          }),
+        });
+        /*
+         * The rollout gate governs the broad retry/intervention classifier. An
+         * explicit task-level return is an executed AI decision and is already
+         * accepted above, so it must never be converted into `legacy_retry`.
+         * Only use the gated decision when no return was produced.
+         */
+        if (agentRoutedTransition === undefined) {
+          const rolledOut = rolledOutFailureDecision(proposedFailureDecision, failureRollout);
+          const appliedDecision = rolledOut.applied;
+          failureDecision = appliedDecision;
+          shadowFailureDecision = rolledOut.shadow;
+          if (appliedDecision.disposition === "route_rework" && feedbackEdge) {
+            const budget = applyTransitionBudget({
+              counters,
+              edge: feedbackEdge,
+              limits,
+              progressFingerprint: fingerprintJsonValue({
+                targetNodeId: feedbackEdge.target,
+                reasonCode: appliedDecision.reasonCode,
+                code: appliedDecision.code,
+                output: result.output,
+                failure: result.failure ?? null,
+              }),
+            });
+            agentRoutedTransition = budget.ok
+              ? { status: "routed", edge: feedbackEdge, targetNodeKey: feedbackEdge.target, counters: budget.counters }
+              : { status: "exhausted", edge: feedbackEdge, targetNodeKey: feedbackEdge.target, reason: budget.reason };
+          }
+        }
       }
     }
     const routedFailure = result.outcome === "failure"
@@ -3267,6 +5574,7 @@ async function completeLoopNodeInternal(
       const decision = failureDecision ?? decideLoopFailure({
         result,
         attemptNo: input.attemptNo,
+        retryBudgetAttemptNo,
         ...(graph.retryPolicy?.maxRetries === undefined ? {} : { loopMaxRetries: graph.retryPolicy.maxRetries }),
         ...(nodeMaxRetries === undefined ? {} : { nodeMaxRetries }),
       });
@@ -3334,7 +5642,7 @@ async function completeLoopNodeInternal(
             attempt: input.attemptNo,
             ...localLease.where,
             leaseGeneration: input.leaseGeneration,
-            status: { in: ["claimed", "starting", "running", "waiting_approval"] },
+            status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
             leaseExpiresAt: { gt: serverNow },
           },
           data: {
@@ -3539,9 +5847,10 @@ async function completeLoopNodeInternal(
         const interactionKind = "runtime_intervention" as const;
         const existingInteraction = await tx.workflowInteraction.findUnique({
           where: {
-            loopNodeRunId_activationNo_kind: {
+            loopNodeRunId_activationNo_attemptKey_kind: {
               loopNodeRunId: input.nodeRunId,
               activationNo: attempt.loopNodeRun.activationNo,
+              attemptKey: TUI_PAGE_ATTEMPT_KEY_SENTINEL,
               kind: interactionKind,
             },
           },
@@ -3629,7 +5938,11 @@ async function completeLoopNodeInternal(
       transition = routedTransition;
     }
 
-    if (input.agentRunId !== undefined) {
+    // A late result from an abandoned Attempt no longer owns the AgentRun
+    // lease: the platform already marked it orphaned and released the pool
+    // capacity. Only the NodeRun/Attempt take the recovered result, so the
+    // AgentRun update is skipped instead of failing its lease predicate.
+    if (input.agentRunId !== undefined && !isLateAbandonedResult) {
       if (!localLease || input.leaseGeneration === undefined) throw staleLeaseError();
       const agentRun = await tx.agentRun.updateMany({
         where: {
@@ -3639,7 +5952,7 @@ async function completeLoopNodeInternal(
           attempt: input.attemptNo,
           ...localLease.where,
           leaseGeneration: input.leaseGeneration,
-          status: { in: ["claimed", "starting", "running", "waiting_approval"] },
+          status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
           leaseExpiresAt: { gt: serverNow },
         },
         data: {
@@ -3674,7 +5987,7 @@ async function completeLoopNodeInternal(
         loopNodeRunId: input.nodeRunId,
         attempt: input.attemptNo,
         version: input.attemptVersion,
-        status: waitingResume ? "waiting" : "running",
+        status: isLateAbandonedResult ? "failed" : waitingResume ? "waiting" : "running",
         ...(waitingResume
           ? { executorType: "platform", agentRunId: null }
           : input.agentRunId === undefined
@@ -3704,7 +6017,15 @@ async function completeLoopNodeInternal(
             }
           : {}),
         result: toPrismaJson(result),
-        ...(routedFailure ? { error: toPrismaJson(result.output) } : {}),
+        ...(isLateAbandonedResult
+          ? {
+              error: toPrismaJson({
+                ...recordValue(attempt.error),
+                recoveredCommandId: input.commandId,
+                recoveredAt: input.occurredAt.toISOString(),
+              }),
+            }
+          : routedFailure ? { error: toPrismaJson(result.output) } : {}),
         outputFingerprint: fingerprintJsonValue(result.output),
         finishedAt: input.occurredAt,
         version: { increment: 1 },
@@ -3717,13 +6038,14 @@ async function completeLoopNodeInternal(
         id: input.nodeRunId,
         loopRunId: input.loopRunId,
         version: input.nodeRunVersion,
-        status: waitingResume ? "waiting_input" : "running",
+        status: isLateAbandonedResult ? "ready" : waitingResume ? "waiting_input" : "running",
       },
       data: {
         status: routedFailure ? "failed" : "succeeded",
         ...(input.linuxWorkerPoolSessionId === undefined
           ? {}
           : { selectedExecutionTarget: "linux_worker_pool" }),
+        ...(isLateAbandonedResult ? { waitingReason: null } : {}),
         structuredOutput: toPrismaJson(result.output),
         ...(gateDecision === undefined ? {} : { gateDecision: toPrismaJson(gateDecision) }),
         ...(transition.status === "completed" ? {} : { selectedEdgeId: transition.edge?.id ?? null }),
@@ -3941,7 +6263,7 @@ export async function appendLoopAttemptEvents(
         || agentRun.attempt !== event.attemptNo
         || !matchesLoopAttemptLeaseOwner(agentRun, leaseOwner)
         || agentRun.leaseGeneration !== batch.leaseGeneration
-        || !["claimed", "starting", "running", "waiting_approval"].includes(agentRun.status)
+        || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(agentRun.status)
         || !agentRun.leaseExpiresAt
         || agentRun.leaseExpiresAt <= serverNow
       ) throw staleLeaseError();
@@ -3994,7 +6316,7 @@ export async function appendLoopAttemptEvents(
           attempt: event.attemptNo,
           ...leaseOwner.where,
           leaseGeneration: batch.leaseGeneration,
-          status: { in: ["claimed", "starting", "running", "waiting_approval"] },
+          status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
           leaseExpiresAt: { gt: serverNow },
           lastEventSequence: { lt: event.sequence },
         },
@@ -4134,6 +6456,7 @@ async function loadLoopChecklistState(
   });
   const relevant = rows
     .filter((row) => row.eventType === "loop.checklist.created" || row.eventType === "loop.checklist.updated")
+    .filter((row) => recordValue(recordValue(row.payload).payloadSummary).loopNodeAttemptId === expected.loopNodeAttemptId)
     .sort((a, b) => Number(recordValue(a.payload).clientSequence ?? 0) - Number(recordValue(b.payload).clientSequence ?? 0));
   if (relevant.length === 0) return null;
   const state = new Map<string, LoopChecklistItem>();
@@ -4517,7 +6840,7 @@ async function assertEffectIdentity(
       || agentRun.loopNodeRunId !== input.nodeRunId
       || agentRun.workerId !== input.workerId
       || agentRun.leaseGeneration !== input.leaseGeneration
-      || !["claimed", "starting", "running", "waiting_approval"].includes(agentRun.status)
+      || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(agentRun.status)
       || !agentRun.leaseExpiresAt
       || agentRun.leaseExpiresAt <= serverNow
     ) throw staleLeaseError();
@@ -4743,10 +7066,63 @@ function deriveNodeTransition(input: {
     outcome: input.result.outcome,
     data: input.result.output,
   });
-  const budget = applyTransitionBudget({ counters: input.counters, edge, limits: input.limits });
+  const budget = applyTransitionBudget({
+    counters: input.counters,
+    edge,
+    limits: input.limits,
+    progressFingerprint: fingerprintJsonValue({
+      targetNodeId: edge.target,
+      outcome: input.result.outcome,
+      reasonCode: edge.outcome,
+      output: input.result.output,
+      failure: input.result.failure ?? null,
+    }),
+  });
   return budget.ok
     ? { status: "routed", edge, targetNodeKey: edge.target, counters: budget.counters }
     : { status: "exhausted", edge, targetNodeKey: edge.target, reason: budget.reason };
+}
+
+/** Resolve authored identities first; accept a display label only when unambiguous. */
+function resolveSuggestedRouteNode(graph: LoopGraph, requested: string): LoopNodeDefinition | null {
+  const identity = graph.nodes.find((node) => node.key === requested || stableNodeId(node) === requested);
+  if (identity) return identity;
+  const labels = graph.nodes.filter((node) => node.label === requested);
+  return labels.length === 1 ? labels[0]! : null;
+}
+
+/**
+ * Resolves the node a failed stage asked to return to.
+ *
+ * The drawn edges are the default forward path, not a whitelist, so any
+ * non-start node in the frozen snapshot is a legal destination. Only an
+ * explicit, non-self suggestion produces a route; anything missing, unknown or
+ * pointing back at the current node keeps the Run in the ordinary
+ * retry/intervention path so a garbled stage result cannot silently re-loop.
+ */
+function suggestedRouteTarget(
+  graph: LoopGraph,
+  currentNode: LoopNodeDefinition,
+  result: LoopNodeResult,
+): string | null {
+  const requested = result.failure?.suggestedRoute?.trim();
+  if (!requested) return null;
+  const target = resolveSuggestedRouteNode(graph, requested);
+  if (!target || target.type === "start" || target.key === currentNode.key) return null;
+  return target.key;
+}
+
+/**
+ * Counter and `selectedEdgeId` columns cap identifiers at 96 characters. Node
+ * keys may be nearly that long on their own, so an over-long virtual route is
+ * folded into a stable digest instead of being written through and rejected by
+ * the database. Short keys keep the readable `decision:<node>` form.
+ */
+function virtualDecisionEdgeId(targetNodeKey: string): string {
+  const direct = `decision:${targetNodeKey}`;
+  if (direct.length <= 96) return direct;
+  const digest = createHash("sha256").update(targetNodeKey).digest("hex").slice(0, 32);
+  return `decision:${digest}`;
 }
 
 function deriveAgentRouteTransition(input: {
@@ -4754,6 +7130,7 @@ function deriveAgentRouteTransition(input: {
   node: LoopNodeDefinition;
   loopVersionId: string;
   routeDecision: unknown;
+  result: LoopNodeResult;
   runGraphSnapshot: unknown;
   graphDigest: string | null;
   counters: TransitionCounters;
@@ -4782,13 +7159,24 @@ function deriveAgentRouteTransition(input: {
   const edge = input.graph.edges.find((candidate) => candidate.source === input.node.key && candidate.target === target.key);
   const decisionKey = edge?.id ?? `decision:${target.key}`;
   const targetTraversals = input.counters.edgeTraversals[decisionKey] ?? 0;
+  const previousProgress = input.counters.progressFingerprints?.[decisionKey];
+  const legacyRepeatBudget = input.counters.progressFingerprints === undefined;
+  const progressFingerprint = fingerprintJsonValue({
+    targetNodeId: target.key,
+    reasonCode: decision.reasonCode,
+    summary: decision.summary,
+    output: input.result.output,
+    failure: input.result.failure ?? null,
+  });
+  const noProgress = legacyRepeatBudget
+    || (previousProgress !== undefined && previousProgress === progressFingerprint);
   if (input.counters.transitions + 1 >= input.limits.maxTransitions) {
     return { status: "exhausted", edge: edge ?? null, targetNodeKey: target.key, reason: "max_transitions_exhausted" };
   }
-  if (targetTraversals >= input.limits.maxRepeatCount) {
+  if (targetTraversals >= input.limits.maxRepeatCount && noProgress) {
     return { status: "exhausted", edge: edge ?? null, targetNodeKey: target.key, reason: "max_repeat_count_exhausted" };
   }
-  if (edge?.maxTraversals !== undefined && targetTraversals + 1 > edge.maxTraversals) {
+  if (edge?.maxTraversals !== undefined && targetTraversals + 1 > edge.maxTraversals && noProgress) {
     return { status: "exhausted", edge, targetNodeKey: target.key, reason: "edge_max_traversals_exhausted" };
   }
   return {
@@ -4797,8 +7185,12 @@ function deriveAgentRouteTransition(input: {
     targetNodeKey: target.key,
     counters: {
       transitions: input.counters.transitions + 1,
-      repeats: input.counters.repeats + (targetTraversals > 0 ? 1 : 0),
+      repeats: input.counters.repeats + (targetTraversals > 0 && noProgress ? 1 : 0),
       edgeTraversals: { ...input.counters.edgeTraversals, [decisionKey]: targetTraversals + 1 },
+      progressFingerprints: {
+        ...input.counters.progressFingerprints,
+        [decisionKey]: progressFingerprint,
+      },
     },
   };
 }
@@ -4807,6 +7199,8 @@ function nodeSupportsExecutionTarget(
   node: LoopNodeDefinition,
   executionTarget: "platform" | "local",
 ): boolean {
+  if (node.type === "platform_action" && node.executionTarget === "worker") return executionTarget === "local";
+  if (node.type === "extension_action") return executionTarget === "local";
   if (node.type === "agent_action" || node.type === "platform_action") {
     return node.executionTarget === "either" || node.executionTarget === executionTarget;
   }
@@ -4871,7 +7265,14 @@ function localRouteDecisionId(value: unknown): string {
 function parseTransitionCounters(value: unknown): TransitionCounters {
   const parsed = loopTransitionCountersSchema.safeParse(value);
   if (!parsed.success) throw schemaValidationError("LoopRun transition counters", parsed.error.issues);
-  return parsed.data;
+  return {
+    transitions: parsed.data.transitions,
+    repeats: parsed.data.repeats,
+    edgeTraversals: parsed.data.edgeTraversals,
+    ...(parsed.data.progressFingerprints === undefined
+      ? {}
+      : { progressFingerprints: parsed.data.progressFingerprints }),
+  };
 }
 
 function parseRuntimeBudget(value: unknown) {
@@ -4923,7 +7324,7 @@ function toWorkflowDecisionActor(actor: OrchestrationActor): Extract<Orchestrati
 function runtimeEvent(input: {
   id?: string;
   eventType: string;
-  aggregateType: "run" | "loop_node" | "loop_effect" | "workflow_interaction";
+  aggregateType: "run" | "loop_node" | "loop_effect" | "workflow_interaction" | "worker_pool_session";
   aggregateId: string;
   aggregateVersion: number;
   sequence: number;
@@ -5084,6 +7485,70 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
+}
+
+export interface ResumedPageHandoff {
+  interactionId: string;
+  submissionId: string;
+  answers: Record<string, unknown>;
+  body: string;
+  submittedAt: string;
+  /** Attempt that owned the page and could not confirm the callback. */
+  supersededAttemptKey: string | null;
+  /** Attempt that already took the answer; null while it is still available. */
+  consumedByAttemptKey: string | null;
+}
+
+/**
+ * Reads the one-shot answer handoff stored on an expired page interaction. The
+ * record shape is owned together with the writer above so the claiming side can
+ * never drift from what was persisted.
+ */
+export function readResumedPageHandoff(
+  interactionId: string,
+  policySnapshot: unknown,
+): ResumedPageHandoff | null {
+  const handoff = recordValue(recordValue(policySnapshot).resumedHandoff);
+  const submissionId = typeof handoff.submissionId === "string" && handoff.submissionId.length > 0
+    ? handoff.submissionId
+    : null;
+  if (submissionId === null) return null;
+  return {
+    interactionId,
+    submissionId,
+    answers: recordValue(handoff.answers),
+    body: typeof handoff.body === "string" ? handoff.body : "",
+    submittedAt: typeof handoff.submittedAt === "string" ? handoff.submittedAt : "",
+    supersededAttemptKey: typeof handoff.supersededAttemptKey === "string"
+      ? handoff.supersededAttemptKey
+      : null,
+    consumedByAttemptKey: typeof handoff.consumedByAttemptKey === "string"
+      ? handoff.consumedByAttemptKey
+      : null,
+  };
+}
+
+function hasStatus(statuses: readonly string[], status: string): boolean {
+  return statuses.includes(status);
+}
+
+/**
+ * Failure code stamped on the Attempt a recovery path gives up on. The reason
+ * is carried through so "the process was replaced" and "the process abandoned
+ * this Attempt" stay distinguishable in the Attempt record.
+ */
+function recoveryReason(exitReason: string | null | undefined): string {
+  if (exitReason === WORKER_PROCESS_REPLACED_REASON) return WORKER_PROCESS_REPLACED_REASON;
+  if (exitReason === WORKER_ATTEMPT_ABANDONED_REASON) return WORKER_ATTEMPT_ABANDONED_REASON;
+  return "lease_expired";
+}
+
+/** Interaction id carried by a `tui_page_interaction:<id>` waiting reason. */
+function parseTuiPageInteractionId(waitingReason: unknown): string | null {
+  if (typeof waitingReason !== "string") return null;
+  if (!waitingReason.startsWith(TUI_PAGE_INTERACTION_WAITING_REASON_PREFIX)) return null;
+  const interactionId = waitingReason.slice(TUI_PAGE_INTERACTION_WAITING_REASON_PREFIX.length);
+  return interactionId.length > 0 && interactionId.length <= 96 ? interactionId : null;
 }
 
 function recordValue(value: unknown): Record<string, unknown> {

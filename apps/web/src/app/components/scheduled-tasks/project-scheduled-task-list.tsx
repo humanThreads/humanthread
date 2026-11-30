@@ -90,7 +90,7 @@ export function ProjectScheduledTaskList({
   return (
     <section className="grid min-w-0 w-full gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <div role="group" className="flex max-w-full gap-1 overflow-x-auto rounded-md border border-[#d0d7de] bg-white p-1" aria-label="状态筛选">
+        <div role="group" className="flex max-w-full gap-1 overflow-x-auto rounded-md border border-[#ccd5e1] bg-white p-1" aria-label="状态筛选">
           {PROJECT_SCHEDULED_TASK_STATUS_FILTERS.map((filter) => (
             <button
               key={filter.value}
@@ -99,7 +99,7 @@ export function ProjectScheduledTaskList({
               onClick={() => navigateToStatus(filter.value)}
               className={status === filter.value
                 ? "shrink-0 rounded bg-[#0969da] px-3 py-1.5 text-xs font-semibold text-white"
-                : "shrink-0 rounded px-3 py-1.5 text-xs font-semibold text-[#24292f] hover:bg-[#f6f8fa]"}
+                : "shrink-0 rounded px-3 py-1.5 text-xs font-semibold text-[#17233a] hover:bg-[#f2f5fa]"}
             >
               {filter.label}
             </button>
@@ -114,7 +114,7 @@ export function ProjectScheduledTaskList({
 
       {error ? <div role="alert" className="rounded-md border border-[#f1aeb5] bg-[#fff5f5] px-3 py-2 text-sm text-[#cf222e]">{error}</div> : null}
 
-      <Panel title="任务清单" action={<span className="text-xs font-normal text-[#57606a]">{tasks.length} 个任务</span>} className="min-w-0">
+      <Panel title="任务清单" action={<span className="text-xs font-normal text-[#5d6b83]">{tasks.length} 个任务</span>} className="min-w-0">
         {tasks.length === 0 ? (
           <EmptyState
             title="当前筛选下没有定时任务"
@@ -122,8 +122,8 @@ export function ProjectScheduledTaskList({
             action={canEdit ? <WorkbenchButton type="button" size="small" variant="primary" onClick={() => setCreateOpen(true)}><Plus aria-hidden="true" size={14} />新建定时任务</WorkbenchButton> : undefined}
           />
         ) : (
-          <div className="min-w-0 overflow-x-auto rounded-md border border-[#d8dee4]" role="table" aria-label="定时任务列表">
-            <div role="row" className="hidden min-w-[1360px] grid-cols-[minmax(260px,1.5fr)_minmax(190px,0.9fr)_minmax(220px,1.1fr)_minmax(220px,1.1fr)_minmax(200px,0.9fr)_minmax(260px,auto)] gap-5 bg-[#f6f8fa] px-5 py-3 text-xs font-semibold text-[#57606a] lg:grid">
+          <div className="min-w-0 overflow-x-auto rounded-md border border-[#dde4ee]" role="table" aria-label="定时任务列表">
+            <div role="row" className="hidden min-w-[1360px] grid-cols-[minmax(260px,1.5fr)_minmax(190px,0.9fr)_minmax(220px,1.1fr)_minmax(220px,1.1fr)_minmax(200px,0.9fr)_minmax(260px,auto)] gap-5 bg-[#f2f5fa] px-5 py-3 text-xs font-semibold text-[#5d6b83] lg:grid">
               <span role="columnheader">任务</span>
               <span role="columnheader">排期</span>
               <span role="columnheader">Loop 流程</span>
@@ -131,7 +131,7 @@ export function ProjectScheduledTaskList({
               <span role="columnheader">最近运行</span>
               <span role="columnheader" className="text-right">操作</span>
             </div>
-            <div className="divide-y divide-[#d8dee4]">
+            <div className="divide-y divide-[#dde4ee]">
               {tasks.map((task) => {
                 const manualReason = task.activeRun
                   ? "已有运行未结束"
@@ -149,38 +149,38 @@ export function ProjectScheduledTaskList({
                   >
                     <div role="cell" className="min-w-0">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <div className="break-words text-sm font-semibold text-[#24292f]">{task.name}</div>
+                        <div className="break-words text-sm font-semibold text-[#17233a]">{task.name}</div>
                         <StatusPill tone={task.status === "enabled" ? "success" : task.status === "disabled" ? "danger" : "warning"}>{statusLabel(task.status)}</StatusPill>
                         {task.activeRun ? <span className="text-xs font-semibold text-[#9a6700]">已有运行未结束</span> : null}
                       </div>
-                      <p className="mt-2 line-clamp-2 max-w-[52ch] break-words text-xs leading-5 text-[#57606a]">{task.description || "未填写说明"}</p>
-                      <div className="mt-2 text-xs text-[#6e7781]">{task.contentMode === "platform" ? "平台维护内容" : "项目自行管理内容"}</div>
+                      <p className="mt-2 line-clamp-2 max-w-[52ch] break-words text-xs leading-5 text-[#5d6b83]">{task.description || "未填写说明"}</p>
+                      <div className="mt-2 text-xs text-[#5d6b83]">{task.contentMode === "platform" ? "平台维护内容" : "项目自行管理内容"}</div>
                     </div>
 
-                    <div role="cell" className="min-w-0 text-xs leading-5 text-[#57606a]">
-                      <div className="break-all font-mono text-[#24292f]">{task.cronExpression}</div>
+                    <div role="cell" className="min-w-0 text-xs leading-5 text-[#5d6b83]">
+                      <div className="break-all font-mono text-[#17233a]">{task.cronExpression}</div>
                       <div className="mt-1">{task.timezone}</div>
                       <div className="mt-1">下次执行：{formatDateTime(task.nextRunAt)}</div>
                     </div>
 
-                    <div role="cell" className="min-w-0 text-xs leading-5 text-[#57606a]">
-                      <div className="break-words font-semibold text-[#24292f]">{task.loopBinding?.name ?? "Loop 不可用"}</div>
+                    <div role="cell" className="min-w-0 text-xs leading-5 text-[#5d6b83]">
+                      <div className="break-words font-semibold text-[#17233a]">{task.loopBinding?.name ?? "Loop 不可用"}</div>
                       <div className="mt-1">{task.loopBinding ? `${scopeLabel(task.loopBinding.scope)} · v${task.loopBinding.versionNumber ?? "-"}` : "请重新选择启用 Loop"}</div>
                     </div>
 
-                    <div role="cell" className="min-w-0 text-xs leading-5 text-[#57606a]">
-                      <div className="break-words font-semibold text-[#24292f]">{task.executionTarget?.displayName ?? "执行目标不可用"}</div>
+                    <div role="cell" className="min-w-0 text-xs leading-5 text-[#5d6b83]">
+                      <div className="break-words font-semibold text-[#17233a]">{task.executionTarget?.displayName ?? "执行目标不可用"}</div>
                       <div className="mt-1">{task.executionTarget ? targetTypeLabel(task.executionTarget.type) : "请重新选择执行目标"}</div>
                     </div>
 
-                    <div role="cell" className="min-w-0 text-xs leading-5 text-[#57606a]">
+                    <div role="cell" className="min-w-0 text-xs leading-5 text-[#5d6b83]">
                       {task.latestRun ? (
                         <>
-                          <div className="font-semibold text-[#24292f]">{runStatusLabel(task.latestRun.status)}</div>
+                          <div className="font-semibold text-[#17233a]">{runStatusLabel(task.latestRun.status)}</div>
                           <div className="mt-1">{formatDateTime(task.latestRun.finishedAt ?? task.latestRun.triggeredAt)}</div>
                           <div className="mt-1">{task.latestRun.durationMs === null ? "耗时未记录" : `耗时 ${formatDuration(task.latestRun.durationMs)}`}</div>
                         </>
-                      ) : <div className="text-[#6e7781]">暂无运行记录</div>}
+                      ) : <div className="text-[#5d6b83]">暂无运行记录</div>}
                       <Link
                         href={`/projects/${encodeURIComponent(projectId)}/scheduled-tasks/${encodeURIComponent(task.id)}?tab=logs`}
                         aria-label={`查看${task.name}运行日志与任务报告`}

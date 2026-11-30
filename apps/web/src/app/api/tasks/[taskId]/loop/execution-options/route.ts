@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { assertCanDispatchTaskAgent, prisma } from "@humanthread/db";
+import { assertCanDispatchTaskAgent, listGatewayGroups, prisma, readGatewayProjectBinding } from "@humanthread/db";
 import { projectLoopGroupConfigSchema } from "@humanthread/shared";
-import { buildProjectExecutionOptions } from "../../../../../../lib/orchestration/execution-options";
+import { buildProjectExecutionOptions, type GatewayExecutionOptionInput } from "../../../../../../lib/orchestration/execution-options";
 import { resolveWorkbenchApiActor } from "@/lib/workbench/workbench-api-session";
 
 export async function GET(request: Request, context: { params: Promise<{ taskId: string }> }) {
@@ -16,6 +16,7 @@ export async function GET(request: Request, context: { params: Promise<{ taskId:
           select: {
             id: true,
             spaceId: true,
+            companyId: true,
             loopGroupConfig: true,
             workerPool: {
               select: {
@@ -51,6 +52,7 @@ export async function GET(request: Request, context: { params: Promise<{ taskId:
     });
     const project = task?.project;
     if (!project?.spaceId) return NextResponse.json({ ok: false, error: "Task project is not configured" }, { status: 404 });
+    const gateway = await resolveGatewayExecutionOption(project.id, project.companyId);
 
     const parsedLoopGroup = projectLoopGroupConfigSchema.safeParse(project.loopGroupConfig);
     const configuredOrder = parsedLoopGroup.success
@@ -91,7 +93,7 @@ export async function GET(request: Request, context: { params: Promise<{ taskId:
     const selectedBinding = requestedBindingId
       ? selectableBindings.find((candidate) => candidate.id === requestedBindingId)
       : selectableBindings.find((candidate) => candidate.id === defaultBindingId)
-        ?? selectableBindings.find((candidate) => buildProjectExecutionOptions({ binding: candidate, workerPool: project.workerPool, agentProfiles: profiles }).options.some((option) => option.ready))
+        ?? selectableBindings.find((candidate) => buildProjectExecutionOptions({ binding: candidate, workerPool: project.workerPool, agentProfiles: profiles, gateway }).options.some((option) => option.ready))
         ?? selectableBindings[0];
     if (!selectedBinding) {
       return NextResponse.json({ ok: false, error: "Selected Project task Loop is unavailable" }, { status: 400 });
@@ -99,7 +101,7 @@ export async function GET(request: Request, context: { params: Promise<{ taskId:
 
     const loops = selectableBindings
       .map((candidate) => {
-        const selectedOptions = buildProjectExecutionOptions({ binding: candidate, workerPool: project.workerPool, agentProfiles: profiles });
+        const selectedOptions = buildProjectExecutionOptions({ binding: candidate, workerPool: project.workerPool, agentProfiles: profiles, gateway });
         const unavailableTarget = selectedOptions.options.find((option) => !option.ready);
         return {
           bindingId: candidate.id,
@@ -118,6 +120,7 @@ export async function GET(request: Request, context: { params: Promise<{ taskId:
       binding: selectedBinding,
       workerPool: project.workerPool,
       agentProfiles: profiles,
+      gateway,
     });
     return NextResponse.json({ ok: true, loops, selectedBindingId: selectedBinding.id, options, defaultTarget });
   } catch (error) {
@@ -125,4 +128,33 @@ export async function GET(request: Request, context: { params: Promise<{ taskId:
     const status = message === "Workbench API authentication required" ? 401 : message.includes("access denied") ? 403 : 400;
     return NextResponse.json({ ok: false, error: message }, { status });
   }
+}
+
+async function resolveGatewayExecutionOption(
+  projectId: string,
+  companyId: string | null,
+): Promise<GatewayExecutionOptionInput | null> {
+  if (!companyId) return null;
+  const binding = await readGatewayProjectBinding({ companyId, projectId });
+  if (!binding || "code" in binding || binding.status !== "active") return null;
+  const groups = await listGatewayGroups({ companyId });
+  const group = groups.find((candidate) => candidate.id === binding.gatewayGroupId) ?? null;
+  if (!group) {
+    return {
+      projectId,
+      name: binding.displayName,
+      haGroupId: binding.gatewayGroupId,
+      ready: false,
+      reason: "执行网关不可用",
+    };
+  }
+  const onlineNode = group.nodes.some((node) => node.status === "online");
+  const ready = onlineNode && (group.status === "ready" || group.status === "degraded");
+  return {
+    projectId,
+    name: group.displayName,
+    haGroupId: group.id,
+    ready,
+    reason: ready ? null : !onlineNode ? "执行网关节点离线" : "执行网关尚未就绪",
+  };
 }

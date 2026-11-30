@@ -363,6 +363,31 @@ describe("MCP Task tools", () => {
     });
   });
 
+  it("starts a Task Loop through the shared idempotent command with an explicit target", async () => {
+    const startTaskLoop = vi.fn().mockResolvedValue({ id: "loop_run_task_1", engineKind: "graph_v1" });
+    const result = await dispatchMcpTaskTool({
+      tool: "start_task_loop",
+      actorUserId: "user_1",
+      arguments: {
+        commandId: "cmd_start_loop",
+        taskId: "task_1",
+        bindingId: "binding_task_dev",
+        executionTarget: { type: "linux_worker_pool", workerPoolId: "a".repeat(32) },
+        autoAdoptRecommendation: true,
+      },
+    } as never, { startTaskLoop } as never);
+
+    expect(startTaskLoop).toHaveBeenCalledWith({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "cmd_start_loop",
+      bindingId: "binding_task_dev",
+      executionTarget: { type: "linux_worker_pool", workerPoolId: "a".repeat(32) },
+      autoAdoptRecommendation: true,
+    });
+    expect(result).toEqual({ result: { id: "loop_run_task_1", engineKind: "graph_v1" } });
+  });
+
   it("dispatches an Agent candidate without completing the business Task", async () => {
     const dispatchUserTaskToAgent = vi.fn().mockResolvedValue({
       taskId: "task_1", version: 4,

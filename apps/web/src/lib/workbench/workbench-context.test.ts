@@ -43,7 +43,7 @@ describe("getWorkbenchContext", () => {
     });
 
     const result = await getWorkbenchContext({
-      selectedUserEmail: "  alice@example.com  ",
+      selectedUserEmail: "  Caoty@LuckyDCMS.com  ",
       db: {
         user: {
           findUnique: vi.fn(),
@@ -64,7 +64,7 @@ describe("getWorkbenchContext", () => {
 
     expect(findFirst).toHaveBeenCalledWith({
       where: {
-        email: "alice@example.com",
+        email: "caoty@luckydcms.com",
         status: "active",
       },
       select: {

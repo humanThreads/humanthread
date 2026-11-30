@@ -24,15 +24,14 @@ export function AccountAvatarUploadDialog({
   }
 
   return (
-    <div className="rounded-xl border border-[#d0d7de] bg-[#f6f8fa] p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <WorkbenchButton type="button" variant="primary" onClick={() => setOpen(true)}>
+    <>
+      <div className="dashboard-decision-actions">
+        <button type="button" className="dashboard-primary-button" onClick={() => setOpen(true)}>
           上传头像
-        </WorkbenchButton>
-        <span className="text-xs text-[#57606a]">点击打开上传弹窗</span>
+        </button>
       </div>
 
-      <p className="mt-3 text-xs leading-5 text-[#57606a]">
+      <p className="dashboard-footnote">
         上传完成后会立即更新工作台头像，支持 PNG / JPG / WEBP / GIF，文件大小不超过{" "}
         {Math.round(maxBytes / 1024 / 1024)} MB。
       </p>
@@ -49,22 +48,22 @@ export function AccountAvatarUploadDialog({
           type="button"
           aria-label="关闭上传弹窗"
           onClick={closeDialog}
-          className="absolute inset-0 cursor-default bg-[#1f2328]/60"
+          className="absolute inset-0 cursor-default bg-[#17233a]/60"
         />
-        <div className="relative mx-auto mt-24 w-[min(92vw,560px)] rounded-2xl border border-[#d0d7de] bg-white shadow-[0_24px_60px_rgba(31,35,40,0.24)]">
-          <div className="flex items-start justify-between gap-4 border-b border-[#d8dee4] px-5 py-4">
+        <div className="relative mx-auto mt-24 w-[min(92vw,560px)] rounded-2xl border border-[#ccd5e1] bg-white shadow-[0_24px_60px_rgba(31,35,40,0.24)]">
+          <div className="flex items-start justify-between gap-4 border-b border-[#dde4ee] px-5 py-4">
             <div>
-              <h3 id={titleId} className="text-base font-semibold text-[#24292f]">
+              <h3 id={titleId} className="text-base font-semibold text-[#17233a]">
                 上传头像
               </h3>
-              <p id={descriptionId} className="mt-1 text-sm leading-6 text-[#57606a]">
+              <p id={descriptionId} className="mt-1 text-sm leading-6 text-[#5d6b83]">
                 选择图片后提交，系统会保存到本地静态目录并立即刷新头像。
               </p>
             </div>
             <button
               type="button"
               onClick={closeDialog}
-              className="grid h-8 w-8 place-items-center rounded-full text-[#57606a] transition hover:bg-[#f6f8fa] hover:text-[#24292f]"
+              className="grid h-8 w-8 place-items-center rounded-full text-[#5d6b83] transition hover:bg-[#f2f5fa] hover:text-[#17233a]"
               aria-label="关闭"
             >
               ×
@@ -89,12 +88,12 @@ export function AccountAvatarUploadDialog({
             />
             <label
               htmlFor={inputId}
-              className="grid cursor-pointer gap-3 rounded-2xl border border-dashed border-[#d0d7de] bg-[#f6f8fa] px-5 py-6 transition hover:border-[#0969da] hover:bg-[#f0f7ff]"
+              className="grid cursor-pointer gap-3 rounded-2xl border border-dashed border-[#ccd5e1] bg-[#f2f5fa] px-5 py-6 transition hover:border-[#0969da] hover:bg-[#f0f7ff]"
             >
-              <span className="text-sm font-semibold text-[#24292f]">
+              <span className="text-sm font-semibold text-[#17233a]">
                 {fileName ? "已选择文件" : "选择头像文件"}
               </span>
-              <span className="text-xs leading-5 text-[#57606a]">
+              <span className="text-xs leading-5 text-[#5d6b83]">
                 {fileName
                   ? fileName
                   : "点击选择本地图片文件，上传后会同步到侧边栏和工作台页面。"}
@@ -112,6 +111,6 @@ export function AccountAvatarUploadDialog({
           </form>
         </div>
       </div>
-    </div>
+    </>
   );
 }

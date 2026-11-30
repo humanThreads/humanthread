@@ -172,7 +172,7 @@ describe("Worker 镜像目录", () => {
 
   it("允许平台和不同公司分别登记同一仓库，同时拒绝同一作用域内重复来源", async () => {
     const { db } = fixture();
-    const repository = "ghcr.io/humanthreads/humanthread-linux-worker";
+    const repository = "registry.cn-shanghai.aliyuncs.com/luckydata/humanthread-linux-worker";
     const platform = await createWorkerImageSource({
       actorUserId: "user_platform_admin",
       name: "平台标准 Worker",

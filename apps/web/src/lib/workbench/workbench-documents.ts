@@ -12,6 +12,8 @@ import {
   createProjectDocument,
   deleteDocumentDirectory,
   listAccessibleSpaces,
+  listReadableDocumentIds,
+  listWritableProjectAccess,
   moveDocument,
   moveDocumentDirectory,
   prisma,
@@ -75,6 +77,8 @@ interface WorkbenchDocumentDependencies {
   assertCanReadSpace: typeof assertCanReadSpace;
   assertCanWriteSpace: typeof assertCanWriteSpace;
   assertCanReadDocument: typeof assertCanReadDocument;
+  listReadableDocumentIds: typeof listReadableDocumentIds;
+  listWritableProjectAccess: typeof listWritableProjectAccess;
   assertCanWriteDocument: typeof assertCanWriteDocument;
   appendDocument: typeof appendDocument;
   createDocument: typeof createDocument;
@@ -98,6 +102,8 @@ const DEFAULT_DOCUMENT_DEPENDENCIES: WorkbenchDocumentDependencies = {
   assertCanReadSpace,
   assertCanWriteSpace,
   assertCanReadDocument,
+  listReadableDocumentIds,
+  listWritableProjectAccess,
   assertCanWriteDocument,
   appendDocument,
   createDocument,
@@ -200,6 +206,9 @@ export interface WorkbenchDocumentRevision {
   documentId: string;
   version: number;
   contentMarkdown: string;
+  /** False when the list was fetched metadata-only; the body is loaded on
+      demand when the version is opened. */
+  contentLoaded?: boolean;
   source: string;
   createdAt: Date;
   createdById: string;
@@ -569,28 +578,37 @@ export async function listWorkbenchDocumentTree(input: {
     }),
   ]);
 
-  const readableDocuments = (await Promise.all(documents.map(async (document) => {
-    try {
-      await dependencies.assertCanReadDocument({ userId: input.userId, documentId: document.id });
-      return document;
-    } catch {
-      return null;
-    }
-  }))).filter((document): document is DocumentTreeDocumentDbRow => Boolean(document));
+  // One set-based permission pass instead of a per-document round trip. The
+  // previous shape issued ~3 queries per document, so a 339-document space
+  // needed roughly a thousand queries before the tree could render.
+  const readableDocumentIds = await dependencies.listReadableDocumentIds({
+    userId: input.userId,
+    spaceId: input.spaceId,
+    // Reuse the space/project/directory rows fetched above for this render.
+    spaceAccess,
+    readableProjectIds: projectIds,
+    directories: directories.map((directory) => ({ id: directory.id, parentId: directory.parentId })),
+    documents: documents.map((document) => ({
+      id: document.id,
+      projectId: document.projectId,
+      directoryId: document.directoryId,
+    })),
+  });
+  const readableDocuments = documents.filter((document) => readableDocumentIds.has(document.id));
 
+  const writableProjectAccess = await dependencies.listWritableProjectAccess({
+    userId: input.userId,
+    projectIds,
+  });
   const groups: WorkbenchDocumentTreeGroup[] = [];
-  const buildGroup = async (project: { id: string; name: string } | null) => {
+  const buildGroup = (project: { id: string; name: string } | null) => {
     const key = project ? `project:${project.id}` : `space:${input.spaceId}`;
     let canWrite = spaceAccess.role !== "viewer";
     let canManage = spaceAccess.role === "owner" || spaceAccess.role === "admin";
     if (project) {
-      try {
-        const projectAccess = await dependencies.assertCanWriteProject({ userId: input.userId, projectId: project.id });
-        canWrite = true;
-        canManage = canManage || projectAccess.role === "owner";
-      } catch {
-        canWrite = false;
-      }
+      const projectAccess = writableProjectAccess.get(project.id);
+      canWrite = Boolean(projectAccess);
+      canManage = canManage || projectAccess?.role === "owner";
     }
     groups.push({
       key,
@@ -621,8 +639,8 @@ export async function listWorkbenchDocumentTree(input: {
         })),
     });
   };
-  if (!input.projectId) await buildGroup(null);
-  for (const project of projects) await buildGroup(project);
+  if (!input.projectId) buildGroup(null);
+  for (const project of projects) buildGroup(project);
 
   return {
     spaceId: input.spaceId,
@@ -822,6 +840,10 @@ export async function moveWorkbenchDocument(input: {
 export async function listWorkbenchDocumentRevisions(input: {
   documentId: string;
   userId: string;
+  /** The revision list only renders version/source/time. Loading full content
+      for every version costs up to hundreds of KB per document, so the list
+      requests metadata and fetches a version's body only when it is opened. */
+  includeContent?: boolean;
   dependencies?: Partial<WorkbenchDocumentDependencies>;
   db?: {
     documentRevision: { findMany: typeof prisma.documentRevision.findMany };
@@ -841,14 +863,18 @@ export async function listWorkbenchDocumentRevisions(input: {
       id: true,
       documentId: true,
       version: true,
-      contentMarkdown: true,
+      ...(input.includeContent === false ? {} : { contentMarkdown: true }),
       source: true,
       createdAt: true,
       createdById: true,
     },
   })) as DocumentRevisionRow[];
 
-  return revisions;
+  return revisions.map((revision) => ({
+    ...revision,
+    contentMarkdown: revision.contentMarkdown ?? "",
+    contentLoaded: input.includeContent !== false,
+  }));
 }
 
 export async function createWorkbenchDocument(input: {

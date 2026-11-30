@@ -1,6 +1,6 @@
 {
   "name": "@humanthread/web",
-  "version": "0.1.5",
+  "version": "0.1.7",
   "license": "AGPL-3.0-only",
   "private": true,
   "scripts": {
@@ -10,7 +10,8 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "pretest": "pnpm --filter @humanthread/workbench-client build",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "e2e:local-gateway": "node scripts/e2e-local-gateway.mjs"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "6.5.1",
@@ -19,6 +20,7 @@
     "@dnd-kit/sortable": "10.0.0",
     "@humanthread/db": "workspace:*",
     "@humanthread/orchestration-core": "workspace:*",
+    "@humanthread/plugin-sdk": "workspace:*",
     "@humanthread/shared": "workspace:*",
     "@humanthread/workbench-client": "workspace:*",
     "@modelcontextprotocol/sdk": "1.29.0",
@@ -63,6 +65,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.6",
     "jsdom": "29.1.1",
+    "playwright-core": "^1.65.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

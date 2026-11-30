@@ -1,14 +1,12 @@
 import { NextResponse } from "next/server";
 import { assertCanDispatchTaskAgent, invalidateLoopRunAgentLeases, prisma } from "@humanthread/db";
 import { transitionLoopCommand } from "@/lib/orchestration/loop-commands";
-import { triggerTaskLoop } from "@/lib/orchestration/loop-trigger-commands";
+import { startTaskLoop } from "@/lib/orchestration/loop-trigger-commands";
 import { resolveWorkbenchApiActor } from "@/lib/workbench/workbench-api-session";
-import { parseLoopExecutionTarget, type LoopExecutionTarget } from "../../../../../lib/orchestration/execution-target";
+import { parseLoopExecutionTarget } from "../../../../../lib/orchestration/execution-target";
 import { buildActiveApprovalWhere } from "../../../../../lib/orchestration/approval-visibility";
 
 const COMMANDS = new Set(["start", "pause", "resume", "cancel"] as const);
-
-type TaskLoopExecutionTarget = LoopExecutionTarget;
 
 export async function POST(request: Request, context: { params: Promise<{ taskId: string }> }) {
   try {
@@ -28,15 +26,15 @@ export async function POST(request: Request, context: { params: Promise<{ taskId
       const bindingId = typeof body.bindingId === "string" && body.bindingId.trim().length > 0
         ? body.bindingId.trim()
         : undefined;
-      // A task may have an older run waiting on an intervention or holding a
-      // live Worker lease. Retrying must supersede it before creating a new
-      // run, otherwise both runs can compete for the same task worktree.
-      await cancelSupersededTaskLoopRuns({ taskId, now: new Date() });
-      const result = await triggerTaskLoopWithBindingRetry({
+      if (body.autoAdoptRecommendation !== undefined && typeof body.autoAdoptRecommendation !== "boolean") {
+        return NextResponse.json({ ok: false, error: "autoAdoptRecommendation must be a boolean" }, { status: 400 });
+      }
+      const result = await startTaskLoop({
         actorUserId: actor.userId,
         taskId,
         commandId,
         executionTarget,
+        ...(body.autoAdoptRecommendation === true ? { autoAdoptRecommendation: true } : {}),
         ...(bindingId ? { bindingId } : {}),
       });
       return NextResponse.json({ ok: true, result }, { status: 201 });
@@ -83,44 +81,4 @@ export async function POST(request: Request, context: { params: Promise<{ taskId
     const status = message === "Workbench API authentication required" ? 401 : message.includes("access denied") ? 403 : code === "version_conflict" || code === "budget_exhausted" || code === "policy_denied" ? 409 : 400;
     return NextResponse.json({ ok: false, error: message }, { status });
   }
-}
-
-const ACTIVE_LOOP_RUN_STATUSES = ["created", "running", "paused", "waiting", "waiting_approval"] as const;
-
-async function cancelSupersededTaskLoopRuns(input: { taskId: string; now: Date }): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    const runs = await tx.loopRun.findMany({
-      where: { taskId: input.taskId, status: { in: [...ACTIVE_LOOP_RUN_STATUSES] } },
-      select: { id: true },
-    });
-    for (const run of runs) {
-      await tx.loopRun.updateMany({
-        where: { id: run.id, status: { in: [...ACTIVE_LOOP_RUN_STATUSES] } },
-        data: { status: "cancelled", finishedAt: input.now, stopReason: "superseded_by_restart", version: { increment: 1 } },
-      });
-      await invalidateLoopRunAgentLeases({ tx, loopRunId: run.id, reason: "cancel", now: input.now });
-    }
-  });
-}
-
-async function triggerTaskLoopWithBindingRetry(input: {
-  actorUserId: string;
-  taskId: string;
-  commandId: string;
-  executionTarget: TaskLoopExecutionTarget;
-  bindingId?: string;
-}) {
-  try {
-    return await triggerTaskLoop({ ...input, payload: {} });
-  } catch (error) {
-    if (!isBindingCreationConflict(error)) throw error;
-    return triggerTaskLoop({ ...input, payload: {} });
-  }
-}
-
-function isBindingCreationConflict(error: unknown): boolean {
-  return error instanceof Error
-    && error.message === "Loop binding changed before Run creation"
-    && "code" in error
-    && error.code === "validation_failed";
 }

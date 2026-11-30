@@ -27,11 +27,17 @@ import {
 import { loadTaskAcceptanceReadiness } from "./task-acceptance-evidence";
 import { TaskAcceptanceEvidenceError, UserTaskCommandError } from "./task-errors";
 import { requireUserTaskWrites } from "./task-rollout";
+import { isSmartTeamTaskScope } from "./smart-team-task-scope";
+
 import {
   allocateTaskFieldValueId,
   normalizeTaskFieldValues,
   type TaskFieldDefinitionRecord,
 } from "./task-business-fields";
+
+function requireUnmanagedTask(scope: unknown) {
+  if (isSmartTeamTaskScope(scope)) throw new UserTaskCommandError("validation_failed", "请在智能团队流转中操作该任务，不能从通用入口跳过门禁");
+}
 
 interface ActorRow {
   userId: string;
@@ -63,6 +69,7 @@ interface LoadedTask extends UserTaskSnapshot {
   createdById: string;
   assigneeUserId: string | null;
   dispatchPolicy?: unknown;
+  scopePolicy?: unknown;
 }
 
 type ExecutionInput<TResult> = {
@@ -159,6 +166,7 @@ const defaultDependencies: UserTaskCommandDependencies = {
         createdById: true,
         assigneeUserId: true,
         dispatchPolicy: true,
+        scopePolicy: true,
         statusCategory: true,
         version: true,
         acceptanceMode: true,
@@ -173,6 +181,7 @@ const defaultDependencies: UserTaskCommandDependencies = {
       createdById: task.createdById,
       assigneeUserId: task.assigneeUserId,
       dispatchPolicy: task.dispatchPolicy,
+      scopePolicy: task.scopePolicy,
       status: task.statusCategory as TaskStatusCategory,
       version: task.version,
       acceptanceMode: task.acceptanceMode as TaskAcceptanceMode,
@@ -263,6 +272,7 @@ export interface CreateUserTaskInput {
     loopBinding?: { bindingId: string; bindingType: "task" | "project" } | null;
     acceptanceMode?: TaskAcceptanceMode;
     customFields?: Record<string, unknown>;
+    parentTaskId?: string;
   };
 }
 
@@ -280,26 +290,38 @@ export async function createUserTask(
     dependencies.loadSpace({ spaceId: input.payload.spaceId }),
   ]);
   if (!actor || !space) throw new UserTaskCommandError("not_found", "actor or space not found");
+  let parentTask: LoadedTask | null = null;
+  if (input.payload.parentTaskId) {
+    parentTask = await dependencies.loadTask({ taskId: input.payload.parentTaskId });
+    if (!parentTask) throw new UserTaskCommandError("not_found", "父任务不存在");
+    if (parentTask.spaceId !== space.id) {
+      throw new UserTaskCommandError("validation_failed", "子任务必须与父任务属于同一 Space");
+    }
+    if (input.payload.projectId && input.payload.projectId !== parentTask.projectId) {
+      throw new UserTaskCommandError("validation_failed", "子任务必须与父任务属于同一项目");
+    }
+  }
+  const targetProjectId = input.payload.projectId ?? parentTask?.projectId ?? undefined;
   let project: ProjectRow | null = null;
-  if (input.payload.projectId) {
-    project = await dependencies.loadProject({ projectId: input.payload.projectId });
+  if (targetProjectId) {
+    project = await dependencies.loadProject({ projectId: targetProjectId });
     if (!project) throw new UserTaskCommandError("not_found", "project not found");
     if (project.spaceId !== space.id) {
       throw new UserTaskCommandError("validation_failed", "project and space must match");
     }
   }
   if (input.payload.loopBinding !== undefined && input.payload.loopBinding !== null) {
-    if (!input.payload.projectId || !dependencies.loadProjectLoopBinding) {
+    if (!targetProjectId || !dependencies.loadProjectLoopBinding) {
       throw new UserTaskCommandError("validation_failed", "定时任务 Loop 绑定必须关联项目");
     }
-    const binding = await dependencies.loadProjectLoopBinding({ projectId: input.payload.projectId, ...input.payload.loopBinding });
+    const binding = await dependencies.loadProjectLoopBinding({ projectId: targetProjectId, ...input.payload.loopBinding });
     if (!binding) throw new UserTaskCommandError("validation_failed", "定时任务 Loop 必须是项目当前启用的 Loop");
   }
   await dependencies.authorize({
     actor: input.actor,
     action: "create",
     spaceId: space.id,
-    ...(input.payload.projectId ? { projectId: input.payload.projectId } : {}),
+    ...(targetProjectId ? { projectId: targetProjectId } : {}),
   });
   if (input.payload.assigneeUserId && !await dependencies.isSpaceMember({
     spaceId: space.id,
@@ -321,11 +343,11 @@ export async function createUserTask(
   const contentMarkdown = input.payload.contentMarkdown ?? "";
   const visibility = space.type === "personal"
     ? "private"
-    : input.payload.visibility ?? (input.payload.projectId ? "project" : "company");
+    : input.payload.visibility ?? (targetProjectId ? "project" : "company");
   const acceptanceMode = input.payload.acceptanceMode ?? "none";
   let acceptancePolicy = input.payload.acceptancePolicy;
   if (acceptanceMode === "automated" || acceptanceMode === "hybrid") {
-    if (!input.payload.projectId) {
+    if (!targetProjectId) {
       throw new UserTaskCommandError("validation_failed", "automated acceptance requires a Project");
     }
     const configuredChecks = acceptancePolicy?.requiredChecks;
@@ -352,11 +374,11 @@ export async function createUserTask(
       commandId: input.commandId,
       correlationId: input.correlationId,
       expectedVersion: 0,
-      payload: { spaceId: space.id, projectId: input.payload.projectId ?? null },
+      payload: { spaceId: space.id, projectId: targetProjectId ?? null },
     }),
     taskId,
     eventType: "task.created",
-    eventPayload: { spaceId: space.id, projectId: input.payload.projectId ?? null },
+    eventPayload: { spaceId: space.id, projectId: targetProjectId ?? null },
     activity: {
       id: boundedId("activity", [input.commandId], 128),
       type: "created",
@@ -392,7 +414,8 @@ export async function createUserTask(
           teamId: actor.teamId,
           spaceId: space.id,
           createdById: input.actor.id,
-          projectId: input.payload.projectId ?? null,
+          projectId: targetProjectId ?? null,
+          parentTaskId: input.payload.parentTaskId ?? null,
           taskNumber,
           shortId,
           ...(input.payload.workflowInstanceId ? { workflowInstanceId: input.payload.workflowInstanceId } : {}),
@@ -516,6 +539,7 @@ export async function changeUserTaskStatus(
   const task = await dependencies.loadTask({ taskId: input.taskId });
   if (!task) throw new UserTaskCommandError("not_found", "task not found");
   await dependencies.authorize({ actor: input.actor, action: "change_status", taskId: input.taskId });
+  requireUnmanagedTask(task.scopePolicy);
   let acceptancePassed: boolean | undefined;
   if (input.command === "accept" && (task.acceptanceMode === "automated" || task.acceptanceMode === "hybrid")) {
     const readiness = await dependencies.loadAcceptanceReadiness({ taskId: input.taskId });
@@ -658,6 +682,7 @@ export async function updateUserTaskFields(
   }
   const targetProjectId = input.projectId !== undefined ? input.projectId : task.projectId;
   const projectChanged = input.projectId !== undefined && input.projectId !== task.projectId;
+  if (projectChanged) requireUnmanagedTask(task.scopePolicy);
   const normalizedCustomFields = input.customFields === undefined
     ? []
     : targetProjectId
@@ -729,6 +754,7 @@ export async function updateUserTaskSchedule(
   dependencies: UserTaskCommandDependencies = defaultDependencies,
 ) {
   const task = await loadTaskForMutation(input, "edit_content", dependencies);
+  if (input.recurrenceRule != null || input.loopBinding != null) requireUnmanagedTask(task.scopePolicy);
   if (input.startAt === undefined && input.dueAt === undefined && input.recurrenceRule === undefined && input.loopBinding === undefined) {
     throw new UserTaskCommandError("validation_failed", "at least one Task schedule field is required");
   }
@@ -1019,6 +1045,7 @@ export async function dispatchUserTaskToAgent(
   dependencies: UserTaskCommandDependencies = defaultDependencies,
 ) {
   const task = await loadTaskForMutation(input, "dispatch_agent", dependencies);
+  requireUnmanagedTask(task.scopePolicy);
   const profile = await dependencies.loadAgentProfile({ agentProfileId: input.agentProfileId });
   if (!profile || profile.spaceId !== task.spaceId || profile.status !== "active") {
     throw new UserTaskCommandError("validation_failed", "Agent Profile must be active in the Task Space");

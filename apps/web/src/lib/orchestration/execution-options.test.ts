@@ -21,6 +21,35 @@ const workerPool = (overrides: Partial<WorkerPoolOptionInput> = {}): WorkerPoolO
 });
 
 describe("buildProjectExecutionOptions", () => {
+  it("uses only the managed execution gateway for a gateway-bound project", () => {
+    const result = buildProjectExecutionOptions({
+      now: NOW,
+      binding: binding({
+        allowedAgentProfileIds: ["profile_1"],
+        allowedProviders: ["codex"],
+        workerStageConfigurations: { implement: {} },
+      }),
+      workerPool: workerPool(),
+      agentProfiles: [{ id: "profile_1", name: "Gelsang Codex", provider: "codex" }],
+      gateway: {
+        projectId: "project_1",
+        name: "HumanThread 内网网关",
+        haGroupId: "c".repeat(32),
+        ready: true,
+        reason: null,
+      },
+    });
+
+    expect(result.options).toEqual([{
+      type: "execution_gateway",
+      id: "c".repeat(32),
+      displayName: "执行网关 · HumanThread 内网网关",
+      ready: true,
+      reason: null,
+    }]);
+    expect(result.defaultTarget).toEqual(result.options[0]);
+  });
+
   it("builds named Local Agent and Linux Worker options and prefers a ready Linux Worker as default", () => {
     const result = buildProjectExecutionOptions({
       now: NOW,
@@ -38,6 +67,28 @@ describe("buildProjectExecutionOptions", () => {
       { type: "linux_worker_pool", id: "a".repeat(32), displayName: "Linux Worker · ht-agent", ready: true, reason: null },
     ]);
     expect(result.defaultTarget).toEqual({ type: "linux_worker_pool", id: "a".repeat(32), displayName: "Linux Worker · ht-agent", ready: true, reason: null });
+  });
+
+  it("offers a DeepSeek local Agent when the binding allows it", () => {
+    const result = buildProjectExecutionOptions({
+      now: NOW,
+      binding: binding({
+        allowedAgentProfileIds: ["profile_deepseek"],
+        allowedProviders: ["deepseek"],
+      }),
+      workerPool: null,
+      agentProfiles: [{ id: "profile_deepseek", name: "DeepSeek Harness", provider: "deepseek" }],
+    });
+
+    expect(result.options).toEqual([
+      {
+        type: "local_agent",
+        id: "profile_deepseek",
+        displayName: "本地 Agent · DeepSeek Harness",
+        ready: true,
+        reason: null,
+      },
+    ]);
   });
 
   it("marks a Local Agent whose provider is not allowed as unavailable", () => {

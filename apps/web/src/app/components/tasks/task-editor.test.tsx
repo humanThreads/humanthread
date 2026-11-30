@@ -62,6 +62,16 @@ describe("TaskEditor", () => {
     expect(screen.queryByRole("button", { name: "Markdown 源码" })).toBeNull();
   });
 
+  it("delegates page scrolling to the parent detail panel while keeping the drawer self-scrolling", () => {
+    const page = render(<TaskEditor {...props} layout="page" />);
+    expect(page.container.querySelector(".dashboard-task-editor--page")).toBeTruthy();
+    expect(page.container.querySelector("[data-task-editor-scroll]")?.className).not.toContain("overflow-y-auto");
+    page.unmount();
+
+    const panel = render(<TaskEditor {...props} layout="panel" />);
+    expect(panel.container.querySelector("[data-task-editor-scroll]")?.className).toContain("overflow-y-auto");
+  });
+
   it.each(["", "   \n"])('renders %j as the same action-free empty state', (contentMarkdown) => {
     render(<TaskEditor {...props} contentMarkdown={contentMarkdown} />);
 

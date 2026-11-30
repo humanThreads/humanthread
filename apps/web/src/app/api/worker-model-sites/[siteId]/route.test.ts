@@ -24,21 +24,18 @@ describe("DELETE /api/worker-model-sites/:siteId", () => {
     } as never);
   });
 
-  it("revokes a model site in the actor's resolved scope", async () => {
+  it("retires platform model-site deletion", async () => {
     const { revokeWorkerModelSite } = await import("@humanthread/db");
     const response = await DELETE(new Request("http://localhost/api/worker-model-sites/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"), {
       params: Promise.resolve({ siteId: "b".repeat(32) }),
     });
 
-    expect(response.status).toBe(200);
-    expect(revokeWorkerModelSite).toHaveBeenCalledWith(expect.objectContaining({
-      siteId: "b".repeat(32), actorUserId: "user_owner",
-      scope: { ownerType: "personal", ownerUserId: "user_owner", companyId: null },
-    }));
-    await expect(response.json()).resolves.toEqual({ ok: true });
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toMatchObject({ ok: false, code: "legacy_worker_path_retired" });
+    expect(revokeWorkerModelSite).not.toHaveBeenCalled();
   });
 
-  it("replaces the model catalogue without accepting endpoint or key fields", async () => {
+  it("retires platform model catalogue updates", async () => {
     const { updateWorkerModelSiteModels } = await import("@humanthread/db");
     vi.mocked(updateWorkerModelSiteModels).mockResolvedValue({
       id: "b".repeat(32),
@@ -56,33 +53,8 @@ describe("DELETE /api/worker-model-sites/:siteId", () => {
       params: Promise.resolve({ siteId: "b".repeat(32) }),
     });
 
-    expect(response.status).toBe(200);
-    expect(updateWorkerModelSiteModels).toHaveBeenCalledWith(expect.objectContaining({
-      siteId: "b".repeat(32),
-      actorUserId: "user_owner",
-      scope: { ownerType: "personal", ownerUserId: "user_owner", companyId: null },
-      models: [{ name: "gpt-5.6-terra", label: "GPT-5.6 Terra" }],
-    }));
-    await expect(response.json()).resolves.toMatchObject({
-      ok: true,
-      result: { models: [{ name: "gpt-5.6-terra", label: "GPT-5.6 Terra" }] },
-    });
-  });
-
-  it("rejects catalogue updates that try to alter credentials", async () => {
-    const { updateWorkerModelSiteModels } = await import("@humanthread/db");
-    const response = await PATCH(new Request("http://localhost/api/worker-model-sites/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        models: [{ name: "gpt-5.6-terra", label: "GPT-5.6 Terra" }],
-        apiKey: "rotated-key",
-      }),
-    }), {
-      params: Promise.resolve({ siteId: "b".repeat(32) }),
-    });
-
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toMatchObject({ ok: false, code: "legacy_worker_path_retired" });
     expect(updateWorkerModelSiteModels).not.toHaveBeenCalled();
   });
 });

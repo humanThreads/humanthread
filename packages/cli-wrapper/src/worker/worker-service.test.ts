@@ -1,3 +1,8 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -5,12 +10,31 @@ import {
   createWorkerRejectionGuard,
   createWorkerService,
   workerRegistrationCapabilities,
+  workerRegistrationObservations,
   workerRuntimeMetadata,
 } from "./worker-service";
 import { createWorkerCodexTuiHost } from "./live-session-tui";
 import { modelProviderArguments } from "./app-server-client";
 
 describe("resident Linux Worker service", () => {
+  it("keeps assignment Git identity when preparing a real worktree", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ht-service-git-"));
+    const git = async (...args: string[]) => (await promisify(execFile)("git", args, { cwd: root })).stdout.trim();
+    try {
+      await git("init", "--initial-branch=main", "seed");
+      await writeFile(join(root, "seed/README.md"), "source");
+      await git("-C", "seed", "add", ".");
+      await git("-C", "seed", "-c", "user.name=Seed", "-c", "user.email=seed@example.com", "commit", "-m", "base");
+      let runtimeDependencies!: Parameters<typeof import("./worker-runtime").createWorkerRuntime>[0];
+      createWorkerService({ platformUrl: "https://example.com", poolToken: "test", stateDirectory: join(root, "state"), environment: { PATH: process.env.PATH } }, {
+        createRuntimeWithDependencies: (value) => { runtimeDependencies = value; return { tick: vi.fn(), drain: vi.fn(), state: () => "idle" } as never; },
+      });
+      const prepared = await runtimeDependencies.prepareWorktree({ agentRunId: "run_1", repository: { url: `file://${join(root, "seed")}`, branch: "main", branchPolicy: { allowedBranches: ["main"] } }, environment: { GIT_AUTHOR_NAME: "Task Author", GIT_AUTHOR_EMAIL: "task@example.com", GIT_COMMITTER_NAME: "Task Author", GIT_COMMITTER_EMAIL: "task@example.com" } });
+      expect(typeof prepared).toBe("object");
+      expect((prepared as { gitEnvironment: Record<string, string> }).gitEnvironment.GIT_AUTHOR_NAME).toBe("Task Author");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it("subscribes the TUI host to app-server output deltas", async () => {
     const listeners = new Set<(message: { method: string; params: unknown }) => void>();
     const sessionId = "d".repeat(32);
@@ -67,6 +91,32 @@ describe("resident Linux Worker service", () => {
 
     expect(runtime.drain).toHaveBeenCalledOnce();
     expect(runtime.tick).toHaveBeenCalledTimes(ticksAtStop);
+  });
+
+  it("keeps polling after a transient runtime failure", async () => {
+    const runtime = {
+      tick: vi.fn()
+        .mockRejectedValueOnce(Object.assign(new Error("platform temporarily unavailable"), { code: "provider_transport_error" }))
+        .mockResolvedValue(undefined),
+      drain: vi.fn().mockResolvedValue(undefined),
+      state: vi.fn().mockReturnValue("idle"),
+    };
+    const logs: Array<Record<string, unknown>> = [];
+    const service = createWorkerService({
+      platformUrl: "http://localhost:3000",
+      poolToken: "htwp_bootstrap_value",
+      stateDirectory: "/state",
+      pollIntervalMs: 1,
+    }, { createRuntime: () => runtime, log: (entry) => logs.push(entry) });
+
+    service.start();
+    await vi.waitFor(() => expect(runtime.tick.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await service.stop();
+
+    expect(logs).toContainEqual(expect.objectContaining({
+      event: "worker.service.tick_failed",
+      code: "provider_transport_error",
+    }));
   });
 
   it("serves secret-free liveness and readiness from the resident runtime state", async () => {
@@ -167,7 +217,77 @@ describe("resident Linux Worker service", () => {
     expect(workerRegistrationCapabilities({
       HT_ENVIRONMENT_CONFIG_VERSION: "7",
       HT_WORKER_CAPABILITIES: '{"workspace":true}',
-    })).toEqual({ workspace: true, humanthreadEnvironmentConfigurationVersion: 7 });
+    })).toEqual({
+      capabilities: { codex: true, workspace: true, humanthreadEnvironmentConfigurationVersion: 7 },
+      pluginCapabilities: [],
+    });
+  });
+
+  it("registers explicit resource and network observations", () => {
+    expect(workerRegistrationObservations({
+      HT_WORKER_RESOURCES: JSON.stringify({ cpu: 8, memoryMb: 16_384, gpu: 1, diskMb: 102_400 }),
+      HT_WORKER_ASSET_KINDS: JSON.stringify(["text", "image", "video"]),
+      HT_WORKER_SECRET_SCOPES: JSON.stringify(["project", "company"]),
+      HT_WORKER_NETWORK_POLICIES: JSON.stringify([{
+        engine: "linux_netns",
+        network: "allowlisted",
+        targets: [{ host: "models.internal.example", port: 443, protocol: "https" }],
+      }]),
+    })).toEqual({
+      resources: { cpu: 8, memoryMb: 16_384, gpu: 1, diskMb: 102_400 },
+      assetKinds: ["image", "text", "video"],
+      secretScopes: ["company", "project"],
+      networkPolicies: [{
+        engine: "linux_netns",
+        network: "allowlisted",
+        targets: [{ host: "models.internal.example", port: 443, protocol: "https" }],
+      }],
+    });
+  });
+
+  it("advertises every provider the image can execute", () => {
+    expect(workerRegistrationCapabilities({
+      HT_WORKER_PROVIDERS: "codex,deepseek,claude",
+      HT_WORKER_CAPABILITIES: '{"workspace":true}',
+    })).toEqual({
+      capabilities: {
+        codex: true,
+        deepseek: true,
+        claude: true,
+        workspace: true,
+      },
+      pluginCapabilities: [],
+    });
+  });
+
+  it("normalizes declared plugin capabilities and rejects conflicting package digests", () => {
+    const plugin = {
+      packageId: "io.humanthread.examples.video-trim",
+      version: "0.1.0",
+      digest: `sha256:${"a".repeat(64)}`,
+      nodeType: "io.humanthread.examples.video.trim@1",
+      protocolVersion: 1,
+      isolation: [{ engine: "linux_netns", network: "none", healthy: true }],
+      healthy: true,
+    };
+    expect(workerRegistrationCapabilities({
+      HT_WORKER_CAPABILITIES: JSON.stringify({ pluginCapabilities: [plugin] }),
+    })).toEqual({
+      capabilities: { codex: true },
+      pluginCapabilities: [plugin],
+    });
+    expect(() => workerRegistrationCapabilities({
+      HT_WORKER_CAPABILITIES: JSON.stringify({
+        pluginCapabilities: [plugin, { ...plugin, digest: `sha256:${"b".repeat(64)}` }],
+      }),
+    })).toThrow(expect.objectContaining({ code: "invalid_arguments" }));
+  });
+
+  it("fails closed for an unknown or empty provider declaration", () => {
+    expect(() => workerRegistrationCapabilities({ HT_WORKER_PROVIDERS: "codex,openai" }))
+      .toThrow(expect.objectContaining({ code: "invalid_arguments" }));
+    expect(() => workerRegistrationCapabilities({ HT_WORKER_PROVIDERS: "," }))
+      .toThrow(expect.objectContaining({ code: "invalid_arguments" }));
   });
 
   it("marks Kubernetes registrations with the task group used by the replica set", () => {

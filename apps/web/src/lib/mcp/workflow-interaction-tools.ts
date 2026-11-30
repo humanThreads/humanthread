@@ -10,6 +10,7 @@ import {
   confirmRequirement,
   openRequirementConversation,
   requestRuntimeIntervention,
+  type RequirementReviewPageInput,
 } from "../orchestration/workflow-interaction-commands";
 
 type MessageArguments = {
@@ -51,6 +52,7 @@ export type McpWorkflowInteractionToolRequest =
       arguments: MessageArguments & {
         commandId: string;
         loopNodeAttemptId: string;
+        reviewPages?: RequirementReviewPageInput[];
       };
     }
   | {
@@ -70,6 +72,7 @@ export type McpWorkflowInteractionToolRequest =
         loopNodeAttemptId: string;
         reason: string;
         evidence?: unknown;
+        suggestedRoute?: string;
       };
     }
   | {
@@ -150,6 +153,7 @@ export async function dispatchMcpWorkflowInteractionTool(
         loopNodeRunId: identity.loopNodeRunId,
         expectedLoopRunId: identity.loopRunId,
         message: messageInput(request.arguments),
+        ...(request.arguments.reviewPages === undefined ? {} : { reviewPages: request.arguments.reviewPages }),
         occurredAt: new Date(),
       });
       return {
@@ -183,6 +187,9 @@ export async function dispatchMcpWorkflowInteractionTool(
         loopNodeAttemptId: request.arguments.loopNodeAttemptId,
         reason: request.arguments.reason,
         ...(request.arguments.evidence === undefined ? {} : { evidence: request.arguments.evidence }),
+        ...(request.arguments.suggestedRoute === undefined
+          ? {}
+          : { suggestedRoute: request.arguments.suggestedRoute }),
         occurredAt: new Date(),
       });
       return {

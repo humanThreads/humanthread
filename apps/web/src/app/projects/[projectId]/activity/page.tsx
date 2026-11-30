@@ -19,6 +19,6 @@ export default async function ProjectActivityPage({ params }: { params: Promise<
   if (!view) notFound();
   const selected = getWorkbenchSelectedSpaceFilter({ filters });
   return <WorkbenchShell activeKey="projects" title={`${view.project.name} · ${PROJECT_ACTIVITY_PAGE_TITLE}`} subtitle="项目决策审计与执行动态" loginEmail={session.loginEmail} spaceLabel={selected.label} selectedSpaceKey={selected.key} spaceFilters={filters} {...getWorkbenchShellLoginProps(session)}>
-    <main className="h-full overflow-y-auto bg-[#f6f8fa] p-5"><div className="mx-auto grid max-w-5xl gap-4"><Link className="inline-flex w-fit items-center gap-2 text-sm font-medium text-[#0969da] hover:underline" href={`/projects/${projectId}`}><ArrowLeft size={16} />返回项目</Link><ProjectDecisionActivity view={view} /></div></main>
+    <main className="h-full overflow-y-auto bg-[#f2f5fa] p-5"><div className="mx-auto grid max-w-5xl gap-4"><Link className="inline-flex w-fit items-center gap-2 text-sm font-medium text-[#0969da] hover:underline" href={`/projects/${projectId}`}><ArrowLeft size={16} />返回项目</Link><ProjectDecisionActivity view={view} /></div></main>
   </WorkbenchShell>;
 }

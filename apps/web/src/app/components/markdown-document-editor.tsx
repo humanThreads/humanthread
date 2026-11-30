@@ -2,7 +2,7 @@
 
 import { markdown } from "@codemirror/lang-markdown";
 import { animate } from "animejs";
-import { Check, Eye, FileUp, Pencil, Save } from "lucide-react";
+import { Check, ChevronRight, Eye, FileUp, Pencil, Save } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useRef, useState, useTransition, type ReactNode } from "react";
 import { DocumentMarkdownRenderer } from "./document-markdown-renderer";
@@ -16,7 +16,7 @@ import {
 
 const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), {
   ssr: false,
-  loading: () => <div className="h-full min-h-0 bg-[#f6f8fa]" aria-label="Markdown 编辑器加载中" />,
+  loading: () => <div className="h-full min-h-0 bg-[#f2f5fa]" aria-label="Markdown 编辑器加载中" />,
 });
 
 export const DOCUMENT_SAVE_CONFLICT_MESSAGE = "文档已被更新，请刷新后合并。";
@@ -87,36 +87,6 @@ export function getRestoredDocumentEditorMode(
     : getInitialDocumentEditorMode();
 }
 
-function ModeButton({
-  mode,
-  activeMode,
-  label,
-  icon,
-  onSelect,
-}: {
-  mode: DocumentEditorMode;
-  activeMode: DocumentEditorMode;
-  label: string;
-  icon: React.ReactNode;
-  onSelect(mode: DocumentEditorMode): void;
-}) {
-  const active = mode === activeMode;
-  return (
-    <button
-      type="button"
-      onClick={() => onSelect(mode)}
-      aria-pressed={active}
-      title={label}
-      className={active
-        ? "inline-flex h-8 items-center gap-1.5 border border-[#8c959f] bg-white px-2.5 text-xs font-semibold text-[#24292f] first:rounded-l-md last:rounded-r-md"
-        : "inline-flex h-8 items-center gap-1.5 border-y border-r border-[#d0d7de] bg-[#f6f8fa] px-2.5 text-xs font-semibold text-[#57606a] first:rounded-l-md first:border-l last:rounded-r-md hover:bg-white"}
-    >
-      {icon}
-      <span>{label}</span>
-    </button>
-  );
-}
-
 export function MarkdownDocumentEditor({
   document,
   canWrite = true,
@@ -139,6 +109,7 @@ export function MarkdownDocumentEditor({
   const [isPending, startTransition] = useTransition();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messageRef = useRef<HTMLDivElement>(null);
+  const parentPath = document.path.split("/").filter(Boolean).slice(0, -1).join(" / ") || "空间文档";
   function selectMode(nextMode: DocumentEditorMode) {
     setMode(nextMode);
     writeDocumentWorkspaceSnapshot(workspaceScopeKey, { mode: nextMode });
@@ -190,22 +161,23 @@ export function MarkdownDocumentEditor({
   }
 
   return (
-    <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white">
-      <div className="flex min-h-[52px] min-w-0 flex-wrap items-center gap-3 border-b border-[#d0d7de] px-4 py-2">
-        <input
-          value={title}
-          disabled={!canWrite}
-          onChange={(event) => setTitle(event.target.value)}
-          aria-label="文档标题"
-          className="min-w-0 flex-[1_1_180px] border-0 bg-transparent text-lg font-semibold outline-none disabled:text-[#24292f]"
-        />
-        {workspaceActions ? <div className="inline-flex shrink-0 items-center gap-1">{workspaceActions}</div> : null}
-        <div className="inline-flex" aria-label="编辑器模式">
-          <ModeButton mode="view" activeMode={mode} label="查看" icon={<Eye size={14} />} onSelect={selectMode} />
-          {canWrite ? <ModeButton mode="edit" activeMode={mode} label="编辑" icon={<Pencil size={14} />} onSelect={selectMode} /> : null}
+    <section className="dashboard-doc-content-editor">
+      <header className="dashboard-doc-main__head">
+        <div className="dashboard-doc-breadcrumb">
+          <span title={parentPath}>{parentPath}</span>
+          <ChevronRight aria-hidden="true" />
+          <input
+            value={title}
+            disabled={!canWrite || mode !== "edit"}
+            onChange={(event) => setTitle(event.target.value)}
+            aria-label="文档标题"
+          />
+          <em>v{version}</em>
         </div>
-        {canWrite ? (
-          <>
+        <div className="dashboard-doc-actions">
+          {workspaceActions}
+          {canWrite ? (
+            <>
             <input
               ref={fileInputRef}
               type="file"
@@ -222,26 +194,44 @@ export function MarkdownDocumentEditor({
               onClick={() => fileInputRef.current?.click()}
               title="上传图片或附件"
               aria-label="上传图片或附件"
-              className="grid h-8 w-8 place-items-center rounded-md border border-[#d0d7de] text-[#57606a] hover:bg-[#f6f8fa]"
+              className="dashboard-icon-button"
             >
               <FileUp size={16} />
             </button>
-            {mode === "edit" ? <button
+            <button
               type="button"
-              disabled={isPending}
-              onClick={() => startTransition(() => void saveDocument())}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#1f883d] px-3 text-xs font-semibold text-white hover:bg-[#1a7f37] disabled:opacity-60"
+              aria-pressed={mode === "edit"}
+              onClick={() => selectMode(mode === "edit" ? "view" : "edit")}
+              className="dashboard-secondary-button"
             >
-              <Save size={14} />
-              {isPending ? "保存中" : "保存"}
-            </button> : null}
-          </>
-        ) : null}
-      </div>
+              {mode === "edit" ? <Eye size={14} /> : <Pencil size={14} />}
+              {mode === "edit" ? "查看" : "编辑"}
+            </button>
+            {mode === "edit" ? (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => startTransition(() => void saveDocument())}
+                className="dashboard-primary-button"
+              >
+                <Save size={14} />
+                {isPending ? "保存中" : "保存"}
+              </button>
+            ) : null}
+            </>
+          ) : null}
+        </div>
+      </header>
 
-      <div className="grid min-h-0 flex-1 overflow-hidden">
+      {message ? (
+        <div ref={messageRef} role={message.startsWith("已保存") || message.startsWith("已插入") ? "status" : "alert"} className="dashboard-doc-banner">
+          <span className="inline-flex items-center gap-1.5"><Check size={13} />{message}</span>
+        </div>
+      ) : null}
+
+      <div className="dashboard-doc-content-body">
         {mode === "edit" ? (
-          <div className="h-full min-h-0 min-w-0 overflow-hidden">
+          <div className="dashboard-doc-content dashboard-doc-content--edit">
             <CodeMirror
               value={contentMarkdown}
               height="100%"
@@ -254,20 +244,12 @@ export function MarkdownDocumentEditor({
           </div>
         ) : null}
         {mode === "view" ? (
-          <div className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain px-6 py-5 lg:px-10">
-            <div className="mx-auto max-w-[860px]">
-              {isHtmlDocument ? <DocumentHtmlPreview title={title} html={contentMarkdown} /> : <DocumentMarkdownRenderer markdown={contentMarkdown} />}
-            </div>
+          <div className="dashboard-doc-content">
+            {isHtmlDocument ? (
+              <div className="dashboard-doc-readonly"><DocumentHtmlPreview title={title} html={contentMarkdown} /></div>
+            ) : <DocumentMarkdownRenderer markdown={contentMarkdown} className="dashboard-doc-readonly" />}
           </div>
         ) : null}
-      </div>
-
-      <div className="flex min-h-9 min-w-0 items-center justify-between gap-3 border-t border-[#d0d7de] bg-[#f6f8fa] px-4 text-xs text-[#57606a]">
-        <span className="min-w-0 truncate" title={document.path}>{document.path}</span>
-        <span className="inline-flex shrink-0 items-center gap-1.5">
-          {message ? <Check size={13} /> : null}
-          <span ref={messageRef}>{message ?? `当前版本 v${version}`}</span>
-        </span>
       </div>
     </section>
   );

@@ -6,7 +6,7 @@ describe("getWorkbenchDevices", () => {
     const findMany = vi.fn().mockResolvedValue([
       {
         id: "device_mac_1",
-        name: "agent-macbook",
+        name: "caoty-macbook",
         platform: "macos",
         lastSeenAt: new Date("2026-05-19T10:00:00.000Z"),
         status: "authorized",
@@ -14,7 +14,7 @@ describe("getWorkbenchDevices", () => {
         revokedAt: null,
         user: {
           id: "user_owner",
-          name: "alice",
+          name: "caoty",
         },
       },
       {
@@ -27,7 +27,7 @@ describe("getWorkbenchDevices", () => {
         revokedAt: null,
         user: {
           id: "user_owner",
-          name: "alice",
+          name: "caoty",
         },
       },
     ]);
@@ -67,7 +67,7 @@ describe("getWorkbenchDevices", () => {
     expect(result).toEqual([
       {
         id: "device_mac_1",
-        name: "agent-macbook",
+        name: "caoty-macbook",
         platform: "macos",
         lastSeenAt: new Date("2026-05-19T10:00:00.000Z"),
         status: "authorized",
@@ -75,7 +75,7 @@ describe("getWorkbenchDevices", () => {
         revokedAt: null,
         user: {
           id: "user_owner",
-          name: "alice",
+          name: "caoty",
         },
       },
       {
@@ -88,7 +88,7 @@ describe("getWorkbenchDevices", () => {
         revokedAt: null,
         user: {
           id: "user_owner",
-          name: "alice",
+          name: "caoty",
         },
       },
     ]);

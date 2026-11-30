@@ -1,6 +1,6 @@
 "use client";
 
-import { LOOP_AUTOMATION_POLICY_VERSION } from "@humanthread/shared";
+import { LOOP_AUTOMATION_POLICY_VERSION, type AgentProvider } from "@humanthread/shared";
 import { ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 import type { ProjectLoopGrantScope } from "./project-loop-flow";
@@ -73,7 +73,7 @@ export function AutomationGrantDialog({
   project: AutomationGrantProject;
   bindings: AutomationGrantBindingOption[];
   agentProfileIds: string[];
-  providers: Array<"codex" | "claude">;
+  providers: AgentProvider[];
   onClose(): void;
   onConfirm(grant: AutomationGrantDraft): void | Promise<void>;
 }) {
@@ -175,12 +175,12 @@ export function AutomationGrantDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-[#24292f66] p-4" role="presentation">
-      <section className="w-full max-w-xl rounded-md border border-[#d0d7de] bg-white shadow-xl" role="dialog" aria-modal="true" aria-label="新建自动化授权">
-        <header className="flex items-center justify-between border-b border-[#d0d7de] px-4 py-3">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-[#17233a66] p-4" role="presentation">
+      <section className="w-full max-w-xl rounded-md border border-[#ccd5e1] bg-white shadow-xl" role="dialog" aria-modal="true" aria-label="新建自动化授权">
+        <header className="flex items-center justify-between border-b border-[#ccd5e1] px-4 py-3">
           <div className="flex items-center gap-2">
             <ShieldCheck aria-hidden="true" className="h-4 w-4 text-[#1f883d]" />
-            <h2 className="text-sm font-semibold text-[#24292f]">新建自动化授权</h2>
+            <h2 className="text-sm font-semibold text-[#17233a]">新建自动化授权</h2>
           </div>
           <button type="button" className="grid h-7 w-7 place-items-center" disabled={pending} onClick={onClose} aria-label="关闭自动化授权">
             <X aria-hidden="true" className="h-4 w-4" />
@@ -188,9 +188,9 @@ export function AutomationGrantDialog({
         </header>
         <div className="grid max-h-[70vh] gap-4 overflow-y-auto px-4 py-4">
           <fieldset className="grid gap-2">
-            <legend className="text-xs font-semibold text-[#24292f]">设备 Workspace</legend>
+            <legend className="text-xs font-semibold text-[#17233a]">设备 Workspace</legend>
             {project.workspaceBindings.length === 0 ? <p className="text-xs text-[#8c5e00]">当前项目还没有设备 Workspace 配置。</p> : project.workspaceBindings.map((workspace) => (
-              <label key={workspace.id} className="flex min-w-0 items-start gap-2 text-sm text-[#24292f]">
+              <label key={workspace.id} className="flex min-w-0 items-start gap-2 text-sm text-[#17233a]">
                 <input
                   aria-label={workspace.deviceName}
                   type="checkbox"
@@ -209,7 +209,7 @@ export function AutomationGrantDialog({
               </label>
             ))}
           </fieldset>
-          <label className="text-xs font-medium text-[#57606a]">
+          <label className="text-xs font-medium text-[#5d6b83]">
             允许的项目相对路径
             <textarea
               aria-describedby="grant-relative-path-help"
@@ -217,14 +217,14 @@ export function AutomationGrantDialog({
               value={relativePaths}
               onChange={(event) => setRelativePaths(event.currentTarget.value)}
               rows={3}
-              className="mt-1 w-full resize-y rounded-md border border-[#d0d7de] px-3 py-2 font-mono text-xs text-[#24292f] outline-none focus:border-[#1f883d] focus:ring-2 focus:ring-[#1f883d22]"
+              className="mt-1 w-full resize-y rounded-md border border-[#ccd5e1] px-3 py-2 font-mono text-xs text-[#17233a] outline-none focus:border-[#1f883d] focus:ring-2 focus:ring-[#1f883d22]"
             />
           </label>
-          <p id="grant-relative-path-help" className="text-xs leading-5 text-[#57606a]">{hasWorkspaceScope ? <>每行一个范围；<code>.</code> 表示完整项目 Workspace。</> : "未选择 Workspace，此授权不包含本地文件、Git 或 Shell 权限。"}</p>
+          <p id="grant-relative-path-help" className="text-xs leading-5 text-[#5d6b83]">{hasWorkspaceScope ? <>每行一个范围；<code>.</code> 表示完整项目 Workspace。</> : "未选择 Workspace，此授权不包含本地文件、Git 或 Shell 权限。"}</p>
           <fieldset className="grid gap-2">
-            <legend className="text-xs font-semibold text-[#24292f]">适用绑定</legend>
-            {bindings.length === 0 ? <p className="text-xs text-[#6e7781]">授权可先创建，保存绑定时再选择。</p> : bindings.map((binding) => (
-              <label key={binding.id} className="flex items-center gap-2 text-sm text-[#24292f]">
+            <legend className="text-xs font-semibold text-[#17233a]">适用绑定</legend>
+            {bindings.length === 0 ? <p className="text-xs text-[#5d6b83]">授权可先创建，保存绑定时再选择。</p> : bindings.map((binding) => (
+              <label key={binding.id} className="flex items-center gap-2 text-sm text-[#17233a]">
                 <input
                   type="checkbox"
                   checked={bindingIds.includes(binding.id)}
@@ -239,9 +239,9 @@ export function AutomationGrantDialog({
               </label>
             ))}
           </fieldset>
-          <label className="flex items-start gap-2 text-sm text-[#24292f]">
+          <label className="flex items-start gap-2 text-sm text-[#17233a]">
             <input aria-label="允许项目 Workspace 内自动修改" type="checkbox" disabled={!hasWorkspaceScope} checked={workspaceFull && hasWorkspaceScope} onChange={(event) => setWorkspaceFull(event.currentTarget.checked)} className="mt-1" />
-            <span><span className="font-semibold">允许项目 Workspace 内自动修改</span><span className="mt-1 block text-xs leading-5 text-[#57606a]">读写、删除、构建、测试、依赖安装和本地 Git 操作无需逐次确认。</span></span>
+            <span><span className="font-semibold">允许项目 Workspace 内自动修改</span><span className="mt-1 block text-xs leading-5 text-[#5d6b83]">读写、删除、构建、测试、依赖安装和本地 Git 操作无需逐次确认。</span></span>
           </label>
           {workspaceFull && hasWorkspaceScope ? (
             <div className="rounded-md border border-[#d4a72c66] bg-[#fff8c5] p-3 text-xs leading-5 text-[#633c01]">
@@ -249,9 +249,9 @@ export function AutomationGrantDialog({
               <div className="mt-1">不包含 Git 推送、外部收件人、生产系统和 Workspace 外路径</div>
             </div>
           ) : null}
-          <label className="text-xs font-medium text-[#57606a]">
+          <label className="text-xs font-medium text-[#5d6b83]">
             有效期
-            <select value={expiryDays} onChange={(event) => setExpiryDays(event.currentTarget.value)} className="mt-1 w-full rounded-md border border-[#d0d7de] bg-white px-2 py-2 text-sm text-[#24292f]">
+            <select value={expiryDays} onChange={(event) => setExpiryDays(event.currentTarget.value)} className="mt-1 w-full rounded-md border border-[#ccd5e1] bg-white px-2 py-2 text-sm text-[#17233a]">
               <option value="1">1 天</option>
               <option value="7">7 天</option>
               <option value="30">30 天</option>
@@ -260,7 +260,7 @@ export function AutomationGrantDialog({
           </label>
           {error ? <p role="alert" className="text-xs text-[#cf222e]">{error}</p> : null}
         </div>
-        <footer className="flex justify-end gap-2 border-t border-[#d0d7de] px-4 py-3">
+        <footer className="flex justify-end gap-2 border-t border-[#ccd5e1] px-4 py-3">
           <WorkbenchButton type="button" size="small" disabled={pending} onClick={onClose}>取消</WorkbenchButton>
           <WorkbenchButton type="button" size="small" variant="primary" disabled={pending || (hasWorkspaceScope && !relativePaths.trim())} onClick={confirm}>
             {pending ? "授权中" : "确认授权"}

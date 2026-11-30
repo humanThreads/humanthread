@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { PLATFORM_ACTION_KEYS } from "@humanthread/orchestration-core";
+import { PLATFORM_ACTION_DEFINITIONS } from "@humanthread/orchestration-core";
 import {
   executePlatformNode,
   PLATFORM_NODE_EXECUTORS,
@@ -14,8 +14,10 @@ const dependencies = () => ({
 
 describe("platform node executors", () => {
   it("registers an executor for every published platform action", () => {
-    const missing = PLATFORM_ACTION_KEYS.filter((key) => (
-      key !== "task_loop.invoke" && !(key in PLATFORM_NODE_EXECUTORS)
+    const missing = PLATFORM_ACTION_DEFINITIONS.filter((definition) => (
+      definition.executionTarget === "platform"
+      && definition.key !== "task_loop.invoke"
+      && !(definition.key in PLATFORM_NODE_EXECUTORS)
     ));
 
     expect(missing).toEqual([]);
@@ -67,6 +69,45 @@ describe("platform node executors", () => {
         effectReceipts: [],
       },
     });
+  });
+
+  it("leaves Worker Git sync for the Worker instead of completing it on the platform", async () => {
+    await expect(executePlatformNode({
+      node: {
+        key: "sync_worker_git",
+        label: "同步 Worker Git 规则",
+        type: "platform_action",
+        executionTarget: "worker",
+        action: "worker.git.sync",
+      },
+      input: { objective: "Run the current project rules" },
+      projectId: "project_1",
+      actorUserId: "user_1",
+      effectKey: "effect_git_sync_1",
+      now: new Date("2026-10-21T06:00:00.000Z"),
+    }, dependencies())).rejects.toMatchObject({ code: "validation_failed" });
+
+    expect(PLATFORM_NODE_EXECUTORS).not.toHaveProperty("worker.git.sync");
+  });
+
+  it("rejects extension actions on the platform execution plane", async () => {
+    await expect(executePlatformNode({
+      node: {
+        key: "trim",
+        label: "Trim video",
+        type: "extension_action",
+        executionTarget: "worker",
+        packageId: "io.humanthread.examples.video-trim",
+        packageVersion: "0.1.0",
+        packageDigest: `sha256:${"a".repeat(64)}`,
+        nodeType: "io.humanthread.examples.video.trim@1",
+        projectGrantId: "b".repeat(32),
+      },
+      input: {},
+      projectId: "project_1",
+      actorUserId: "user_1",
+      now: new Date("2026-10-28T00:00:00.000Z"),
+    }, dependencies())).rejects.toMatchObject({ code: "validation_failed" });
   });
 
   it("uses the effect key as the idempotent document command after Project authorization", async () => {
@@ -122,6 +163,36 @@ describe("platform node executors", () => {
       commandId: "effect_clear",
       contentMarkdown: "",
     }));
+  });
+
+  it("preserves loop status variables through a condition node", async () => {
+    const input = {
+      chapterCursor: 1,
+      chapterRange: { first: 1, last: 18 },
+      chapterId: "CH-001",
+    };
+
+    const execution = await executePlatformNode({
+      node: {
+        key: "has_next_chapter",
+        label: "Has next chapter",
+        type: "condition",
+        executionTarget: "platform",
+        expression: { "<": [{ var: "chapterCursor" }, { var: "chapterRange.last" }] },
+      },
+      input,
+      projectId: "project_1",
+      actorUserId: "user_1",
+      now: new Date("2026-07-30T06:00:00.000Z"),
+    }, dependencies());
+
+    expect(execution).toMatchObject({
+      status: "completed",
+      result: {
+        outcome: "success",
+        output: input,
+      },
+    });
   });
 
   it("evaluates conditions and persists waits without sleeping", async () => {

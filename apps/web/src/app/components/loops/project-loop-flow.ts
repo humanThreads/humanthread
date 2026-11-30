@@ -67,7 +67,9 @@ export function projectLoopGraphToGrantScope(graph: LoopAuthoringGraph): Project
   return {
     nodeKeys: sorted(executableNodes.map(({ key }) => key)),
     executionPlanes: sorted(executableNodes.map((node) => (
-      node.type === "agent_action" ? "local" : "platform"
+      node.type === "agent_action" || (node.type === "platform_action" && node.executionTarget === "worker")
+        ? "local"
+        : "platform"
     ))) as Array<"local" | "platform">,
     providers: sorted(riskValues("provider")),
     tools: sorted(riskValues("tool")),

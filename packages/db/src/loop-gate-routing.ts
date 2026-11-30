@@ -62,6 +62,12 @@ export type RouteGateDecisionInput = {
   loopRunId: string;
   loopNodeRunId: string;
   decision: GateDecision;
+  /**
+   * Platform auto-adoption runs before the gate is dispatched, so the NodeRun
+   * is still `ready` and no Attempt exists. A human decision always arrives
+   * from `waiting_approval`.
+   */
+  autoAdopted?: boolean;
 };
 
 export type RouteGateDecisionResult =
@@ -122,7 +128,11 @@ export async function routeGateDecision(
           },
         },
       });
-      assertRoutableGateState(state, { loopRunId, loopNodeRunId });
+      assertRoutableGateState(state, {
+        loopRunId,
+        loopNodeRunId,
+        ...(input.autoAdopted === true ? { autoAdopted: true } : {}),
+      });
 
       const graph = parsePublishedLoopGraph(state.loopRun.loopVersion.graph);
       const node = graph.nodes.find(({ key }) => key === state.nodeKey);
@@ -139,7 +149,14 @@ export async function routeGateDecision(
         graph,
         nodeKey: state.nodeKey,
         decision,
-        counters,
+        counters: {
+          transitions: counters.transitions,
+          repeats: counters.repeats,
+          edgeTraversals: counters.edgeTraversals,
+          ...(counters.progressFingerprints === undefined
+            ? {}
+            : { progressFingerprints: counters.progressFingerprints }),
+        },
         limits: {
           maxRepeatCount: Math.min(
             budget.maxRepeatCount,
@@ -194,7 +211,12 @@ export async function routeGateDecision(
         commandId: input.command.commandId,
         actor: input.command.actor,
         occurredAt: input.command.issuedAt,
-        payload: { loopRunId, decision, result },
+        payload: {
+          loopRunId,
+          decision,
+          result,
+          ...(input.autoAdopted === true ? { autoAdopted: true } : {}),
+        },
       });
 
       return {
@@ -277,16 +299,21 @@ export async function routeGateDecision(
 
 function assertRoutableGateState(
   state: PersistedGateNode | null,
-  input: { loopRunId: string; loopNodeRunId: string },
+  input: { loopRunId: string; loopNodeRunId: string; autoAdopted?: boolean },
 ): asserts state is PersistedGateNode & { loopRun: PersistedGateNode["loopRun"] & { loopVersion: NonNullable<PersistedGateNode["loopRun"]["loopVersion"]> } } {
+  const routableNodeStatus = input.autoAdopted === true
+    ? ["ready", "waiting_approval"]
+    : ["running", "waiting_approval"];
   if (
     !state
     || state.id !== input.loopNodeRunId
     || state.loopRunId !== input.loopRunId
-    || !["running", "waiting_approval"].includes(state.status)
+    || !routableNodeStatus.includes(state.status)
     || state.loopRun.id !== input.loopRunId
     || state.loopRun.engineKind !== "graph_v1"
-    || !["running", "waiting"].includes(state.loopRun.status)
+    || !(input.autoAdopted === true
+      ? ["pending", "running", "waiting"].includes(state.loopRun.status)
+      : ["running", "waiting"].includes(state.loopRun.status))
     || !state.loopRun.loopVersion
   ) throw staleGateError();
 }

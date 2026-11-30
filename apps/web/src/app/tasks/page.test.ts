@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("../../lib/tasks/task-rollout", () => ({ getUserTaskRollout: () => ({ reads: true }) }));
 vi.mock("../../lib/workbench/workbench-route-auth", () => ({
-  requireWorkbenchSession: vi.fn().mockResolvedValue({
+  requireWorkbenchIdentity: vi.fn().mockResolvedValue({
     session: { context: { userId: "user_owner" }, loginEmail: "owner@example.com", account: { name: "Owner" } },
     cookieStore: { get: vi.fn() },
   }),
@@ -130,7 +130,7 @@ describe("Task center page", () => {
       searchParams: Promise.resolve({ spaceKey: "personal", relation: "assigned", taskId: "task_a", status: ["todo", "in_progress"] }),
     }));
 
-    expect(mocks.getTaskDetailView).toHaveBeenCalledWith({ userId: "user_owner", taskId: "task_a", includeArchived: false });
+    expect(mocks.getTaskDetailView).toHaveBeenCalledWith({ userId: "user_owner", taskId: "task_a", includeArchived: false, detailMode: "paged-v1" });
     expect(markup).toContain('data-selected-task-id="task_a"');
     expect(markup).toContain('data-query-string="spaceKey=personal&amp;relation=assigned&amp;taskId=task_a&amp;status=todo&amp;status=in_progress"');
   });
@@ -140,7 +140,7 @@ describe("Task center page", () => {
       searchParams: Promise.resolve({ spaceKey: "personal", relation: "archived", taskId: "task_archived" }),
     }));
 
-    expect(mocks.getTaskDetailView).toHaveBeenCalledWith({ userId: "user_owner", taskId: "task_archived", includeArchived: true });
+    expect(mocks.getTaskDetailView).toHaveBeenCalledWith({ userId: "user_owner", taskId: "task_archived", includeArchived: true, detailMode: "paged-v1" });
   });
 
   it("does not read task detail when taskId is absent", async () => {
@@ -151,4 +151,42 @@ describe("Task center page", () => {
     expect(mocks.getTaskDetailView).not.toHaveBeenCalled();
     expect(markup).toContain('data-selected-task-id=""');
   });
+});
+
+import { getWorkbenchProjects } from "../../lib/workbench/workbench-projects";
+import { listTaskLabelDefinitions, listTaskStatusDefinitions } from "../../lib/tasks/task-settings";
+import { getTaskCollection } from "../../lib/tasks/task-read-model";
+
+it("同空间详情复用项目和标签，列表未完成前启动状态和标签", async () => {
+  vi.mocked(getWorkbenchProjects).mockClear();
+  vi.mocked(listTaskLabelDefinitions).mockClear();
+  const events: string[] = [];
+  vi.mocked(getTaskCollection).mockImplementationOnce(async () => {
+    events.push("collection");
+    await Promise.resolve();
+    expect(events).toContain("labels");
+    expect(events).toContain("statuses");
+    return { listRows: [], boardGroups: [], calendar: { entries: [], unscheduled: [] }, relationCounts: {}, total: 0 } as never;
+  });
+  vi.mocked(listTaskLabelDefinitions).mockImplementationOnce(async () => { events.push("labels"); return []; });
+  vi.mocked(listTaskStatusDefinitions).mockImplementationOnce(async () => { events.push("statuses"); return []; });
+  await TaskCenterPage({ searchParams: Promise.resolve({ taskId: "task_a" }) });
+  expect(getWorkbenchProjects).toHaveBeenCalledTimes(1);
+  expect(listTaskLabelDefinitions).toHaveBeenCalledTimes(1);
+});
+
+import { getDatabaseRoute as routeContext } from "@humanthread/db";
+import { requireWorkbenchIdentity as contextSession } from "../../lib/workbench/workbench-route-auth";
+
+it("固定页面模板贯穿异步鉴权并原样抛出异常，结束恢复background", async () => {
+  const seen: string[] = [];
+  const sentinel = new Error("页面上下文哨兵");
+  vi.mocked(contextSession).mockImplementationOnce(async () => {
+    seen.push(routeContext()); await Promise.resolve(); seen.push(routeContext()); throw sentinel;
+  });
+  const page = (await import("./page")).default;
+  const props = {};
+  await expect(page(props)).rejects.toBe(sentinel);
+  expect(seen).toEqual(["page:/tasks", "page:/tasks"]);
+  expect(routeContext()).toBe("background");
 });

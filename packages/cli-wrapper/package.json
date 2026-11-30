@@ -1,9 +1,26 @@
 {
-  "name": "@humanthread/cli-wrapper",
-  "version": "0.1.2",
+  "name": "@humanthread/ht-cli",
+  "version": "0.1.7",
+  "description": "HumanThread Agent CLI for project Loop sync and Linux Worker execution",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
+  "homepage": "http://localhost:3000",
+  "repository": {
+    "type": "git",
+    "url": "https://internal.example.com/openclaw/humanthread.git",
+    "directory": "packages/cli-wrapper"
+  },
+  "bugs": {
+    "url": "https://internal.example.com/openclaw/humanthread/-/issues"
+  },
+  "keywords": [
+    "humanthread",
+    "agent",
+    "cli",
+    "loop",
+    "worker"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
@@ -19,13 +36,20 @@
     "test": "vitest run",
     "pretypecheck": "pnpm --filter @humanthread/live-session-journal build && pnpm --filter @humanthread/project-loop-sync build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepackage:release": "pnpm --filter @humanthread/live-session-journal build && pnpm --filter @humanthread/project-loop-sync build",
     "package:release": "node ./scripts/package-release.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.216",
     "@humanthread/live-session-journal": "workspace:*",
-    "@humanthread/shared": "workspace:*",
+    "@humanthread/orchestration-core": "workspace:*",
+    "@humanthread/plugin-sdk": "workspace:*",
     "@humanthread/project-loop-sync": "workspace:*",
-    "ws": "8.18.3"
+    "@humanthread/shared": "workspace:*",
+    "ajv": "8.20.0",
+    "jszip": "3.10.2",
+    "ws": "8.18.3",
+    "yaml": "2.8.1"
   },
   "devDependencies": {
     "@types/node": "^20.19.41",

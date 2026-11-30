@@ -422,6 +422,26 @@ describe("LoopEditor", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: "发布版本" }) as HTMLButtonElement).disabled).toBe(false));
   });
 
+  it("marks the Worker Git sync action as Worker-owned when selected", async () => {
+    const user = userEvent.setup();
+    const api = { saveDraft: vi.fn().mockResolvedValue({ draftRevision: 3 }), publish: vi.fn() };
+    render(<LoopEditor initial={initial} api={api} />);
+
+    await user.click(screen.getByRole("button", { name: "添加节点" }));
+    await user.click(screen.getByRole("menuitem", { name: "平台操作" }));
+    await user.click(screen.getByRole("button", { name: "平台操作" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "平台操作类型" }), "worker.git.sync");
+    await user.click(screen.getByRole("button", { name: "保存草稿" }));
+
+    await waitFor(() => expect(api.saveDraft).toHaveBeenCalledWith(expect.objectContaining({
+      graph: expect.objectContaining({
+        nodes: expect.arrayContaining([
+          expect.objectContaining({ key: expect.stringContaining("platform-action"), action: "worker.git.sync", executionTarget: "worker" }),
+        ]),
+      }),
+    })));
+  });
+
   it("shows version history only in the editor and activates a historical version", async () => {
     const user = userEvent.setup();
     const api = {

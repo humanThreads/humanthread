@@ -1,5 +1,27 @@
 import { describe, expect, it, vi } from "vitest";
-import { createWorkbenchProject, upgradeWorkbenchProjectDevelopmentMode, updateWorkbenchProject, updateWorkbenchProjectEnvironmentConfiguration, updateWorkbenchProjectLoopGroupConfig, updateWorkbenchProjectWorkerDeploymentConfiguration } from "./workbench-project-commands";
+import { createWorkbenchProject, upgradeWorkbenchProjectDevelopmentMode, updateWorkbenchProject, updateWorkbenchProjectEnvironmentConfiguration, updateWorkbenchProjectLoopGroupConfig, updateWorkbenchProjectMcpConfiguration, updateWorkbenchProjectWorkerDeploymentConfiguration, updateWorkbenchProjectWorkerPool } from "./workbench-project-commands";
+
+describe("updateWorkbenchProjectWorkerPool", () => {
+  it("rejects a cross-company Pool before updating the Project", async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const findFirst = vi.fn()
+      .mockResolvedValueOnce({ id: "project_1", ownerType: "company", ownerUserId: null, companyId: "company_1" });
+    const db = {
+      project: { findFirst, updateMany },
+      workerPool: { findFirst: vi.fn().mockResolvedValue(null) },
+    };
+
+    await expect(updateWorkbenchProjectWorkerPool({
+      userId: "user_1",
+      projectId: "project_1",
+      expectedVersion: 3,
+      workerPoolId: "a".repeat(32),
+      dependencies: { assertCanWriteProject: vi.fn().mockResolvedValue({}), db: db as never },
+    })).rejects.toMatchObject({ code: "authorization_denied" });
+
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+});
 
 describe("createWorkbenchProject", () => {
   it("creates the project even when post-commit knowledge initialization fails", async () => {
@@ -431,9 +453,101 @@ describe("updateWorkbenchProjectLoopGroupConfig", () => {
     })).resolves.toEqual({ projectId: "project_1", version: 3, loopGroupConfig: config });
     expect(updateMany).toHaveBeenCalledWith({ where: { id: "project_1", version: 2 }, data: { loopGroupConfig: config, version: { increment: 1 } } });
   });
+
+  it("为默认任务 Loop 的既有绑定补上 task_development 角色", async () => {
+    const bindingUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const bindingFindFirst = vi.fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "binding:project_1:member:abc", loopDefinitionId: "loop_definition_v1" });
+    const config = {
+      taskLoopVersionIds: [], defaultTaskLoopVersionId: "project_v2",
+      projectLoopVersionIds: ["project_v2"], defaultProjectLoopVersionId: "project_v2",
+      selectedPresetKeys: ["项目自定义"], defaultPresetKey: "项目自定义",
+    };
+
+    await updateWorkbenchProjectLoopGroupConfig({
+      userId: "user_1", projectId: "project_1", expectedVersion: 2, configuration: config,
+      dependencies: {
+        assertCanWriteProject: vi.fn().mockResolvedValue({ role: "owner" }),
+        db: {
+          project: { findFirst: vi.fn().mockResolvedValue({ id: "project_1", version: 2 }), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+          loopVersion: { findMany: vi.fn().mockResolvedValue([{ id: "project_v2", loopDefinitionId: "loop_definition_v1" }]) },
+          projectLoopBinding: { findFirst: bindingFindFirst, updateMany: bindingUpdateMany },
+        },
+      },
+    });
+
+    expect(bindingUpdateMany).toHaveBeenCalledWith({
+      where: { id: "binding:project_1:member:abc", status: "enabled" },
+      data: { bindingRole: "task_development" },
+    });
+  });
+
+  it("把默认任务绑定推进到新的默认 Loop 版本", async () => {
+    const projectUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const bindingUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const bindingFindFirst = vi.fn().mockResolvedValue({
+      id: "binding:project_1:task_development",
+      loopDefinitionId: "loop_definition_v1",
+      activeVersionId: "project_v1",
+    });
+    const config = {
+      taskLoopVersionIds: [], defaultTaskLoopVersionId: "project_v2",
+      projectLoopVersionIds: ["project_v2"], defaultProjectLoopVersionId: "project_v2",
+      selectedPresetKeys: ["项目自定义"], defaultPresetKey: "项目自定义",
+    };
+
+    await updateWorkbenchProjectLoopGroupConfig({
+      userId: "user_1", projectId: "project_1", expectedVersion: 2, configuration: config,
+      dependencies: {
+        assertCanWriteProject: vi.fn().mockResolvedValue({ role: "owner" }),
+        db: {
+          project: { findFirst: vi.fn().mockResolvedValue({ id: "project_1", version: 2 }), updateMany: projectUpdateMany },
+          loopVersion: { findMany: vi.fn().mockResolvedValue([{ id: "project_v2", loopDefinitionId: "loop_definition_v1" }]) },
+          projectLoopBinding: { findFirst: bindingFindFirst, updateMany: bindingUpdateMany },
+        },
+      },
+    });
+
+    expect(bindingFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ projectId: "project_1", bindingRole: "task_development", status: "enabled" }),
+    }));
+    expect(bindingUpdateMany).toHaveBeenCalledWith({
+      where: { id: "binding:project_1:task_development", status: "enabled" },
+      data: { activeVersionId: "project_v2", version: { increment: 1 } },
+    });
+  });
 });
 
 describe("updateWorkbenchProject", () => {
+  it("normalizes the project MCP configuration behind the project version lock", async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const result = await updateWorkbenchProjectMcpConfiguration({
+      userId: "user_1",
+      projectId: "project_1",
+      expectedVersion: 7,
+      configuration: { schemaVersion: 1, servers: [{ name: "lens", enabled: true, transport: "streamable_http", url: "http://lens.internal/mcp", authMode: "none", headers: [] }] },
+      dependencies: { assertCanWriteProject: vi.fn().mockResolvedValue({}), db: { project: { findFirst: vi.fn(), updateMany } } },
+    });
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "project_1", version: 7 },
+      data: expect.objectContaining({ version: { increment: 1 } }),
+    }));
+    expect(result).toMatchObject({ projectId: "project_1", version: 8 });
+    expect(result.configuration.servers[0]?.id).toMatch(/^[a-f0-9]{32}$/u);
+    expect(updateMany.mock.calls[0]?.[0]?.data).not.toHaveProperty("environmentConfigurationVersion");
+  });
+
+  it("surfaces a version conflict instead of overwriting the MCP configuration", async () => {
+    await expect(updateWorkbenchProjectMcpConfiguration({
+      userId: "user_1",
+      projectId: "project_1",
+      expectedVersion: 7,
+      configuration: { schemaVersion: 1, servers: [] },
+      dependencies: { assertCanWriteProject: vi.fn().mockResolvedValue({}), db: { project: { findFirst: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 0 }) } } },
+    })).rejects.toMatchObject({ code: "version_conflict" });
+  });
+
   it("保存 Worker 部署配置并同步递增环境配置版本", async () => {
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     const configuration = {

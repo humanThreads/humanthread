@@ -12,7 +12,6 @@ import { PublicHome } from "./components/public-home";
 
 export {
   HOME_PRIMARY_CTA_HREF,
-  HOME_PRODUCT_MAP,
   HOME_REGISTER_HREF,
 } from "./components/public-home";
 

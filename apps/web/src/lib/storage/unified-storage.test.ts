@@ -14,8 +14,23 @@ describe("unified storage", () => {
   it("normalizes object keys and exposes pending_scan when scanning is unconfigured", async () => {
     const put = vi.fn().mockResolvedValue(undefined);
     const driver = createStorageDriver({ provider: "oss", bucket: "b", endpoint: "https://e", credentialRef: "secret/oss", scan: "unconfigured" }, { objectStore: { put } });
-    await expect(driver.put({ ...object, key: "/project_1//task_1/file.txt" })).resolves.toMatchObject({ key: "project_1/task_1/file.txt", scanStatus: "pending_scan" });
+    await expect(driver.put({ ...object, key: "/project_1//task_1/file.txt" })).resolves.toMatchObject({
+      key: "project_1/task_1/file.txt",
+      scanStatus: "pending_scan",
+    });
     expect(put).toHaveBeenCalledWith(expect.objectContaining({ key: "project_1/task_1/file.txt" }));
+  });
+
+  it("does not report an unperformed antivirus scan as passed", async () => {
+    const driver = createStorageDriver({
+      provider: "local",
+      rootPath: "/tmp/humanthread-storage-scan-status",
+      scan: "configured",
+    });
+
+    await expect(driver.put({ ...object, key: "scan-status/object.bin" })).resolves.toMatchObject({
+      scanStatus: "pending_scan",
+    });
   });
 
   it("returns explicit failures for unsupported objects and failed backends", async () => {

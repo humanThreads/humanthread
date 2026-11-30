@@ -24,11 +24,11 @@ export function DashboardDecisionPanel({
   const risk = detail.risks[0];
   return <Panel title="当前决策" action={<StatusPill tone={risk?.tone === "danger" ? "danger" : "blue"}>{detail.metadata.phaseLabel}</StatusPill>}>
     <div className="grid gap-5">
-      <div><p className="text-xs font-semibold text-[#57606a]">下一项行动</p><h2 className="mt-1 text-xl font-semibold text-[#24292f]">{action.label}</h2><p className="mt-2 text-sm leading-6 text-[#57606a]">{detail.nextAction.description}</p></div>
-      <div className="border border-[#d8dee4] bg-[#f6f8fa] p-3"><div className="text-sm font-semibold">{detail.task.task.title}</div><div className="mt-1 text-xs text-[#57606a]">{detail.task.project.name} · {detail.metadata.ownerLabel} · {detail.metadata.dueLabel}</div></div>
-      {risk ? <div className="border-l-2 border-[#cf222e] bg-[#fff5f5] px-3 py-2 text-sm"><div className="font-semibold">{risk.title}</div><p className="mt-1 text-xs leading-5 text-[#57606a]">{risk.description}</p></div> : null}
-      <div className="grid gap-3 sm:grid-cols-2"><div className="border border-[#d8dee4] p-3"><div className="text-xs text-[#57606a]">上下文</div><div className="mt-1 font-semibold">{detail.context.complete} / {detail.context.total} 已就绪</div></div><div className="border border-[#d8dee4] p-3"><div className="text-xs text-[#57606a]">项目健康</div><div className="mt-1 font-semibold">{healthLabel(project?.health)}</div></div></div>
-      <div className="flex items-center justify-between gap-3 border-t border-[#d8dee4] pt-4"><span className="text-sm text-[#57606a]">自动化待确认 {pendingConfirmations} 项</span><Link href={`/tasks/${encodeURIComponent(detail.task.task.id)}`} className="text-sm font-semibold text-[#0969da]">打开任务</Link></div>
+      <div><p className="text-xs font-semibold text-[#5d6b83]">下一项行动</p><h2 className="mt-1 text-xl font-semibold text-[#17233a]">{action.label}</h2><p className="mt-2 text-sm leading-6 text-[#5d6b83]">{detail.nextAction.description}</p></div>
+      <div className="border border-[#dde4ee] bg-[#f2f5fa] p-3"><div className="text-sm font-semibold">{detail.task.task.title}</div><div className="mt-1 text-xs text-[#5d6b83]">{detail.task.project.name} · {detail.metadata.ownerLabel} · {detail.metadata.dueLabel}</div></div>
+      {risk ? <div className="border-l-2 border-[#cf222e] bg-[#fff5f5] px-3 py-2 text-sm"><div className="font-semibold">{risk.title}</div><p className="mt-1 text-xs leading-5 text-[#5d6b83]">{risk.description}</p></div> : null}
+      <div className="grid gap-3 sm:grid-cols-2"><div className="border border-[#dde4ee] p-3"><div className="text-xs text-[#5d6b83]">上下文</div><div className="mt-1 font-semibold">{detail.context.complete} / {detail.context.total} 已就绪</div></div><div className="border border-[#dde4ee] p-3"><div className="text-xs text-[#5d6b83]">项目健康</div><div className="mt-1 font-semibold">{healthLabel(project?.health)}</div></div></div>
+      <div className="flex items-center justify-between gap-3 border-t border-[#dde4ee] pt-4"><span className="text-sm text-[#5d6b83]">自动化待确认 {pendingConfirmations} 项</span><Link href={`/tasks/${encodeURIComponent(detail.task.task.id)}`} className="text-sm font-semibold text-[#0969da]">打开任务</Link></div>
     </div>
   </Panel>;
 }

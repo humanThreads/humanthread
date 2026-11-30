@@ -7,6 +7,7 @@ import {
   taskAttachmentDisposition,
 } from "@/lib/tasks/task-attachments";
 import { resolveWorkbenchApiActor } from "@/lib/workbench/workbench-api-session";
+import { readSmartTeamProofDownload, SMART_TEAM_PROOF_ID } from "@/lib/orchestration/smart-team-proof";
 
 export const runtime = "nodejs";
 
@@ -23,6 +24,14 @@ export async function GET(request: Request, context: { params: Promise<{ attachm
   try {
     const actor = await resolveWorkbenchApiActor(request);
     const { attachmentId } = await context.params;
+    if (SMART_TEAM_PROOF_ID.test(attachmentId)) {
+      const proof = await readSmartTeamProofDownload(actor.userId, attachmentId);
+      if (!proof) return NextResponse.json({ ok: false, error: "证据不存在或已不可核验" }, { status: 404 });
+      return new Response(new Uint8Array(proof.body), { headers: {
+        "content-type": "application/octet-stream", "content-length": String(proof.body.length),
+        "content-disposition": taskAttachmentDisposition(proof.name), "cache-control": "private, no-store", "x-content-type-options": "nosniff",
+      } });
+    }
     const attachment = await readTaskAttachment({ userId: actor.userId, attachmentId });
     return new Response(await readFile(attachment.filePath), { headers: {
       "content-type": attachment.mimeType,
@@ -38,6 +47,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ atta
   try {
     const actor = await resolveWorkbenchApiActor(request);
     const { attachmentId } = await context.params;
+    if (SMART_TEAM_PROOF_ID.test(attachmentId)) return NextResponse.json({ ok: false, error: "证据快照不可删除" }, { status: 404 });
     const result = await removeTaskAttachment({ userId: actor.userId, attachmentId });
     return NextResponse.json({ ok: true, result });
   } catch (error) { return errorResponse(error); }

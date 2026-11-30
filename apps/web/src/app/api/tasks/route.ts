@@ -1,3 +1,4 @@
+import { withDatabaseRoute } from "@humanthread/db";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createUserTask } from "@/lib/tasks/task-commands";
@@ -44,20 +45,22 @@ const createTaskSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  try {
-    const actor = await resolveWorkbenchApiActor(request);
-    const url = new URL(request.url);
-    const searchParams = Object.fromEntries(url.searchParams.entries());
-    const collection = await getTaskCollection({
-      userId: actor.userId,
-      ...(url.searchParams.get("spaceId") ? { spaceId: url.searchParams.get("spaceId")! } : {}),
-      query: parseTaskQuery(searchParams),
-      timeZone: url.searchParams.get("timeZone") || "Asia/Shanghai",
-    });
-    return NextResponse.json({ ok: true, collection });
-  } catch (error) {
-    return taskApiErrorResponse(error);
-  }
+  return withDatabaseRoute("GET /api/tasks", async () => {
+    try {
+      const actor = await resolveWorkbenchApiActor(request);
+      const url = new URL(request.url);
+      const searchParams = Object.fromEntries(url.searchParams.entries());
+      const collection = await getTaskCollection({
+        userId: actor.userId,
+        ...(url.searchParams.get("spaceId") ? { spaceId: url.searchParams.get("spaceId")! } : {}),
+        query: parseTaskQuery(searchParams),
+        timeZone: url.searchParams.get("timeZone") || "Asia/Shanghai",
+      });
+      return NextResponse.json({ ok: true, collection });
+    } catch (error) {
+      return taskApiErrorResponse(error);
+    }
+  });
 }
 
 export async function POST(request: Request) {

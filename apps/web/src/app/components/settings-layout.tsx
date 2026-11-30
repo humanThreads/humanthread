@@ -6,7 +6,7 @@ import {
   ChevronRight,
   KeyRound,
   Menu,
-  MonitorSmartphone,
+  RadioTower,
   ServerCog,
   ShieldCheck,
   SlidersHorizontal,
@@ -22,10 +22,9 @@ export type SettingsNavKey =
   | "overview"
   | "account"
   | "security"
-  | "devices"
   | "mcp"
-  | "workers"
   | "companies"
+  | "gateways"
   | "admin";
 
 interface SettingsNavItem {
@@ -43,9 +42,7 @@ export interface SettingsNavGroup {
 export const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
   { href: "/settings/account", label: "个人资料", key: "account", icon: UserRound },
   { href: "/settings/security", label: "安全", key: "security", icon: ShieldCheck },
-  { href: "/settings/devices", label: "Agent 设备", key: "devices", icon: MonitorSmartphone },
   { href: "/settings/mcp", label: "MCP 凭据", key: "mcp", icon: KeyRound },
-  { href: "/settings/workers", label: "Linux Worker", key: "workers", icon: ServerCog },
 ] as const;
 
 export const SETTINGS_COMPANY_NAV_ITEM: SettingsNavItem = {
@@ -53,6 +50,14 @@ export const SETTINGS_COMPANY_NAV_ITEM: SettingsNavItem = {
   label: "公司管理",
   key: "companies",
   icon: Building2,
+};
+
+/** 执行网关直达聚合页：不再要求先进入某家公司的设置。 */
+export const SETTINGS_GATEWAY_NAV_ITEM: SettingsNavItem = {
+  href: "/gateways",
+  label: "执行网关",
+  key: "gateways",
+  icon: RadioTower,
 };
 
 export const SETTINGS_ADMIN_NAV_ITEM: SettingsNavItem = {
@@ -63,11 +68,20 @@ export const SETTINGS_ADMIN_NAV_ITEM: SettingsNavItem = {
 };
 
 export function getSettingsNavigation(
-  context: Pick<WorkbenchSettingsContext, "isSiteAdmin">,
+  context: Pick<WorkbenchSettingsContext, "isSiteAdmin"> & {
+    companies?: WorkbenchSettingsContext["companies"];
+  },
 ): SettingsNavGroup[] {
+  // 执行网关是公司级执行面：没有任何可管理公司时藏起来，避免点进空页。
+  const canManageAnyCompany = (context.companies ?? []).some((company) => company.canManage);
   return [
     { label: "个人", items: [...SETTINGS_NAV_ITEMS] },
-    { label: "公司", items: [SETTINGS_COMPANY_NAV_ITEM] },
+    {
+      label: "公司",
+      items: canManageAnyCompany
+        ? [SETTINGS_COMPANY_NAV_ITEM, SETTINGS_GATEWAY_NAV_ITEM]
+        : [SETTINGS_COMPANY_NAV_ITEM],
+    },
     ...(context.isSiteAdmin
       ? [{ label: "平台" as const, items: [SETTINGS_ADMIN_NAV_ITEM] }]
       : []),
@@ -84,40 +98,34 @@ function SettingsNavigation({
   onNavigate?: () => void;
 }) {
   return (
-    <nav aria-label="设置导航" className="grid gap-5">
+    <nav aria-label="设置导航" className="dashboard-settings-nav__links">
       <Link
         href="/settings"
         {...(onNavigate ? { onClick: onNavigate } : {})}
         aria-current={activeKey === "overview" ? "page" : undefined}
-        className={activeKey === "overview"
-          ? "flex min-h-9 items-center gap-2 rounded-md bg-[#f6f8fa] px-3 text-sm font-semibold text-[#24292f] ring-1 ring-inset ring-[#d0d7de]"
-          : "flex min-h-9 items-center gap-2 rounded-md px-3 text-sm font-medium text-[#57606a] hover:bg-[#f6f8fa] hover:text-[#24292f]"}
+        className="dashboard-settings-nav__overview"
+        data-setting-target="overview"
       >
         <SlidersHorizontal size={16} aria-hidden="true" />
         <span>设置总览</span>
       </Link>
       {groups.map((group) => (
-        <div key={group.label} className="grid gap-1">
-          <div className="px-3 pb-1 text-xs font-semibold text-[#8c959f]">
-            {group.label}
-          </div>
+        <div key={group.label} className="dashboard-settings-nav__group">
+          <span>{group.label}</span>
           {group.items.map((item) => {
             const Icon = item.icon;
             const active = item.key === activeKey;
-
             return (
               <Link
                 key={item.key}
                 href={item.href}
                 {...(onNavigate ? { onClick: onNavigate } : {})}
-                aria-current={active ? "page" : undefined}
-                className={active
-                  ? "flex min-h-9 items-center gap-2 rounded-md bg-[#f6f8fa] px-3 text-sm font-semibold text-[#24292f] ring-1 ring-inset ring-[#d0d7de]"
-                  : "flex min-h-9 items-center gap-2 rounded-md px-3 text-sm font-medium text-[#57606a] hover:bg-[#f6f8fa] hover:text-[#24292f]"}
+                aria-current={active ? "page" : "false"}
+                data-setting-target={item.key}
               >
                 <Icon size={16} aria-hidden="true" />
-                <span>{item.label}</span>
-                {active ? <ChevronRight className="ml-auto" size={14} aria-hidden="true" /> : null}
+                {item.label}
+                {active ? <ChevronRight className="dashboard-settings-nav__caret" size={14} aria-hidden="true" /> : null}
               </Link>
             );
           })}
@@ -140,12 +148,13 @@ export function SettingsLayout({
 }) {
   const groups = getSettingsNavigation({
     isSiteAdmin: context?.isSiteAdmin ?? showAdmin,
+    companies: context?.companies ?? [],
   });
 
   return (
-    <div className="grid min-w-0 gap-5 lg:grid-cols-[224px_minmax(0,1fr)]">
-      <aside className="hidden border-r border-[#d8dee4] pr-4 lg:block">
-        <div className="sticky top-0 py-1">
+    <div className="dashboard-settings-layout" data-settings-workspace="">
+      <aside className="dashboard-view-panel dashboard-settings-nav" data-settings-nav="">
+        <div className="dashboard-settings-nav__desktop">
           <SettingsNavigation activeKey={activeKey} groups={groups} />
         </div>
       </aside>
@@ -153,24 +162,21 @@ export function SettingsLayout({
       <div className="lg:hidden">
         <Dialog.Root>
           <Dialog.Trigger asChild>
-            <button
-              type="button"
-              className="flex min-h-10 w-full items-center gap-2 rounded-md border border-[#d0d7de] bg-white px-3 text-left text-sm font-semibold text-[#24292f]"
-            >
+            <button type="button" className="dashboard-filter-button">
               <Menu size={17} aria-hidden="true" />
               <span>当前设置范围</span>
               <ChevronRight className="ml-auto" size={16} aria-hidden="true" />
             </button>
           </Dialog.Trigger>
           <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-50 bg-[#1f2328]/40 motion-reduce:transition-none" />
-            <Dialog.Content className="fixed inset-y-0 left-0 z-50 w-[min(88vw,320px)] overflow-y-auto border-r border-[#d0d7de] bg-white p-4 shadow-xl outline-none motion-safe:transition-transform motion-safe:duration-200">
-              <div className="mb-5 flex items-start justify-between gap-3 border-b border-[#d8dee4] pb-4">
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-[#17233a]/40 motion-reduce:transition-none" />
+            <Dialog.Content className="dashboard-settings-drawer">
+              <div className="dashboard-settings-drawer__head">
                 <div>
-                  <Dialog.Title className="text-base font-semibold text-[#24292f]">设置导航</Dialog.Title>
-                  <Dialog.Description className="mt-1 text-sm text-[#57606a]">切换个人、公司或平台设置</Dialog.Description>
+                  <Dialog.Title>设置导航</Dialog.Title>
+                  <Dialog.Description>切换个人、公司或平台设置</Dialog.Description>
                 </div>
-                <Dialog.Close className="grid h-8 w-8 place-items-center rounded-md text-[#57606a] hover:bg-[#f6f8fa]" aria-label="关闭设置导航">
+                <Dialog.Close className="dashboard-icon-button" aria-label="关闭设置导航">
                   <X size={17} aria-hidden="true" />
                 </Dialog.Close>
               </div>
@@ -184,7 +190,9 @@ export function SettingsLayout({
         </Dialog.Root>
       </div>
 
-      <div className="min-w-0">{children}</div>
+      <section className="dashboard-view-panel dashboard-settings-body" data-settings-body="">
+        <div className="dashboard-settings-page">{children}</div>
+      </section>
     </div>
   );
 }

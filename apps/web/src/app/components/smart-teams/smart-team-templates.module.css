@@ -1,0 +1,54 @@
+.screen{--ink:#17233a;--ink2:#33425c;--muted:#5d6b83;--paper:#eef3fa;--line:#ccd5e1;--line2:#dde4ee;--line3:#eef2f8;--signal:#0969da;--card:#fbfdff;display:flex;flex-direction:column;gap:12px;min-width:0;min-height:100%;padding:22px 28px 20px;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.5}
+.top,.filters,.actions,.search{display:flex;align-items:center;gap:8px}
+.top{align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:16px}
+.crumb{font-size:11px;letter-spacing:.04em;color:var(--muted);text-transform:uppercase;margin-bottom:4px}
+.top h1{margin:0;font-size:23px;font-weight:700;letter-spacing:-.01em}
+.top h1 small{margin-left:8px;color:var(--muted);font-size:13px;font-weight:500;letter-spacing:normal}
+.filters{justify-content:space-between;flex-wrap:wrap}
+.filters .actions,.search{gap:6px;flex-wrap:wrap}
+.chip,.button{display:inline-flex;align-items:center;vertical-align:middle;gap:6px;white-space:nowrap;text-decoration:none;background:#fff;color:var(--ink2);border:1px solid var(--line);font-family:inherit;font-weight:500}
+.chip{height:24px;padding:0 9px;font-size:11.5px;font-weight:400;border-radius:999px}
+.button{height:30px;padding:0 12px;font-size:12px;border-radius:8px}
+.button:enabled,.chip:enabled{cursor:pointer}
+.button:hover:enabled,.chip:hover:enabled{border-color:var(--signal)}
+.chip:focus-visible,.button:focus-visible,.form input:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
+.button:disabled,.chip:disabled{opacity:.65;cursor:not-allowed}
+.dark{background:var(--ink);color:#fff;border-color:var(--ink)}
+.primary{background:var(--signal);border-color:var(--signal);color:#fff;box-shadow:0 1px 2px #0969da4d}
+.search input{width:110px;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 1px 2px #17233a0f,0 8px 24px #17233a0d}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(235px,1fr);align-content:start;gap:12px;flex:1}
+.template{display:flex;flex-direction:column;position:relative;overflow:hidden}
+.recommend{position:absolute;top:0;right:0;background:var(--signal);color:#fff;font-size:9.5px;padding:2px 8px;border-bottom-left-radius:8px}
+.cardTop{display:flex;gap:10px;padding:13px 14px 9px}
+.symbol{width:40px;height:40px;flex:0 0 40px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#fff}
+.saas{background:linear-gradient(135deg,#0969da,#6f42c1)}.ecommerce{background:linear-gradient(135deg,#cf222e,#9a6700)}.content{background:linear-gradient(135deg,#6f42c1,#b083f0)}.analytics{background:linear-gradient(135deg,#1f883d,#0969da)}.support{background:linear-gradient(135deg,#9a6700,#cf222e)}.manufacturing{background:linear-gradient(135deg,#33425c,#5d6b83)}
+.cardTop h2{margin:0;font-size:13.5px;font-weight:700;line-height:1.3}
+.cardTop p{margin:2px 0 0;font-size:10.5px;color:var(--muted)}
+.roles{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}
+.roles .chip{height:20px;font-size:10px}
+.agent{background:#f3efff;border-color:#d8ccff;color:#553098}.human{background:#ddf4ff;border-color:#b6e3ff;color:#0550ae}
+.description,.highlights{padding:0 14px 10px;margin:0;color:var(--muted);font-size:12px}
+.highlights{font-size:10.5px;line-height:1.65;list-style:none}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border-block:1px solid var(--line3);margin-top:auto}
+.stats div{padding:7px 0;text-align:center;border-right:1px solid var(--line3)}
+.stats div:last-child{border:0}.stats b{display:block;font-size:12px}.stats span{font-size:9.5px;color:var(--muted)}
+.cardFooter{display:flex;align-items:center;gap:7px;padding:9px 14px;color:var(--muted);font-size:11px}.cardFooter>span{margin-right:auto}.cardFooter .button{height:27px}
+.blank{display:flex;align-items:center;gap:12px;padding:11px 14px;flex-wrap:wrap}.blank b{font-size:12px}.blank p{margin:0;color:var(--muted);font-size:11px}.blank .actions{margin-left:auto;flex-wrap:wrap}
+.plus{width:20px;height:20px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:#fff;background:var(--ink);font-size:10px;font-weight:700}
+.empty,.notice,.error{padding:10px 14px;color:var(--muted);margin:0}.error{color:#a40e26;background:#ffebe9;border:1px solid #ffcecb;border-radius:8px}
+.dialog{position:fixed;margin:auto;width:min(600px,calc(100vw - 30px));max-height:80vh;overflow:auto;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 12px 40px #17233a30}
+.dialog::backdrop{background:#17233a55}.dialogHead{display:flex;gap:12px;align-items:center;justify-content:space-between}.dialogHead h2{margin:0;font-weight:700;font-size:17px}.dialog p{margin:8px 0;color:var(--muted)}
+.previewList{list-style:decimal;padding-left:24px}.previewList li{padding:5px 0;border-bottom:1px solid var(--line3)}.previewList li span{margin-left:8px;color:var(--muted)}.previewList li small{display:block;color:var(--muted)}
+.form{display:grid;gap:10px;margin-top:12px}.form label{display:grid;gap:4px}.form input{height:34px;padding:6px 8px;background:#fff;border:1px solid var(--line);border-radius:8px}.form .button{justify-self:end}
+/* The project shell applies a generic type/control ramp. These local overrides
+   preserve the reference scale without changing it for other project pages. */
+.screen.screen.screen .cardTop h2{font-size:13.5px;font-weight:700;line-height:1.3}
+.screen.screen.screen .cardTop p{font-size:10.5px}.screen.screen.screen .description{font-size:12px}.screen.screen.screen .blank p{font-size:11px}
+.screen.screen.screen.screen .button{font-size:12px;font-weight:500}.screen.screen.screen.screen .chip{font-size:11.5px;font-weight:400}.screen.screen.screen.screen .roles .chip{font-size:10px}
+.screen.screen.screen.screen input.chip{background:#fff;border:1px solid var(--line);border-radius:999px;color:var(--ink2)}
+.screen.screen.screen .top h1 small{font-size:13px}
+@media(max-width:1000px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.top h1 small{display:block;margin-left:0}.screen{padding-inline:20px}}
+@media(max-width:670px){.cards{grid-template-columns:minmax(0,1fr)}.screen{padding-inline:12px}.blank .actions{margin-left:0}}
+
+.screenFlush { min-height: 0; padding: 0; background: transparent; }

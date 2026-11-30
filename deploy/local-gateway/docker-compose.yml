@@ -1,0 +1,50 @@
+services:
+  local-gateway:
+    image: ${HUMANTHREAD_GATEWAY_IMAGE}
+    pull_policy: always
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "127.0.0.1:43180:43180"
+    environment:
+      HUMANTHREAD_GATEWAY_PLATFORM_URL: ${HUMANTHREAD_GATEWAY_PLATFORM_URL}
+      HUMANTHREAD_GATEWAY_PLATFORM_API_URL: ${HUMANTHREAD_GATEWAY_PLATFORM_API_URL:-}
+      HUMANTHREAD_GATEWAY_COMPANY_REF: ${HUMANTHREAD_GATEWAY_COMPANY_REF}
+      HUMANTHREAD_GATEWAY_HA_GROUP_REF: ${HUMANTHREAD_GATEWAY_HA_GROUP_REF}
+      HUMANTHREAD_GATEWAY_BINDING_TOKEN_REF: ${HUMANTHREAD_GATEWAY_BINDING_TOKEN_REF}
+      HUMANTHREAD_GATEWAY_BINDING_TOKEN_FILE: /run/humanthread-gateway-input/binding-token
+      HUMANTHREAD_GATEWAY_INSTALLATION_ID: ${HUMANTHREAD_GATEWAY_INSTALLATION_ID}
+      HUMANTHREAD_GATEWAY_ROLE: ${HUMANTHREAD_GATEWAY_ROLE}
+      HUMANTHREAD_GATEWAY_IMAGE_DIGEST: ${HUMANTHREAD_GATEWAY_IMAGE_DIGEST}
+      HUMANTHREAD_GATEWAY_DATA_DIR: /var/lib/humanthread-gateway
+      HUMANTHREAD_GATEWAY_LOGS_DIR: /logs
+      HUMANTHREAD_GATEWAY_WORKER_RUNTIME: ${HUMANTHREAD_GATEWAY_WORKER_RUNTIME:-}
+      HUMANTHREAD_GATEWAY_WORKER_IMAGE: ${HUMANTHREAD_GATEWAY_WORKER_IMAGE:-}
+      HUMANTHREAD_GATEWAY_WORKER_DATA_ROOT: /data
+      HUMANTHREAD_GATEWAY_WORKER_DATA_VOLUME: humanthread-gateway-worker
+      HUMANTHREAD_GATEWAY_WORKER_GATEWAY_ENDPOINT: http://humanthread-local-gateway:43180
+    volumes:
+      - humanthread-gateway-data:/var/lib/humanthread-gateway
+      - humanthread-gateway-logs:/logs
+      - humanthread-gateway-worker:/data
+      - ${HUMANTHREAD_GATEWAY_BINDING_TOKEN_FILE_HOST:-./binding-token}:/run/humanthread-gateway-input/binding-token:ro
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 768m
+    user: "1001:1001"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:43180/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  humanthread-gateway-data:
+  humanthread-gateway-logs:
+  humanthread-gateway-worker:

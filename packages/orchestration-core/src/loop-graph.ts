@@ -6,10 +6,16 @@ import {
 } from "@humanthread/shared";
 import Ajv, { type AnySchema } from "ajv";
 import * as jsonLogic from "json-logic-js";
-import { isPlatformActionKey } from "./platform-actions";
+import { isPlatformActionKey, platformActionExecutionTarget } from "./platform-actions";
 
 export const LOOP_PLATFORM_CAPS = {
-  maxStages: 64,
+  /*
+   * Large production Loops (for example a hundred-chapter rewrite) exceed the
+   * original 64-stage ceiling. The cap bounds one published graph rather than
+   * the number of return routes, so it is raised while the transition budget
+   * still bounds total work.
+   */
+  maxStages: 256,
   maxRepeatCount: 20,
   maxTransitions: 1_024,
 } as const;
@@ -64,12 +70,22 @@ export function validateLoopGraph(graph: LoopAuthoringGraph): LoopGraphValidatio
   // runtime can only fail after the node has already been dispatched. Reject it
   // while the author can still choose a platform action or a human gate.
   for (const node of validGraph.nodes) {
+    if (node.type === "condition") {
+      if (node.expression === undefined || node.expression === null) {
+        errors.push(`Node ${node.key} of type condition must declare an expression`);
+      } else if (!isJsonLogicRule(node.expression)) {
+        errors.push(`Node ${node.key} of type condition has an invalid JsonLogic expression`);
+      }
+      continue;
+    }
     if (node.type !== "platform_action") continue;
     const action = "action" in node ? node.action : undefined;
     if (typeof action !== "string" || !action.trim()) {
       errors.push(`Node ${node.key} of type platform_action must declare an action; use a human_gate node for author confirmation`);
     } else if (!isPlatformActionKey(action)) {
       errors.push(`Node ${node.key} references unknown platform action ${action}`);
+    } else if (node.executionTarget !== platformActionExecutionTarget(action)) {
+      errors.push(`Node ${node.key} action ${action} requires executionTarget ${platformActionExecutionTarget(action)}`);
     }
   }
 
@@ -79,6 +95,9 @@ export function validateLoopGraph(graph: LoopAuthoringGraph): LoopGraphValidatio
     }
     if (edge.maxTraversals !== undefined && edge.maxTraversals > validGraph.limits.maxRepeatCount) {
       errors.push(`Edge ${edge.id} maxTraversals cannot exceed the graph maxRepeatCount`);
+    }
+    if (edge.condition !== undefined && !isJsonLogicRule(edge.condition)) {
+      errors.push(`Edge ${edge.id} has an invalid JsonLogic condition`);
     }
   }
   if (errors.length > 0) return { ok: false, errors };
@@ -118,6 +137,15 @@ export function validateLoopGraph(graph: LoopAuthoringGraph): LoopGraphValidatio
   }
 
   return errors.length > 0 ? { ok: false, errors } : { ok: true, maxTransitions: calculateMaxTransitions(validGraph) };
+}
+
+function isJsonLogicRule(value: unknown): boolean {
+  try {
+    jsonLogic.apply(value as jsonLogic.RulesLogic, {});
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function validateJsonSchema(schema: unknown, path: string, errors: string[]): void {

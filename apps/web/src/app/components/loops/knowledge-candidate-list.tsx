@@ -115,18 +115,18 @@ export function KnowledgeCandidateList({
   }
 
   return (
-    <section className="mx-auto w-full max-w-6xl overflow-hidden rounded-lg border border-[#d0d7de] bg-white">
-      <header className="flex flex-wrap items-center gap-3 border-b border-[#d8dee4] bg-[#f6f8fa] px-4 py-3">
+    <section className="mx-auto w-full max-w-6xl overflow-hidden rounded-lg border border-[#ccd5e1] bg-white">
+      <header className="flex flex-wrap items-center gap-3 border-b border-[#dde4ee] bg-[#f2f5fa] px-4 py-3">
         <div className="mr-auto min-w-0">
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-[#24292f]">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-[#17233a]">
             <BookOpen aria-hidden="true" className="size-4 text-[#0969da]" />
             Loop 知识候选
           </h2>
-          <p className="mt-1 text-xs leading-5 text-[#57606a]">
+          <p className="mt-1 text-xs leading-5 text-[#5d6b83]">
             待审核 {counts.review} 项 · 已发布 {counts.published} 项
           </p>
         </div>
-        <div role="tablist" aria-label="候选状态" className="inline-flex max-w-full overflow-x-auto rounded-md border border-[#d0d7de] bg-white">
+        <div role="tablist" aria-label="候选状态" className="inline-flex max-w-full overflow-x-auto rounded-md border border-[#ccd5e1] bg-white">
           {FILTERS.map((item) => (
             <button
               key={item.key}
@@ -135,8 +135,8 @@ export function KnowledgeCandidateList({
               aria-selected={filter === item.key}
               onClick={() => setFilter(item.key)}
               className={filter === item.key
-                ? "shrink-0 border-r border-[#d0d7de] bg-[#0969da] px-3 py-1.5 text-xs font-semibold text-white last:border-r-0"
-                : "shrink-0 border-r border-[#d0d7de] px-3 py-1.5 text-xs font-semibold text-[#57606a] hover:bg-[#f6f8fa] last:border-r-0"}
+                ? "shrink-0 border-r border-[#ccd5e1] bg-[#0969da] px-3 py-1.5 text-xs font-semibold text-white last:border-r-0"
+                : "shrink-0 border-r border-[#ccd5e1] px-3 py-1.5 text-xs font-semibold text-[#5d6b83] hover:bg-[#f2f5fa] last:border-r-0"}
             >
               {item.label}
             </button>
@@ -154,7 +154,7 @@ export function KnowledgeCandidateList({
           />
         </div>
       ) : (
-        <div className="divide-y divide-[#d8dee4]">
+        <div className="divide-y divide-[#dde4ee]">
           {visible.map((candidate) => (
             <KnowledgeCandidateRow
               key={candidate.id}
@@ -213,12 +213,12 @@ function KnowledgeCandidateRow({
     <article className="grid gap-4 px-4 py-4 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.42fr)]">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold text-[#24292f]">{candidate.title}</h3>
+          <h3 className="text-sm font-semibold text-[#17233a]">{candidate.title}</h3>
           <CandidateStatus status={candidate.status} />
-          <span className="text-xs text-[#57606a]">置信度 {confidence}%</span>
+          <span className="text-xs text-[#5d6b83]">置信度 {confidence}%</span>
         </div>
-        <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[#24292f]">{candidate.contentSummary}</p>
-        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#57606a]">
+        <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[#17233a]">{candidate.contentSummary}</p>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#5d6b83]">
           {candidate.redactionResult.status === "sensitive_content_detected" ? (
             <span className="inline-flex items-center gap-1 text-[#9a6700]">
               <ShieldAlert aria-hidden="true" className="size-3.5" />
@@ -228,9 +228,9 @@ function KnowledgeCandidateRow({
           {conflictCount > 0 ? <span className="text-[#9a6700]">发现 {conflictCount} 项文档冲突</span> : <span>未发现文档冲突</span>}
           <span>提取器 {candidate.extractorVersion}</span>
         </div>
-        <div className="mt-3 grid gap-2 border-t border-[#d8dee4] pt-3">
+        <div className="mt-3 grid gap-2 border-t border-[#dde4ee] pt-3">
           {conflicts.length > 0 ? (
-            <ul className="grid gap-1.5 text-xs leading-5 text-[#57606a]">
+            <ul className="grid gap-1.5 text-xs leading-5 text-[#5d6b83]">
               {conflicts.map((conflict) => (
                 <li key={conflict.documentId} className="flex flex-wrap items-baseline gap-x-2">
                   <Link
@@ -246,7 +246,7 @@ function KnowledgeCandidateRow({
             </ul>
           ) : null}
           {candidate.sourceRefs.map((source, index) => (
-            <div key={`${source.loopRunId}:${source.nodeRunId ?? index}`} className="min-w-0 text-xs leading-5 text-[#57606a]">
+            <div key={`${source.loopRunId}:${source.nodeRunId ?? index}`} className="min-w-0 text-xs leading-5 text-[#5d6b83]">
               <Link
                 href={`/loop-runs/${encodeURIComponent(source.loopRunId)}`}
                 className="inline-flex items-center gap-1 font-semibold text-[#0969da] hover:underline"
@@ -266,10 +266,10 @@ function KnowledgeCandidateRow({
         </div>
       </div>
 
-      <div className="grid content-start gap-3 border-t border-[#d8dee4] pt-4 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+      <div className="grid content-start gap-3 border-t border-[#dde4ee] pt-4 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
         {reviewable ? (
           <>
-            <label className="grid gap-1 text-xs font-semibold text-[#24292f]">
+            <label className="grid gap-1 text-xs font-semibold text-[#17233a]">
               审核说明
               <textarea
                 aria-label="审核说明"
@@ -278,7 +278,7 @@ function KnowledgeCandidateRow({
                 rows={3}
                 maxLength={4_000}
                 placeholder="拒绝时必须填写原因"
-                className="min-h-20 w-full resize-y rounded-md border border-[#d0d7de] bg-white px-2.5 py-2 text-sm font-normal leading-5 text-[#24292f] outline-none focus:border-[#0969da] focus:ring-2 focus:ring-[#0969da33]"
+                className="min-h-20 w-full resize-y rounded-md border border-[#ccd5e1] bg-white px-2.5 py-2 text-sm font-normal leading-5 text-[#17233a] outline-none focus:border-[#0969da] focus:ring-2 focus:ring-[#0969da33]"
               />
             </label>
             <div className="flex flex-wrap gap-2">
@@ -294,20 +294,20 @@ function KnowledgeCandidateRow({
         ) : candidate.status === "published" && candidate.publishedDocumentId && candidate.publishedDocumentVersion !== null ? (
           <Link
             href={`/projects/${encodeURIComponent(projectId)}/documents/${encodeURIComponent(candidate.publishedDocumentId)}`}
-            className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-[#d0d7de] bg-[#f6f8fa] px-3 py-1.5 text-xs font-semibold text-[#24292f] hover:bg-[#f3f4f6]"
+            className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-1.5 text-xs font-semibold text-[#17233a] hover:bg-[#f3f4f6]"
           >
             <BookOpen aria-hidden="true" className="size-3.5" />
             打开文档 v{candidate.publishedDocumentVersion}
           </Link>
         ) : (
-          <p className="text-xs leading-5 text-[#57606a]">{candidate.reviewReason ?? "该候选已结束审核。"}</p>
+          <p className="text-xs leading-5 text-[#5d6b83]">{candidate.reviewReason ?? "该候选已结束审核。"}</p>
         )}
         {notice ? (
           <p role={notice.tone === "error" ? "alert" : "status"} className={notice.tone === "error" ? "text-xs leading-5 text-[#cf222e]" : "text-xs leading-5 text-[#116329]"}>
             {notice.text}
           </p>
         ) : null}
-        <div className="break-all font-mono text-[11px] leading-5 text-[#6e7781]" title={candidate.contentFingerprint}>
+        <div className="break-all font-mono text-[11px] leading-5 text-[#5d6b83]" title={candidate.contentFingerprint}>
           {candidate.contentFingerprint}
         </div>
       </div>

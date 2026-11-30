@@ -57,8 +57,7 @@ export default async function AccountSettingsPage({ searchParams }: { searchPara
   return (
     <WorkbenchShell
       activeKey="settings"
-      title="个人资料"
-      subtitle="这些资料只属于当前登录用户，不会修改公司信息。"
+      title="设置"
       loginEmail={account.email ?? session.loginEmail}
       spaceLabel={selectedSpace.label}
       selectedSpaceKey={selectedSpace.key}
@@ -66,15 +65,15 @@ export default async function AccountSettingsPage({ searchParams }: { searchPara
       {...getWorkbenchShellLoginProps(session)}
     >
       <SettingsLayout activeKey="account" context={context}>
-        <div className="mx-auto max-w-3xl">
+        <>
           <SettingsSection title="头像" description="工作台和协作记录会使用这张个人头像。" action={<StatusPill tone="success">{account.status}</StatusPill>}>
-            <div className="grid gap-5 sm:grid-cols-[112px_minmax(0,1fr)] sm:items-start">
+            <div className="dashboard-settings-avatar-row">
               {avatarSrc ? (
-                <img src={avatarSrc} alt={account.name} className="h-24 w-24 rounded-lg border border-[#d0d7de] object-cover" />
+                <img src={avatarSrc} alt={account.name} className="dashboard-settings-avatar" />
               ) : (
-                <div className="grid h-24 w-24 place-items-center rounded-lg border border-[#d0d7de] bg-[#f6f8fa] text-2xl font-semibold text-[#0a3069]">{getAvatarInitial(account.name, account.email)}</div>
+                <span className="dashboard-settings-avatar dashboard-settings-avatar--initial" aria-hidden="true">{getAvatarInitial(account.name, account.email)}</span>
               )}
-              <div className="grid gap-3">
+              <div className="dashboard-settings-avatar-actions">
                 {feedback ? <div className={feedback.tone === "success" ? "text-sm font-medium text-[#116329]" : "text-sm font-medium text-[#cf222e]"}>{feedback.text}</div> : null}
                 <AccountAvatarUploadDialog action="/api/workbench/avatar" accept={ACCOUNT_AVATAR_ALLOWED_TYPES.join(",")} maxBytes={WORKBENCH_AVATAR_MAX_BYTES} />
               </div>
@@ -86,14 +85,14 @@ export default async function AccountSettingsPage({ searchParams }: { searchPara
           </SettingsSection>
 
           <SettingsSection title="账号事实" description="邮箱和账号状态由身份系统维护。">
-            <dl className="grid gap-4 text-sm sm:grid-cols-2">
-              <div><dt className="font-semibold text-[#24292f]">邮箱</dt><dd className="mt-1 text-[#57606a]">{account.email ?? "未绑定"}</dd></div>
-              <div><dt className="font-semibold text-[#24292f]">账号状态</dt><dd className="mt-1 text-[#57606a]">{account.status}</dd></div>
-              <div><dt className="font-semibold text-[#24292f]">最近活跃</dt><dd className="mt-1 text-[#57606a]">{formatWorkbenchDateTime(account.lastSeenAt)}</dd></div>
+            <dl className="dashboard-settings-facts">
+              <div><dt className="font-semibold text-[#17233a]">邮箱</dt><dd className="mt-1 text-[#5d6b83]">{account.email ?? "未绑定"}</dd></div>
+              <div><dt className="font-semibold text-[#17233a]">账号状态</dt><dd className="mt-1 text-[#5d6b83]">{account.status}</dd></div>
+              <div><dt className="font-semibold text-[#17233a]">最近活跃</dt><dd className="mt-1 text-[#5d6b83]">{formatWorkbenchDateTime(account.lastSeenAt)}</dd></div>
             </dl>
-            <Link href="/settings/security" className="mt-4 inline-flex text-sm font-semibold text-[#0969da] hover:underline">前往安全设置</Link>
+            <Link href="/settings/security" className="dashboard-settings-link">前往安全设置</Link>
           </SettingsSection>
-        </div>
+        </>
       </SettingsLayout>
     </WorkbenchShell>
   );

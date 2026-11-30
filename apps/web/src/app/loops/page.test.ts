@@ -13,17 +13,16 @@ describe("Loop library page", () => {
     expect(dynamic).toBe("force-dynamic");
   });
 
-  it("is registered in the workbench navigation", () => {
-    expect(WORKBENCH_NAV_ITEMS.find((item) => item.key === "loops")).toMatchObject({
-      href: "/loops",
-      label: "Loop 中心",
-      compactLabel: "Loop",
-      key: "loops",
+  it("is no longer a workbench navigation entry", () => {
+    expect(WORKBENCH_NAV_ITEMS.map((item) => item.href as string)).not.toContain("/loops");
+    expect(WORKBENCH_NAV_ITEMS.find((item) => item.href === "/team")).toMatchObject({
+      label: "智能团队",
+      key: "team",
     });
   });
 
   it("keeps the product entry copy stable", () => {
-    expect(LOOP_LIBRARY_PAGE_TITLE).toBe("Loop 中心");
+    expect(LOOP_LIBRARY_PAGE_TITLE).toBe("Loop 历史（只读）");
     expect(LOOP_LIBRARY_ACTION_LABEL).toBe("编辑 Loop");
   });
 

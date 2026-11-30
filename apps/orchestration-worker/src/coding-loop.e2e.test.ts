@@ -17,7 +17,7 @@ describe("coding Loop release journey", () => {
 
     expect(result.run).toEqual({
       status: "completed",
-      repeatCount: 1,
+      repeatCount: 0,
       stopReason: null,
     });
     expect(result.approvals).toEqual([]);

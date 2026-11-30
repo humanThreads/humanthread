@@ -20,7 +20,7 @@ describe("workbench site settings", () => {
     expect(() => normalizeWorkbenchSiteBaseUrl("")).toThrow(
       "Site domain is required",
     );
-    expect(() => normalizeWorkbenchSiteBaseUrl("ftp://humanthread.example.com")).toThrow(
+    expect(() => normalizeWorkbenchSiteBaseUrl("ftp://humanthread.cn")).toThrow(
       "Site domain must start with http:// or https://",
     );
   });

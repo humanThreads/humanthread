@@ -70,7 +70,7 @@ work, and approval or intervention returns the result to the same Task context.
 - Working authenticated Web routes cover Spaces, projects, Tasks, documents,
   Agents, Loops, approvals, and delivery reports.
 - The repository contains current product and architecture specifications under
-  `docs/product/` and `docs/architecture/`.
+  `.trellis/spec/` and `docs/superpowers/specs/`.
 - The existing public root route contains the correct four-part product map and
   session-safe redirect behavior.
 - No customer logos, testimonials, independently verified performance

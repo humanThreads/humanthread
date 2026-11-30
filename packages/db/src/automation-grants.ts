@@ -205,7 +205,7 @@ async function assertGrantBindingScope(input: {
     }
     for (const node of graph.nodes) {
       if (node.type === "agent_action") executableNodes.set(node.key, "local");
-      if (node.type === "platform_action") executableNodes.set(node.key, "platform");
+      if (node.type === "platform_action") executableNodes.set(node.key, node.executionTarget === "worker" ? "local" : "platform");
     }
   }
 

@@ -5,6 +5,7 @@ vi.mock("@humanthread/db", () => ({
   authenticateWorkerPoolSession: vi.fn(),
   claimWorkerValidationChallenge: vi.fn(),
   resolveWorkerModelSiteSecret: vi.fn(),
+  gatewayProjectDigest: vi.fn((projectId: string) => `${projectId}`.padEnd(32, "0")),
   prisma: {
     liveSession: {
       findFirst: vi.fn(),
@@ -17,10 +18,14 @@ vi.mock("@humanthread/db", () => ({
     projectLoopBinding: {
       findFirst: vi.fn(),
     },
+    gatewayProjectBinding: {
+      findFirst: vi.fn(),
+    },
   },
 }));
 vi.mock("@/lib/orchestration/worker-commands", () => ({
   claimLinuxWorkerAssignmentWithPrisma: vi.fn(),
+  assembleProjectMcpRuntimeServers: vi.fn(),
 }));
 vi.mock("@/lib/workbench/workbench-site-settings", () => ({
   getWorkbenchSiteSettings: vi.fn(),
@@ -38,6 +43,7 @@ describe("POST /api/worker-pools/claim", () => {
     const { prisma } = await import("@humanthread/db");
     const { resolveWorkerModelSiteSecret } = await import("@humanthread/db");
     const { claimLinuxWorkerAssignmentWithPrisma } = await import("@/lib/orchestration/worker-commands");
+    const { assembleProjectMcpRuntimeServers } = await import("@/lib/orchestration/worker-commands");
     const { getWorkbenchSiteSettings } = await import("@/lib/workbench/workbench-site-settings");
     vi.mocked(authenticateWorkerPoolSession).mockResolvedValue({
       sessionId: "b".repeat(32),
@@ -48,12 +54,20 @@ describe("POST /api/worker-pools/claim", () => {
       instanceId: "worker-1",
       runtime: "docker",
       taskGroupName: null,
-      capabilities: { gpu: true },
+      capabilities: { gpu: true, assetKinds: ["text", "image"], secretScopes: ["project"] },
+      health: "idle",
+      resources: { cpu: 8, memoryMb: 16_384, gpu: 1, diskMb: 102_400 },
+      networkPolicies: [{
+        engine: "linux_netns",
+        network: "allowlisted",
+        targets: [{ host: "models.internal.example", port: 443, protocol: "https" }],
+      }],
       requestedConcurrency: 2,
       maxConcurrentRuns: 2,
       configuration: { gpuConcurrency: 1, unityBuildConcurrency: 1 },
     } as never);
     vi.mocked(claimLinuxWorkerAssignmentWithPrisma).mockResolvedValue({ assignment: null } as never);
+    vi.mocked(assembleProjectMcpRuntimeServers).mockResolvedValue({ servers: [], environment: {} } as never);
     vi.mocked(claimWorkerValidationChallenge).mockResolvedValue(null as never);
     vi.mocked(getWorkbenchSiteSettings).mockResolvedValue({
       siteBaseUrl: "http://localhost:3000",
@@ -68,6 +82,7 @@ describe("POST /api/worker-pools/claim", () => {
       ownerUserId: "user_owner",
       companyId: null,
     } as never);
+    vi.mocked(prisma.gatewayProjectBinding.findFirst).mockResolvedValue(null as never);
     vi.mocked(prisma.projectLoopBinding.findFirst).mockResolvedValue({
       workerStageConfigurations: {
         develop: {
@@ -242,6 +257,43 @@ describe("POST /api/worker-pools/claim", () => {
     expect(body.result.assignment.liveSession).toBeUndefined();
   });
 
+  it("returns the decrypted plugin wait handoff without platform recovery material", async () => {
+    const { claimLinuxWorkerAssignmentWithPrisma } = await import("@/lib/orchestration/worker-commands");
+    vi.mocked(claimLinuxWorkerAssignmentWithPrisma).mockResolvedValueOnce({
+      assignment: {
+        agentRunId: "agent_run_1",
+        loopRunId: "loop_run_1",
+        loopNodeRunId: "node_run_1",
+        loopNodeAttemptId: "attempt_1",
+        attemptNo: 1,
+        leaseGeneration: 4,
+        pluginWaitResume: {
+          resumeToken: "resume_token_1234567890",
+          reason: "human_review_required",
+          wakeAt: "2026-08-24T07:59:00.000Z",
+          state: { step: 3 },
+        },
+      },
+    } as never);
+
+    const response = await POST(new Request("https://0.0.0.0:3000/api/worker-pools/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-worker-pool-session": "htwps_session" },
+      body: JSON.stringify({ poolId: "a".repeat(32), acceptAssignments: true }),
+    }));
+    const body = await response.json();
+
+    expect(response.status, JSON.stringify(body)).toBe(200);
+    expect(body.result.assignment.pluginWaitResume).toEqual({
+      resumeToken: "resume_token_1234567890",
+      reason: "human_review_required",
+      wakeAt: "2026-08-24T07:59:00.000Z",
+      state: { step: 3 },
+    });
+    expect(JSON.stringify(body)).not.toContain("resumeTokenEncrypted");
+    expect(JSON.stringify(body)).not.toContain("resumeTokenHash");
+  });
+
   it("attaches a dispatchable LiveSession to the claimed Worker assignment", async () => {
     process.env.HUMANTHREAD_DESKTOP_SESSION_SECRET = "claim-route-ticket-secret";
     const { claimLinuxWorkerAssignmentWithPrisma } = await import("@/lib/orchestration/worker-commands");
@@ -273,7 +325,7 @@ describe("POST /api/worker-pools/claim", () => {
 
     expect(body.result.assignment.liveSession).toMatchObject({
       sessionId,
-      relayUrl: expect.stringContaining("ws://localhost:3000/live-session/execution"),
+      relayUrl: expect.stringContaining("wss://www.humanthread.cn/live-session/execution"),
       authorization: expect.stringMatching(/^lst1\./u),
     });
     expect(prisma.liveSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -315,13 +367,47 @@ describe("POST /api/worker-pools/claim", () => {
       sessionId,
       kind: "worker",
       executionPolicy: "direct",
-      relayUrl: expect.stringContaining("ws://localhost:3000/live-session/execution"),
+      relayUrl: expect.stringContaining("wss://www.humanthread.cn/live-session/execution"),
       authorization: expect.stringMatching(/^lst1\./u),
     });
     expect(prisma.liveSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: sessionId, status: "starting" }),
       data: expect.objectContaining({ status: "running" }),
     }));
+  });
+
+  it("closes the legacy direct runtime for gateway-bound projects and returns no model key", async () => {
+    process.env.HUMANTHREAD_DESKTOP_SESSION_SECRET = "claim-route-ticket-secret";
+    const { prisma, resolveWorkerModelSiteSecret } = await import("@humanthread/db");
+    vi.mocked(prisma.liveSession.findFirst).mockResolvedValueOnce({
+      id: "c".repeat(32),
+      kind: "worker",
+      targetType: "worker_pool",
+      targetDeviceId: null,
+      targetWorkerPoolId: "a".repeat(32),
+      projectId: "project_1",
+      taskId: null,
+      businessRunType: null,
+      businessRunId: null,
+      targetDisplayName: "ht-agnet",
+      executionPolicy: "direct",
+      status: "starting",
+      expiresAt: new Date(Date.now() + 600_000),
+    } as never);
+    vi.mocked(prisma.gatewayProjectBinding.findFirst).mockResolvedValueOnce({ id: "9".repeat(32) } as never);
+
+    const response = await POST(new Request("https://0.0.0.0:3000/api/worker-pools/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-worker-pool-session": "htwps_session" },
+      body: JSON.stringify({ poolId: "a".repeat(32), acceptAssignments: true }),
+    }));
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.errorCode).toBe("legacy_worker_path_migration_required");
+    expect(JSON.stringify(body)).not.toContain("worker-model-key");
+    expect(JSON.stringify(body)).not.toContain("apiKey");
+    expect(resolveWorkerModelSiteSecret).not.toHaveBeenCalled();
   });
 
   it("claims a direct Worker LiveSession for a company-scoped Pool", async () => {
@@ -414,7 +500,16 @@ describe("POST /api/worker-pools/claim", () => {
       poolId: "a".repeat(32), ownerType: "personal", ownerUserId: "user_owner", companyId: null, sessionId: "b".repeat(32),
       instanceId: "worker-1",
       runtime: "docker",
-      requestedConcurrency: 2, maxConcurrentRuns: 2, capabilities: { gpu: true },
+      resources: { cpu: 8, memoryMb: 16_384, gpu: 1, diskMb: 102_400 },
+      networkPolicies: [{
+        engine: "linux_netns",
+        network: "allowlisted",
+        targets: [{ host: "models.internal.example", port: 443, protocol: "https" }],
+      }],
+      assetKinds: ["image", "text"],
+      secretScopes: ["project"],
+      requestedConcurrency: 2, maxConcurrentRuns: 2,
+      capabilities: { gpu: true, assetKinds: ["text", "image"], secretScopes: ["project"] },
     }));
   });
 
@@ -732,6 +827,7 @@ describe("POST /api/worker-pools/claim queue isolation", () => {
       ownerUserId: null,
       companyId: "company_1",
     } as never);
+    vi.mocked(prisma.gatewayProjectBinding.findFirst).mockResolvedValue(null as never);
     vi.mocked(prisma.projectLoopBinding.findFirst).mockResolvedValue({
       workerStageConfigurations: {
         develop: { siteId: "f".repeat(32), model: "gpt-5.6-sol", reasoningEffort: "high" },

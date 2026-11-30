@@ -27,6 +27,7 @@ import { getTaskCollection, getTaskDetailView } from "../tasks/task-read-model";
 import { parseTaskQuery } from "../tasks/task-query";
 import { listTaskLabelDefinitions } from "../tasks/task-settings";
 import { listTaskAgentProfiles } from "../orchestration/agent-read-model";
+import { startTaskLoop, type TaskLoopExecutionTarget } from "../orchestration/loop-trigger-commands";
 
 const taskKeyGuide = {
   taskId: "tasks[].id",
@@ -63,6 +64,7 @@ type Dependencies = Partial<{
   listTaskLabelDefinitions: typeof listTaskLabelDefinitions;
   listTaskAgentProfiles: typeof listTaskAgentProfiles;
   assignTaskBranch: typeof assignTaskBranch;
+  startTaskLoop: typeof startTaskLoop;
 }>;
 
 type TaskMutationArguments = {
@@ -120,6 +122,7 @@ export type McpTaskToolRequest =
   | { tool: "manage_task_label"; actorUserId: string; arguments: { commandId: string; taskId: string; expectedVersion: number; action: "add" | "remove"; labelId: string } }
   | { tool: "submit_task_acceptance_evidence"; actorUserId: string; arguments: { commandId: string; taskId: string; expectedVersion: number; checkKey: string; status: TaskAcceptanceEvidenceStatus; summary: string; evidenceMarkdown?: string; startedAt?: Date; finishedAt?: Date } }
   | { tool: "dispatch_task_to_agent"; actorUserId: string; arguments: { commandId: string; taskId: string; expectedVersion: number; agentProfileId: string } }
+  | { tool: "start_task_loop"; actorUserId: string; arguments: { commandId: string; taskId: string; bindingId?: string; executionTarget: TaskLoopExecutionTarget; autoAdoptRecommendation?: boolean } }
   | { tool: "assign_task_branch"; actorUserId: string; arguments: { commandId: string; taskId: string; expectedVersion: number } };
 
 export async function dispatchMcpTaskTool(request: McpTaskToolRequest, overrides: Dependencies = {}) {
@@ -132,6 +135,7 @@ export async function dispatchMcpTaskTool(request: McpTaskToolRequest, overrides
     removeUserTaskReminder, addUserTaskLabel, removeUserTaskLabel,
     listTaskLabelDefinitions,
     listTaskAgentProfiles,
+    startTaskLoop,
     ...overrides,
   };
   const actor = { type: "user" as const, id: request.actorUserId };
@@ -403,6 +407,19 @@ export async function dispatchMcpTaskTool(request: McpTaskToolRequest, overrides
         ...(request.arguments.startedAt !== undefined ? { startedAt: request.arguments.startedAt } : {}),
         ...(request.arguments.finishedAt !== undefined ? { finishedAt: request.arguments.finishedAt } : {}),
       });
+      return { result };
+    }
+    case "start_task_loop": {
+      const result = await dependencies.startTaskLoop({
+        actorUserId: request.actorUserId,
+        taskId: request.arguments.taskId,
+        commandId: request.arguments.commandId,
+        ...(request.arguments.bindingId === undefined ? {} : { bindingId: request.arguments.bindingId }),
+      executionTarget: request.arguments.executionTarget,
+      ...(request.arguments.autoAdoptRecommendation === undefined
+        ? {}
+        : { autoAdoptRecommendation: request.arguments.autoAdoptRecommendation }),
+    });
       return { result };
     }
     case "dispatch_task_to_agent": {

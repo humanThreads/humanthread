@@ -5,15 +5,13 @@ export type WorkbenchButtonVariant = "primary" | "secondary" | "danger" | "ghost
 export type WorkbenchButtonSize = "normal" | "small";
 
 const BUTTON_BASE =
-  "inline-flex items-center justify-center gap-2 rounded-md border font-semibold shadow-[0_1px_0_rgba(31,35,40,0.04)] transition";
+  "dashboard-button inline-flex items-center justify-center gap-2 font-semibold transition";
 
 const BUTTON_VARIANTS: Record<WorkbenchButtonVariant, string> = {
-  primary: "border-[#1f883d] bg-[#1f883d] text-white hover:bg-[#1a7f37]",
-  secondary:
-    "border-[#d0d7de] bg-[#f6f8fa] text-[#24292f] hover:bg-[#f3f4f6]",
-  danger:
-    "border-[#d0d7de] bg-white text-[#cf222e] hover:border-[#a40e26] hover:bg-[#a40e26] hover:text-white",
-  ghost: "border-[#d0d7de] bg-white text-[#24292f] hover:bg-[#f6f8fa]",
+  primary: "dashboard-primary-button",
+  secondary: "dashboard-secondary-button",
+  danger: "dashboard-secondary-button dashboard-secondary-button--danger",
+  ghost: "dashboard-secondary-button dashboard-secondary-button--ghost",
 };
 
 const BUTTON_SIZES: Record<WorkbenchButtonSize, string> = {
@@ -40,6 +38,8 @@ export function getWorkbenchButtonClassName(
 
 export function WorkbenchButton({
   href,
+  target,
+  rel,
   variant = "secondary",
   size = "normal",
   className,
@@ -47,6 +47,9 @@ export function WorkbenchButton({
   ...props
 }: {
   href?: string;
+  /** Only meaningful with `href`: opens the linked view in a separate tab. */
+  target?: string;
+  rel?: string;
   variant?: WorkbenchButtonVariant;
   size?: WorkbenchButtonSize;
   className?: string | undefined;
@@ -56,7 +59,7 @@ export function WorkbenchButton({
 
   if (href) {
     return (
-      <Link href={href} className={classes}>
+      <Link href={href} className={classes} {...(target ? { target } : {})} {...(rel ? { rel } : {})}>
         {children}
       </Link>
     );
@@ -79,12 +82,12 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="mb-5 mt-4 flex flex-wrap items-start justify-between gap-4 border-b border-[#d0d7de] px-4 pb-4 sm:px-6 lg:px-8">
+    <header className="mb-5 mt-4 flex flex-wrap items-start justify-between gap-4 border-b border-[#dde4ee] px-4 pb-4 sm:px-6 lg:px-8">
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[#24292f]">
+        <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[#17233a]">
           {title}
         </h1>
-        <p className="mt-1 max-w-3xl text-sm leading-6 text-[#57606a]">
+        <p className="mt-1 max-w-3xl text-sm leading-6 text-[#5d6b83]">
           {subtitle}
         </p>
       </div>
@@ -96,28 +99,27 @@ export function PageHeader({
 export function Panel({
   title,
   action,
+  caption,
   children,
   className,
 }: {
   title: string;
   action?: ReactNode;
+  caption?: string;
   children?: ReactNode;
   className?: string | undefined;
 }) {
+  // Reviewed workbench panel: header (title + optional caption + action) and body.
   return (
-    <section
-      className={[
-        "overflow-hidden rounded-lg border border-[#d0d7de] bg-white",
-        className,
-      ]
-        .filter(Boolean)
-        .join(" ")}
-    >
-      <div className="flex items-center justify-between gap-3 border-b border-[#d8dee4] bg-[#f6f8fa] px-4 py-3">
-        <h2 className="text-sm font-semibold text-[#24292f]">{title}</h2>
+    <section className={["dashboard-view-panel", className].filter(Boolean).join(" ")}>
+      <header>
+        <div>
+          <h2>{title}</h2>
+          {caption ? <small>{caption}</small> : null}
+        </div>
         {action}
-      </div>
-      <div className="p-4">{children}</div>
+      </header>
+      {children}
     </section>
   );
 }
@@ -132,15 +134,11 @@ export function KpiCard({
   caption: string;
 }) {
   return (
-    <div className="rounded-lg border border-[#d0d7de] bg-white p-4">
-      <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#57606a]">
-        {label}
-      </div>
-      <div className="mt-2 text-3xl font-semibold tracking-[-0.03em] text-[#24292f]">
-        {value}
-      </div>
-      <div className="mt-2 text-xs leading-5 text-[#57606a]">{caption}</div>
-    </div>
+    <article className="dashboard-stat">
+      <span>{label}</span>
+      <strong>{value}</strong>
+      <small>{caption}</small>
+    </article>
   );
 }
 
@@ -154,10 +152,10 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-dashed border-[#d0d7de] bg-[#f6f8fa] p-5 text-sm text-[#57606a]">
-      <div className="font-semibold text-[#24292f]">{title}</div>
-      <p className="mt-1 leading-6">{description}</p>
-      {action ? <div className="mt-4">{action}</div> : null}
+    <div className="dashboard-empty">
+      <strong>{title}</strong>
+      <small>{description}</small>
+      {action}
     </div>
   );
 }
@@ -185,16 +183,16 @@ export function StatusPill({
   children?: ReactNode;
 }) {
   const tones = {
-    default: "border-[#d0d7de] bg-white text-[#24292f]",
-    success: "border-[#2da44e33] bg-[#dafbe1] text-[#116329]",
-    danger: "border-[#cf222e33] bg-[#ffebe9] text-[#cf222e]",
-    warning: "border-[#d4a72c33] bg-[#fff8c5] text-[#9a6700]",
-    blue: "border-[#0969da33] bg-[#ddf4ff] text-[#0a3069]",
+    default: "dashboard-status--neutral",
+    success: "dashboard-status--positive",
+    danger: "dashboard-status--red",
+    warning: "dashboard-status--amber",
+    blue: "dashboard-status--blue",
   };
 
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${tones[tone]}`}
+      className={`dashboard-status ${tones[tone]}`}
     >
       {children}
     </span>
@@ -213,15 +211,15 @@ export function SegmentedControl({
   activeKey: string;
 }) {
   return (
-    <div className="inline-flex overflow-hidden rounded-md border border-[#d0d7de] bg-white">
+    <div className="inline-flex overflow-hidden rounded-[8px] border border-[#ccd5e1] bg-white/60">
       {items.map((item) => (
         <Link
           key={item.key}
           href={item.href}
           className={
             item.key === activeKey
-              ? "border-r border-[#d0d7de] bg-[#0969da] px-3 py-1.5 text-xs font-semibold text-white last:border-r-0"
-              : "border-r border-[#d0d7de] px-3 py-1.5 text-xs font-semibold text-[#24292f] hover:bg-[#f6f8fa] last:border-r-0"
+              ? "border-r border-[#ccd5e1] bg-[#0969da] px-3 py-1.5 text-xs font-semibold text-white last:border-r-0"
+              : "border-r border-[#ccd5e1] px-3 py-1.5 text-xs font-semibold text-[#17233a] hover:bg-[#f2f5fa] last:border-r-0"
           }
         >
           {item.label}

@@ -60,6 +60,15 @@ function validateOutputSchema(content: string, subloopId: string): Record<string
   }
 }
 
+/** Validate Stage output using the same Draft 2020-12 engine as the package Doctor. */
+export function validateStageOutput(input: { schema: Record<string, unknown>; value: unknown }): boolean {
+  try {
+    return new Ajv2020({ allErrors: true, strict: true }).compile(input.schema)(input.value) === true;
+  } catch {
+    return false;
+  }
+}
+
 type V2SubloopEntry = MaterializedEntry & { parentLoopId: string };
 
 export async function readProjectLoopStageContract(input: {

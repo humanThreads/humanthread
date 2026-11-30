@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: humanthread-orchestration-worker
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: orchestration-worker
@@ -21,7 +21,7 @@ spec:
         component: orchestration-worker
     spec:
       imagePullSecrets:
-        - name: registry-credentials
+        - name: harbor-registry
       containers:
         - name: orchestration-worker
           image: __IMAGE__
@@ -50,6 +50,11 @@ spec:
                 secretKeyRef:
                   name: humanthread-secrets
                   key: HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY
+            - name: HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: humanthread-secrets
+                  key: HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY
             - name: HUMANTHREAD_PRIVATE_GIT_HOST_ALLOWLIST
               valueFrom:
                 secretKeyRef:

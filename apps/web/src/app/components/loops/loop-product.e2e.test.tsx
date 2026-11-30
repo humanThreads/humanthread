@@ -159,7 +159,7 @@ function productModel(
       workspaceBindings: [{
         id: "workspace_1",
         deviceId: "device_1",
-        deviceName: "Alice MacBook",
+        deviceName: "Caoty MacBook",
         status: "ready",
         configurationVersion: 2,
       }],

@@ -1,6 +1,7 @@
+import { acquireWorkerTaskLock, type WorkerTaskLock } from "./worker-task-lock";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { access, chmod, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { access, chmod, mkdir, rename, rm, writeFile, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
@@ -21,6 +22,10 @@ function validateRepositoryUrl(value: string): void {
     let parsed: URL;
     try { parsed = new URL(value); } catch { throw worktreeError("configuration_required", "Worker repository URL is invalid"); }
     if (parsed.username || parsed.password) throw worktreeError("configuration_required", "Worker repository URL must not embed credentials");
+    return;
+  }
+  if (/^file:\/\//u.test(value)) {
+    try { new URL(value); } catch { throw worktreeError("configuration_required", "Worker repository URL is invalid"); }
     return;
   }
   if (/^ssh:\/\//u.test(value)) {
@@ -53,8 +58,16 @@ esac
 export type WorkerWorktreePreparation = {
   cwd: string;
   gitEnvironment?: Record<string, string>;
+  syncGit?: (input: { branch: string }) => Promise<WorkerGitSyncResult>;
   inspectDelivery?: () => Promise<WorkerDeliveryEvidence>;
   cleanup?: () => Promise<void>;
+  renewLock?: () => Promise<void>;
+};
+
+export type WorkerGitSyncResult = {
+  branch: string;
+  sourceCommit: string;
+  headCommit: string;
 };
 
 /**
@@ -111,8 +124,206 @@ const WORKTREE_STATUS_ARGUMENTS = (worktree: string): string[] => [
   ":(exclude).humanthread.lock",
 ];
 
-function taskWorktreeKey(repositoryUrl: string, branch: string): string {
-  return createHash("sha256").update(repositoryUrl).update("\u0000").update(branch).digest("hex");
+function taskWorktreeKey(repositoryUrl: string, branch: string, workspaceKey?: string): string {
+  const hash = createHash("sha256").update(repositoryUrl).update("\u0000").update(branch);
+  if (workspaceKey !== undefined) hash.update("\u0000").update(workspaceKey);
+  return hash.digest("hex");
+}
+
+function automaticGitIdentityEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
+  if (environment.GIT_AUTHOR_NAME?.trim() && environment.GIT_AUTHOR_EMAIL?.trim()) return {};
+  return {
+    GIT_AUTHOR_NAME: "HumanThread Worker",
+    GIT_AUTHOR_EMAIL: "worker@humanthread.local",
+    GIT_COMMITTER_NAME: "HumanThread Worker",
+    GIT_COMMITTER_EMAIL: "worker@humanthread.local",
+  };
+}
+
+function gitSyncEnvironment(
+  environment: NodeJS.ProcessEnv,
+  gitEnvironment: Record<string, string>,
+): NodeJS.ProcessEnv {
+  return { ...baseGitEnvironment(environment), ...gitEnvironment };
+}
+
+/**
+ * Refresh the platform rule branch and apply its current rule files into the
+ * task checkout. Rule files are read from the fetched source tree rather than
+ * a single commit diff so checkout lag and multi-commit updates both converge.
+ * A conflict is rolled back, leaving the pre-sync workspace intact.
+ */
+export async function syncWorkerGit(input: {
+  worktree: string;
+  cache: string;
+  remoteUrl?: string;
+  branch: string;
+  environment: NodeJS.ProcessEnv;
+  gitEnvironment?: Record<string, string>;
+  executeGit?: (arguments_: string[], env?: NodeJS.ProcessEnv) => Promise<void>;
+  captureGit?: (arguments_: string[], env?: NodeJS.ProcessEnv) => Promise<string>;
+  readGitFile?: (arguments_: string[], env?: NodeJS.ProcessEnv) => Promise<string>;
+  sleep?: (milliseconds: number) => Promise<void>;
+}): Promise<WorkerGitSyncResult> {
+  if (!isValidWorkerBranchName(input.branch)) {
+    throw worktreeError("configuration_required", "Worker Git sync branch is invalid");
+  }
+  const environment = gitSyncEnvironment(input.environment, input.gitEnvironment ?? {});
+  const identityEnvironment = automaticGitIdentityEnvironment(environment);
+  const execute = async (arguments_: string[], env: NodeJS.ProcessEnv = environment): Promise<void> => {
+    const commandEnvironment = { ...env, ...identityEnvironment };
+    if (input.executeGit) {
+      await input.executeGit(arguments_, commandEnvironment);
+      return;
+    }
+    await execFileAsync("git", arguments_, {
+      env: commandEnvironment,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+  };
+  const capture = async (arguments_: string[], env: NodeJS.ProcessEnv = environment): Promise<string> => {
+    const commandEnvironment = { ...env, ...identityEnvironment };
+    if (input.captureGit) return input.captureGit(arguments_, commandEnvironment);
+    const { stdout } = await execFileAsync("git", arguments_, {
+      env: commandEnvironment,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return arguments_.includes("-z") ? stdout : stdout.trim();
+  };
+  const readGitFile = async (arguments_: string[], env: NodeJS.ProcessEnv = environment): Promise<string> => {
+    const commandEnvironment = { ...env, ...identityEnvironment };
+    if (input.readGitFile) return input.readGitFile(arguments_, commandEnvironment);
+    return (await execFileAsync("git", arguments_, {
+      env: commandEnvironment,
+      maxBuffer: 4 * 1024 * 1024,
+    })).stdout;
+  };
+  const remoteUrl = input.remoteUrl;
+  if (remoteUrl) {
+    await execute(["-C", input.cache, "remote", "set-url", "origin", remoteUrl]).catch(async () => {
+      await execute(["-C", input.cache, "remote", "add", "origin", remoteUrl]);
+    });
+  }
+  const sleep = input.sleep ?? ((milliseconds: number) => new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, milliseconds);
+    timer.unref?.();
+  }));
+  const maxFetchAttempts = 3;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await execute([
+        "-C", input.cache,
+        "fetch", "--prune", "--no-tags", "--refmap=", "origin",
+        `+refs/heads/${input.branch}:refs/remotes/origin/${input.branch}`,
+      ], environment);
+      break;
+    } catch (error) {
+      if (attempt >= maxFetchAttempts || !isTransientGitTransportError(error)) throw error;
+      await sleep(500 * 2 ** (attempt - 1));
+    }
+  }
+  const sourceCommit = await capture([
+    "-C", input.cache,
+    "rev-parse", `refs/remotes/origin/${input.branch}`,
+  ]);
+  if (!/^[a-f0-9]{40,64}$/u.test(sourceCommit)) {
+    throw worktreeError("git_sync_source_missing", "Worker Git sync source branch is unavailable");
+  }
+  const before = await capture(["-C", input.worktree, "rev-parse", "HEAD"]);
+  // A stale task checkout must advance with the entire source commit. Copying
+  // only its rules would manufacture divergence and leave the rules referring
+  // to tools that are still missing from the old checkout.
+  const canFastForward = before !== sourceCommit && await execute([
+    "-C", input.worktree, "merge-base", "--is-ancestor", before, sourceCommit,
+  ]).then(() => true).catch(() => false);
+  if (canFastForward) {
+    try {
+      await execute(["-C", input.worktree, "merge", "--ff-only", sourceCommit]);
+    } catch (error) {
+      throw Object.assign(worktreeError(
+        "git_sync_conflict",
+        "Worker Git sync cannot fast-forward the source without overwriting local changes",
+      ), { cause: error });
+    }
+  }
+  if (before !== sourceCommit && !canFastForward) {
+    const sourceRules = filterRuleTree(await capture([
+      "-C", input.cache, "ls-tree", "-r", "-z", "--full-tree", "--name-only", sourceCommit,
+    ]));
+    const currentRules = filterRuleTree(await capture([
+      "-C", input.worktree, "ls-tree", "-r", "-z", "--full-tree", "--name-only", before,
+    ]));
+    if (sourceRules === "") {
+      throw worktreeError("git_sync_source_missing", "Worker Git sync source has no platform rule files");
+    }
+    const sourcePaths = parseGitTreePaths(sourceRules);
+    const currentPaths = parseGitTreePaths(currentRules);
+    const paths = [...new Set([...sourcePaths, ...currentPaths])];
+    const dirtyRules = await capture([
+      "-C", input.worktree,
+      "status", "--porcelain", "--",
+      ...paths,
+    ]);
+    if (dirtyRules !== "") {
+      throw worktreeError("git_sync_conflict", "Worker Git sync cannot replace uncommitted platform rule changes");
+    }
+    try {
+      // Git restores blobs and index modes without decoding binary resources
+      // or dropping executable bits. Absent source paths are removed as well.
+      await execute([
+        "-C", input.worktree, "restore", "--source", sourceCommit,
+        "--staged", "--worktree", "--", ...paths,
+      ]);
+      const stagedPaths = await capture([
+        "-C", input.worktree, "diff", "--cached", "--name-only", "--", ...paths,
+      ]);
+      if (stagedPaths !== "") {
+        await execute([
+          "-C", input.worktree,
+          "commit", "--no-verify", "--only", "-m",
+          `chore(worker): sync platform rules from ${input.branch}`, "--", ...paths,
+        ]);
+      }
+    } catch (error) {
+      await execute([
+        "-C", input.worktree, "restore", "--source", before,
+        "--staged", "--worktree", "--", ...paths,
+      ]).catch(() => undefined);
+      const failure = worktreeError(
+        "git_sync_conflict",
+        "Worker Git sync could not merge the current platform rules without a conflict",
+      );
+      Object.assign(failure, { cause: error });
+      throw failure;
+    }
+  }
+  const sourceRules = filterRuleTree(await capture([
+    "-C", input.cache, "ls-tree", "-r", "-z", "--full-tree", sourceCommit,
+  ]));
+  const headRules = filterRuleTree(await capture([
+    "-C", input.worktree, "ls-tree", "-r", "-z", "--full-tree", "HEAD",
+  ]));
+  if (sourceRules !== headRules) {
+    throw worktreeError("git_sync_not_applied", "Worker Git sync did not apply the current platform rules");
+  }
+  const headCommit = await capture(["-C", input.worktree, "rev-parse", "HEAD"]);
+  return { branch: input.branch, sourceCommit, headCommit };
+}
+
+function filterRuleTree(output: string): string {
+  return output.split("\0").filter((line) => {
+    const path = line.replace(/^\d{6} (?:blob|tree|commit) [a-f0-9]+\t/u, "");
+    return /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/u.test(path)
+      || path === "humanthread.yaml"
+      || path === ".humanthread/CONFIGURATION.md"
+      || path.startsWith(".humanthread/loops/")
+      || path.startsWith(".humanthread/structure/")
+      || path.startsWith(".agents/skills/");
+  }).join("\0");
+}
+
+function parseGitTreePaths(output: string): string[] {
+  return output.split("\0").filter(Boolean);
 }
 
 function baseGitEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
@@ -192,7 +403,7 @@ export function createWorkerWorktreeManager(dependencies: {
   stateDirectory: string;
   runtime?: "docker" | "kubernetes";
   taskRoot?: string;
-  acquireTaskLock?: (lockPath: string, owner: string) => Promise<() => Promise<void>>;
+  acquireTaskLock?: (lockPath: string, owner: string) => Promise<WorkerTaskLock>;
   exists?: (path: string) => Promise<boolean>;
   mkdir?: (path: string) => Promise<void>;
   runGit?: (arguments_: string[], options?: { env: NodeJS.ProcessEnv }) => Promise<void>;
@@ -200,6 +411,7 @@ export function createWorkerWorktreeManager(dependencies: {
   readPrivateFile?: (path: string) => Promise<string>;
   removePath?: (path: string) => Promise<void>;
     captureGit?: (arguments_: string[], env: NodeJS.ProcessEnv) => Promise<string>;
+    readGitFile?: (arguments_: string[], env: NodeJS.ProcessEnv) => Promise<string>;
     environment?: NodeJS.ProcessEnv;
     /** Injectable delay so retry tests do not wait on the real backoff. */
     sleep?: (milliseconds: number) => Promise<void>;
@@ -223,32 +435,7 @@ export function createWorkerWorktreeManager(dependencies: {
   const removePath = dependencies.removePath ?? ((path: string) => rm(path, { recursive: true, force: true }));
   const environment = dependencies.environment ?? process.env;
   const runtime = dependencies.runtime ?? "docker";
-  const acquireTaskLock = dependencies.acquireTaskLock ?? (async (lockPath: string, owner: string) => {
-    const lockLeaseMs = 2 * 60 * 1_000;
-    try {
-      await mkdir(lockPath, { recursive: false, mode: 0o700 });
-      await writePrivateFile(join(lockPath, "owner.json"), JSON.stringify({ owner, expiresAt: Date.now() + lockLeaseMs }));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-        try {
-          const persisted = JSON.parse(await readFile(join(lockPath, "owner.json"), "utf8")) as { expiresAt?: unknown };
-          if (typeof persisted.expiresAt === "number" && persisted.expiresAt <= Date.now()) {
-            await removePath(lockPath);
-            await mkdir(lockPath, { recursive: false, mode: 0o700 });
-            await writePrivateFile(join(lockPath, "owner.json"), JSON.stringify({ owner, expiresAt: Date.now() + lockLeaseMs }));
-          } else {
-            throw worktreeError("task_workspace_locked", "Kubernetes task workspace is held by another active Worker");
-          }
-        } catch (recoveryError) {
-          if (recoveryError && typeof recoveryError === "object" && Reflect.get(recoveryError, "code") === "task_workspace_locked") throw recoveryError;
-          throw worktreeError("task_workspace_locked", "Kubernetes task workspace is held by another active Worker");
-        }
-      } else {
-        throw error;
-      }
-    }
-    return async () => { await removePath(lockPath).catch(() => undefined); };
-  });
+  const acquireTaskLock = dependencies.acquireTaskLock ?? acquireWorkerTaskLock;
 
   const captureGitDefault = async (arguments_: string[], env: NodeJS.ProcessEnv): Promise<string> => {
     const result = await execFileAsync("git", arguments_, {
@@ -258,6 +445,13 @@ export function createWorkerWorktreeManager(dependencies: {
     return result.stdout.trim();
   };
   const captureGit = dependencies.captureGit ?? captureGitDefault;
+  const readGitFileDefault = async (arguments_: string[], env: NodeJS.ProcessEnv): Promise<string> => (
+    await execFileAsync("git", arguments_, {
+      env,
+      maxBuffer: 4 * 1024 * 1024,
+    })
+  ).stdout;
+  const readGitFile = dependencies.readGitFile ?? readGitFileDefault;
   const sleep = dependencies.sleep ?? ((milliseconds: number) => new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, milliseconds);
     timer.unref?.();
@@ -266,16 +460,26 @@ export function createWorkerWorktreeManager(dependencies: {
   return {
     async prepare(input: {
       agentRunId: string;
-      repository: WorkerExecutionSnapshot["repository"];
+      repository: NonNullable<WorkerExecutionSnapshot["repository"]>;
       workspaceKey?: string;
+      assertActive?: () => void;
+      onLockAcquired?: (renew: (() => Promise<void>) | undefined) => void;
+      taskGit?: { taskId: string; shortId: string; baseBranch: string };
       environment?: NodeJS.ProcessEnv;
       reportPhase?: (event: WorkerWorktreePhaseEvent) => void | Promise<void>;
     }): Promise<WorkerWorktreePreparation> {
+      input.assertActive?.();
       if (!/^[A-Za-z0-9:_-]{1,128}$/u.test(input.agentRunId)) {
         throw worktreeError("configuration_required", "Worker assignment ID is invalid");
       }
       validateRepositoryUrl(input.repository.url);
       validateBranch(input.repository.branch, input.repository.branchPolicy.allowedBranches);
+      if (input.taskGit && (
+        !input.taskGit.taskId.trim()
+        || !/^[A-Z][A-Z0-9]{1,31}\d+$/u.test(input.taskGit.shortId)
+        || input.taskGit.baseBranch !== "main"
+        || input.repository.branch !== `task/${input.taskGit.shortId}`
+      )) throw worktreeError("task_git_identity_invalid", "Worker task Git identity is invalid or inconsistent");
       const cacheId = createHash("sha256").update(input.repository.url).digest("hex");
       const repositoriesDirectory = join(dependencies.stateDirectory, "repositories");
       const worktreesDirectory = runtime === "kubernetes"
@@ -284,16 +488,50 @@ export function createWorkerWorktreeManager(dependencies: {
       // A task's task branch is stable across attempts. Binding this directory
       // to a transient AgentRun made a cancelled attempt block the retry with a
       // second checkout of the same branch.
-      const taskKey = taskWorktreeKey(input.repository.url, input.repository.branch);
+      const taskKey = taskWorktreeKey(input.repository.url, input.repository.branch, input.workspaceKey);
       const worktreeName = `task-${taskKey}`;
       const metadataPath = join(worktreesDirectory, `${worktreeName}.metadata.json`);
       const askpassPath = join(dependencies.stateDirectory, "git-askpass.sh");
       const cache = join(repositoriesDirectory, `${cacheId}.git`);
       const worktree = join(worktreesDirectory, worktreeName);
-      const lockPath = join(worktree, ".humanthread.lock");
+      const lockPath = join(worktreesDirectory, `task-${taskWorktreeKey(input.repository.url, input.repository.branch)}.humanthread.lock`);
       const legacyWorktree = join(worktreesDirectory, input.agentRunId);
       const legacyMetadataPath = join(worktreesDirectory, `${input.agentRunId}.metadata.json`);
       await Promise.all([makeDirectory(repositoriesDirectory), makeDirectory(worktreesDirectory)]);
+      let heldTaskLock: WorkerTaskLock | null = null;
+      if (runtime === "kubernetes") {
+        for (let attempt = 0; ; attempt += 1) {
+          input.assertActive?.();
+          try { heldTaskLock = await acquireTaskLock(lockPath, input.agentRunId); break; }
+          catch (error) {
+            if (!error || typeof error !== "object" || Reflect.get(error, "code") !== "task_workspace_locked" || attempt >= 90) throw error;
+            await sleep(1_000);
+          }
+        }
+      }
+      try {
+      input.onLockAcquired?.(heldTaskLock?.renew);
+      input.assertActive?.();
+      // Keep ownership until each in-flight filesystem/Git operation settles.
+      const fenced = <A extends unknown[], R>(operation: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+        input.assertActive?.();
+        const value = await operation(...args);
+        input.assertActive?.();
+        return value;
+      };
+      const captureGit = fenced(dependencies.captureGit ?? captureGitDefault);
+      const readGitFile = fenced(dependencies.readGitFile ?? readGitFileDefault);
+      const removePath = fenced(dependencies.removePath ?? ((path: string) => rm(path, { recursive: true, force: true })));
+      if (runtime === "kubernetes") {
+        const legacyLock = join(worktree, ".humanthread.lock/owner.json");
+        for (let attempt = 0; await exists(legacyLock); attempt += 1) {
+          input.assertActive?.();
+          const previous = JSON.parse(await readPrivateFile(legacyLock)) as { expiresAt?: number };
+          if (typeof previous.expiresAt === "number" && previous.expiresAt <= Date.now()) break;
+          if (attempt >= 90) throw worktreeError("task_workspace_locked", "Legacy task workspace is still occupied");
+          await sleep(1_000);
+        }
+      }
       const executionEnvironment = { ...environment, ...(input.environment ?? {}) };
       const gitIdentity = gitCommitIdentityEnvironment(executionEnvironment);
       const gitCredentials = gitCredentialEnvironment(executionEnvironment, askpassPath);
@@ -306,9 +544,10 @@ export function createWorkerWorktreeManager(dependencies: {
         ...gitTransport,
       };
       if (gitCredentials) await writePrivateFile(askpassPath, GIT_ASKPASS_SCRIPT);
-      const executeGit = (arguments_: string[]) => gitEnvironment
-        ? runGit(arguments_, { env: gitEnvironment })
-        : runGit(arguments_);
+      const executeGit = fenced((arguments_: string[], env: NodeJS.ProcessEnv = gitEnvironment) => runGit(arguments_, { env }));
+      // NFS can map newly created directories to a different owner. Trust only
+      // this validated, deterministic path before any reuse or ancestry query.
+      await executeGit(["config", "--global", "--add", "safe.directory", worktree]);
       const reportPhase = async (event: WorkerWorktreePhaseEvent): Promise<void> => {
         try {
           await input.reportPhase?.(event);
@@ -335,7 +574,20 @@ export function createWorkerWorktreeManager(dependencies: {
         ).catch(() => "");
         if (localWork !== "") {
           const preserved = `${worktree}-preserved-${Date.now()}`;
-          await executeGit(["--git-dir", cache, "worktree", "move", worktree, preserved]).catch(() => undefined);
+          try {
+            await executeGit(["--git-dir", cache, "worktree", "move", worktree, preserved]);
+          } catch (error) {
+            const registered = await captureGit(
+              ["--git-dir", cache, "worktree", "list", "--porcelain"],
+              { ...environment, ...gitEnvironment },
+            );
+            if (registered.split("\n").includes(`worktree ${worktree}`)) throw error;
+            // A persistent task volume can retain the checkout while the bare
+            // cache loses its administrative record. Git cannot move an
+            // unregistered worktree, but a filesystem rename safely frees the
+            // canonical path while preserving every planning artifact.
+            await rename(worktree, preserved);
+          }
           await removePath(metadataPath).catch(() => undefined);
           return;
         }
@@ -348,8 +600,8 @@ export function createWorkerWorktreeManager(dependencies: {
         await removePath(legacyWorktree).catch(() => undefined);
         await removePath(legacyMetadataPath).catch(() => undefined);
       };
-      const fetchTaskBranch = async (): Promise<string> => {
-        let fetchedRef = `origin/${input.repository.branch}`;
+      const fetchTaskBranch = async (branch = input.repository.branch): Promise<string> => {
+        let fetchedRef = `origin/${branch}`;
         // GitHub intermittently resets TLS mid-fetch. Without a retry a single
         // transient reset fails the whole assignment, which is exactly the
         // `GnuTLS recv error (-110)` failure operators saw. Retry only
@@ -363,7 +615,7 @@ export function createWorkerWorktreeManager(dependencies: {
               await executeGit([
                 "-C", cache,
                 "fetch", "--prune", "--no-tags", "--refmap=", "origin",
-                `+refs/heads/${input.repository.branch}:refs/remotes/origin/${input.repository.branch}`,
+                `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
               ]);
               break;
             } catch (error) {
@@ -380,7 +632,7 @@ export function createWorkerWorktreeManager(dependencies: {
               : "git_fetch_failed",
           });
           const errorText = error instanceof Error ? error.message : String(error);
-          if (/couldn't find remote ref|remote ref does not exist|no such remote ref/u.test(errorText)) {
+          if (!input.taskGit && /couldn't find remote ref|remote ref does not exist|no such remote ref/u.test(errorText)) {
             await executeGit(["-C", cache, "fetch", "--prune", "--no-tags", "--refmap=", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
             for (const candidate of ["main", "master"]) {
               const ref = `refs/remotes/origin/${candidate}`;
@@ -401,6 +653,20 @@ export function createWorkerWorktreeManager(dependencies: {
           // migration and legacy-path cleanup happen in the explicit
           // registration reconciliation below.
           throw error;
+        }
+        if (input.taskGit && branch === "main") {
+          const env = { ...environment, ...gitEnvironment };
+          const localMain = await captureGit(["--git-dir", cache, "rev-parse", "refs/heads/main"], env).catch(() => "");
+          const remoteMain = await captureGit(["--git-dir", cache, "rev-parse", "refs/remotes/origin/main"], env);
+          if (localMain !== remoteMain) {
+            const registrations = await captureGit(["--git-dir", cache, "worktree", "list", "--porcelain"], env);
+            if (registrations.split("\n").includes("branch refs/heads/main")) {
+              throw worktreeError("task_git_main_checked_out", "Cached main needs updating but is checked out in another worktree");
+            }
+            await executeGit(["-C", cache, "fetch", "--no-tags", "--refmap=", "origin", "refs/heads/main:refs/heads/main"]);
+            const synchronized = await captureGit(["--git-dir", cache, "rev-parse", "refs/heads/main"], env);
+            if (synchronized !== remoteMain) throw worktreeError("task_git_main_mismatch", "Cached main does not match the fetched origin/main");
+          }
         }
         await reportPhase({ phase: "git.fetch", status: "succeeded" });
         return fetchedRef;
@@ -432,7 +698,7 @@ export function createWorkerWorktreeManager(dependencies: {
         // Refresh the exact tracking ref before inspecting reuse metadata. A
         // fetch failure is an infrastructure error, not evidence that this
         // task worktree is disposable; let it propagate without cleanup.
-        await fetchTaskBranch();
+        await fetchTaskBranch(input.taskGit?.baseBranch ?? input.repository.branch);
         let reusable = false;
         let reusableMetadata: Partial<WorktreeMetadata> | null = null;
         let workspaceStatus = "";
@@ -450,20 +716,24 @@ export function createWorkerWorktreeManager(dependencies: {
             : await captureGit(["-C", worktree, "merge-base", "--is-ancestor", parsed.baseCommit, "HEAD"], { ...environment, ...gitEnvironment })
               .then(() => true)
               .catch(() => false);
+          const attachedBranch = input.taskGit
+            ? await captureGit(["-C", worktree, "branch", "--show-current"], { ...environment, ...gitEnvironment })
+            : null;
+          const sameTaskRun = input.taskGit !== undefined && input.workspaceKey !== undefined
+            && parsed.workspaceKey === input.workspaceKey && attachedBranch === input.repository.branch;
           reusable = parsed.version === 1
             && parsed.cache === cache
             && parsed.repositoryUrl === input.repository.url
             && parsed.branch === input.repository.branch
             && parsed.identity === identity
-            // Metadata written before workspace identity existed cannot prove
-            // ownership. Adopt it once and persist the key below, so an
-            // already-running task keeps its checkout while every later task
-            // is still required to match exactly.
-            && (parsed.workspaceKey === input.workspaceKey || parsed.workspaceKey === undefined)
+            // An unowned legacy checkout cannot prove which task produced its
+            // local files. Rebuild it once instead of adopting another Run's work.
+            && parsed.workspaceKey === input.workspaceKey
             && (typeof parsed.baseCommit === "string" || parsed.baseCommit === null)
-            && Boolean(remoteHead)
-            && parsed.baseCommit === remoteHead
             && baseIsAncestor
+            && (sameTaskRun || (Boolean(remoteHead) && (parsed.baseCommit === remoteHead || (input.workspaceKey !== undefined
+              && await captureGit(["-C", worktree, "merge-base", "--is-ancestor", remoteHead, "HEAD"], { ...environment, ...gitEnvironment })
+                .then(() => true).catch(() => false)))))
             && registered.includes(`worktree ${worktree}`);
           // Uncommitted files are expected here: a stage may legitimately
           // leave drafts, reports or planning files for the next stage while
@@ -475,25 +745,30 @@ export function createWorkerWorktreeManager(dependencies: {
           reusable = false;
         }
         if (reusable) {
-          if (reusableMetadata?.workspaceKey === undefined && input.workspaceKey !== undefined) {
-            await writePrivateFile(metadataPath, JSON.stringify({
-              ...reusableMetadata,
-              workspaceKey: input.workspaceKey,
-            })).catch(() => undefined);
-          }
           await reportPhase({
             phase: "worktree.prepare",
             status: "succeeded",
             action: "reuse",
             code: workspaceStatus === "" ? null : "workspace_dirty",
           });
-          const releaseTaskLock = runtime === "kubernetes" ? await acquireTaskLock(lockPath, input.agentRunId) : null;
+          const releaseTaskLock = heldTaskLock;
           await executeGit(["config", "--global", "--add", "safe.directory", worktree]);
           await reportPhase({ phase: "checkout.verify", status: "succeeded" });
           return {
             cwd: worktree,
-            ...(releaseTaskLock ? { cleanup: releaseTaskLock } : {}),
+            ...(releaseTaskLock ? { cleanup: releaseTaskLock, renewLock: releaseTaskLock.renew } : {}),
             ...(gitEnvironment ? { gitEnvironment } : {}),
+            syncGit: async ({ branch }) => syncWorkerGit({
+              worktree,
+              cache,
+              remoteUrl: input.repository.url,
+              branch,
+              environment: executionEnvironment,
+              gitEnvironment,
+              executeGit: (arguments_, env) => env ? executeGit(arguments_, env) : executeGit(arguments_),
+              captureGit: (arguments_, env) => captureGit(arguments_, env ?? { ...environment, ...gitEnvironment }),
+              readGitFile: (arguments_, env) => readGitFile(arguments_, env ?? { ...environment, ...gitEnvironment }),
+            }),
             inspectDelivery: async () => {
               const runtimeEnvironment = { ...environment, ...gitEnvironment };
               await executeGit([
@@ -535,18 +810,86 @@ export function createWorkerWorktreeManager(dependencies: {
       // into refs/heads/<branch> is rejected while any of those worktrees is
       // checked out, so update only the remote-tracking ref and create each
       // assignment worktree from that immutable fetch result.
-      const fetchedRef = await fetchTaskBranch();
+      const fetchedRef = input.taskGit
+        ? await fetchTaskBranch(input.taskGit.baseBranch)
+        : await fetchTaskBranch();
       await reportPhase({ phase: "worktree.prepare", status: "running", action: "create" });
-      const baseCommit = await Promise.resolve(captureGit([
+      let baseCommit = await Promise.resolve(captureGit([
         "--git-dir", cache,
         "rev-parse", fetchedRef.replace(/^origin\//u, "refs/remotes/origin/"),
       ], { ...environment, ...gitEnvironment })).then((value) => value ?? "").catch(() => "");
-      // Do not attach a local branch here. A persistent cache can still have
-      // the task branch attached in an older worktree; Git then creates an
-      // unrelated local branch and may inherit origin/main as its upstream.
-      // The assignment is pinned to the remote task-branch commit and delivery
-      // always pushes the resulting detached HEAD back to that branch.
-      await executeGit(["--git-dir", cache, "worktree", "add", "--force", "--detach", worktree, fetchedRef]);
+      // Task assignments stay attached to their canonical branch. Legacy
+      // assignments retain the detached checkout compatibility path.
+      if (input.taskGit) {
+        let remoteTaskCommit = "";
+        try {
+          await executeGit(["-C", cache, "fetch", "--no-tags", "--refmap=", "origin", `+refs/heads/${input.repository.branch}:refs/remotes/origin/${input.repository.branch}`]);
+          remoteTaskCommit = await captureGit(["--git-dir", cache, "rev-parse", `refs/remotes/origin/${input.repository.branch}`], { ...environment, ...gitEnvironment });
+        } catch (error) {
+          if (!/couldn't find remote ref|remote ref does not exist|no such remote ref/u.test(error instanceof Error ? error.message : String(error))) throw error;
+        }
+        const localRef = `refs/heads/${input.repository.branch}`;
+        const local = await captureGit(["--git-dir", cache, "rev-parse", "--verify", localRef], { ...environment, ...gitEnvironment }).catch(() => "");
+        if (local) {
+          const registered = await captureGit(["--git-dir", cache, "worktree", "list", "--porcelain"], { ...environment, ...gitEnvironment });
+          for (const entry of registered.split("\n\n")) {
+            if (!entry.split("\n").includes(`branch ${localRef}`)) continue;
+            const previous = entry.split("\n").find((line) => line.startsWith("worktree "))?.slice(9);
+            if (!previous || previous === worktree) continue;
+            const previousSidecar = `${previous}.humanthread.lock/owner.json`;
+            if (await exists(previousSidecar)) {
+              const lock = JSON.parse(await readPrivateFile(previousSidecar)) as { expiresAt?: number };
+              if (typeof lock.expiresAt !== "number" || lock.expiresAt > Date.now()) throw worktreeError("task_workspace_locked", "The task branch is held by an active Run");
+            }
+            if (await exists(join(previous, ".humanthread.lock"))) {
+              let active = true;
+              try {
+                const lock = JSON.parse(await readPrivateFile(join(previous, ".humanthread.lock/owner.json"))) as { expiresAt?: number };
+                active = typeof lock.expiresAt !== "number" || lock.expiresAt > Date.now();
+              } catch { /* An unreadable lock is still occupied. */ }
+              if (active) throw worktreeError("task_workspace_locked", "The task branch is held by an active Run");
+            }
+            // Detaching preserves the previous commit and dirty files in place.
+            // Only the canonical branch moves to the new Run's clean checkout.
+            // A retained NFS checkout can have a different owner; a quarantine
+            // rename also invalidates its original exact-path trust entry.
+            await executeGit(["config", "--global", "--add", "safe.directory", previous]);
+            await executeGit(["-C", previous, "checkout", "--detach"]);
+          }
+          // Never reset a previous Run's commits or move a branch underneath
+          // another attached worktree. Git rejects an occupied branch here.
+          await executeGit(["--git-dir", cache, "worktree", "add", worktree, input.repository.branch]);
+          baseCommit = local;
+          if (remoteTaskCommit && remoteTaskCommit !== local) {
+            const isAncestor = (ancestor: string, descendant: string) => captureGit(
+              ["-C", worktree, "merge-base", "--is-ancestor", ancestor, descendant],
+              { ...environment, ...gitEnvironment },
+            ).then(() => true).catch((error: unknown) => {
+              // Exit 1 means "not an ancestor". Ownership, IO and repository
+              // errors must retain their cause instead of becoming divergence.
+              if (error && typeof error === "object" && Reflect.get(error, "code") === 1) return false;
+              throw error;
+            });
+            if (!await isAncestor(remoteTaskCommit, "HEAD")) {
+              if (!await isAncestor("HEAD", remoteTaskCommit)) {
+                throw worktreeError("task_git_branch_diverged", "Local and remote task commits cannot be safely fast-forwarded");
+              }
+              await executeGit(["-C", worktree, "merge", "--ff-only", remoteTaskCommit]);
+              baseCommit = remoteTaskCommit;
+            }
+          }
+        } else {
+          await executeGit([
+            "--git-dir", cache, "worktree", "add", "--no-track",
+            "-b", input.repository.branch, worktree, remoteTaskCommit || fetchedRef,
+          ]);
+          if (remoteTaskCommit) baseCommit = remoteTaskCommit;
+        }
+      } else {
+        // A persistent cache can still have the task branch attached in an
+        // older worktree; the assignment is pinned to the fetched task ref.
+        await executeGit(["--git-dir", cache, "worktree", "add", "--force", "--detach", worktree, fetchedRef]);
+      }
       const checkedOutCommit = await captureGit(["-C", worktree, "rev-parse", "HEAD"], { ...environment, ...gitEnvironment }).catch(() => "");
       if (baseCommit && checkedOutCommit && checkedOutCommit !== baseCommit) {
         await reportPhase({
@@ -583,11 +926,22 @@ export function createWorkerWorktreeManager(dependencies: {
       // container UID. Codex invokes Git from the attached worktree, so trust
       // the exact validated path as well as the bare cache.
       await executeGit(["config", "--global", "--add", "safe.directory", worktree]);
-      const releaseTaskLock = runtime === "kubernetes" ? await acquireTaskLock(lockPath, input.agentRunId) : null;
+      const releaseTaskLock = heldTaskLock;
       return {
         cwd: worktree,
-        ...(releaseTaskLock ? { cleanup: releaseTaskLock } : {}),
+        ...(releaseTaskLock ? { cleanup: releaseTaskLock, renewLock: releaseTaskLock.renew } : {}),
         ...(gitEnvironment ? { gitEnvironment } : {}),
+        syncGit: async ({ branch }) => syncWorkerGit({
+          worktree,
+          cache,
+          remoteUrl: input.repository.url,
+          branch,
+          environment: executionEnvironment,
+          gitEnvironment,
+          executeGit: (arguments_, env) => env ? executeGit(arguments_, env) : executeGit(arguments_),
+          captureGit: (arguments_, env) => captureGit(arguments_, env ?? { ...environment, ...gitEnvironment }),
+          readGitFile: (arguments_, env) => readGitFile(arguments_, env ?? { ...environment, ...gitEnvironment }),
+        }),
         inspectDelivery: async () => {
           // Fetch again after Codex exits. A local commit is not a deliverable
           // until the task branch's remote-tracking ref contains it.
@@ -625,6 +979,10 @@ export function createWorkerWorktreeManager(dependencies: {
         // rebuild is decided at the next prepare call from Git state, never
         // from a transient AgentRun-specific cleanup lock.
       };
+      } catch (error) {
+        await heldTaskLock?.().catch(() => undefined);
+        throw error;
+      }
     },
   };
 }

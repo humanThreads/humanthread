@@ -32,6 +32,7 @@ function dependencies(overrides: Partial<LiveSessionControlDependencies> = {}): 
       workerPoolCapacity: 1,
     }),
     resolveDirectWorkerRuntime: vi.fn().mockResolvedValue({
+      provider: "codex",
       endpoint: "https://model.example.com/v1",
       apiKey: "model-key",
       model: "gpt-5.6-sol",
@@ -304,7 +305,7 @@ describe("LiveSession model selection", () => {
 
   it("rejects a model selection whose site is outside the project scope", async () => {
     const deps = dependencies({
-      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", models: catalogue }]),
+      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", provider: "codex", models: catalogue }]),
     });
     const control = createLiveSessionControl(deps);
 
@@ -315,7 +316,7 @@ describe("LiveSession model selection", () => {
 
   it("rejects a model that is not in the selected site catalogue", async () => {
     const deps = dependencies({
-      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", models: catalogue }]),
+      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", provider: "codex", models: catalogue }]),
     });
     const control = createLiveSessionControl(deps);
 
@@ -326,7 +327,7 @@ describe("LiveSession model selection", () => {
 
   it("accepts a free-form model when the site catalogue is empty", async () => {
     const deps = dependencies({
-      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", models: [] }]),
+      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", provider: "codex", models: [] }]),
     });
     const control = createLiveSessionControl(deps);
 
@@ -339,12 +340,12 @@ describe("LiveSession model selection", () => {
 
   it("persists the validated selection on the session record", async () => {
     const deps = dependencies({
-      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", models: catalogue }]),
+      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", provider: "codex", models: catalogue }]),
     });
     const control = createLiveSessionControl(deps);
 
     await expect(control.create(workerDirectInput({
-      modelSelection: { siteId, model: "gpt-5.6-terra", reasoningEffort: "high" },
+      modelSelection: { provider: "codex", siteId, model: "gpt-5.6-terra", reasoningEffort: "high" },
     }), { userId: "user_1" })).resolves.toMatchObject({
       session: {
         model: {
@@ -357,7 +358,7 @@ describe("LiveSession model selection", () => {
       },
     });
     expect(deps.createSession).toHaveBeenCalledWith(expect.objectContaining({
-      modelSelection: { siteId, model: "gpt-5.6-terra", reasoningEffort: "high" },
+      modelSelection: { provider: "codex", siteId, model: "gpt-5.6-terra", reasoningEffort: "high" },
     }));
   });
 
@@ -373,7 +374,7 @@ describe("LiveSession model selection", () => {
 
   it("records selection and rejection audit events without credentials", async () => {
     const accepted = dependencies({
-      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", models: catalogue }]),
+      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", provider: "codex", models: catalogue }]),
     });
     await createLiveSessionControl(accepted).create(workerDirectInput({
       modelSelection: { siteId, model: "gpt-5.6-terra", reasoningEffort: "high" },
@@ -391,7 +392,7 @@ describe("LiveSession model selection", () => {
     expect(JSON.stringify(selectedCall?.[0].metadata)).not.toMatch(/apiKey|endpoint|credential/iu);
 
     const rejected = dependencies({
-      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", models: catalogue }]),
+      listModelSites: vi.fn().mockResolvedValue([{ id: siteId, name: "mc", provider: "codex", models: catalogue }]),
     });
     await createLiveSessionControl(rejected).create(workerDirectInput({
       modelSelection: { siteId, model: "not-listed", reasoningEffort: "high" },
@@ -414,16 +415,17 @@ describe("LiveSession model selection without a project stage config", () => {
     // config is only needed for the fallback path.
     const deps = dependencies({
       listModelSites: vi.fn().mockResolvedValue([
-        { id: siteId, name: "mc", models: [{ name: "gpt-5.6-terra", label: "Terra" }] },
+        { id: siteId, name: "mc", provider: "deepseek", models: [{ name: "deepseek-chat", label: "DeepSeek Chat" }] },
       ]),
       resolveDirectWorkerRuntime: vi.fn(async (input: { projectId: string; selection?: unknown }) => {
         if (!input.selection) {
           throw Object.assign(new Error("项目尚未配置 Worker 模型"), { code: "worker_direct_runtime_missing" });
         }
         return {
+          provider: "deepseek" as const,
           endpoint: "https://model.example.com/v1",
           apiKey: "key",
-          model: "gpt-5.6-terra",
+          model: "deepseek-chat",
           reasoningEffort: "high",
         };
       }),
@@ -431,12 +433,12 @@ describe("LiveSession model selection without a project stage config", () => {
     const control = createLiveSessionControl(deps);
 
     await expect(control.create(workerDirectInput({
-      modelSelection: { siteId, model: "gpt-5.6-terra", reasoningEffort: "high" },
+      modelSelection: { provider: "deepseek", siteId, model: "deepseek-chat", reasoningEffort: "high" },
     }), { userId: "user_1" })).resolves.toMatchObject({
-      session: { model: { siteId, model: "gpt-5.6-terra" } },
+      session: { model: { provider: "deepseek", siteId, model: "deepseek-chat" } },
     });
     expect(deps.resolveDirectWorkerRuntime).toHaveBeenCalledWith(expect.objectContaining({
-      selection: { siteId, model: "gpt-5.6-terra", reasoningEffort: "high" },
+      selection: { provider: "deepseek", siteId, model: "deepseek-chat", reasoningEffort: "high" },
     }));
   });
 });

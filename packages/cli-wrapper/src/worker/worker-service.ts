@@ -9,10 +9,33 @@ import { createCodexAppServerClient, modelProviderArguments } from "./app-server
 import { createBundledModelCatalogReader } from "./model-catalog";
 import { createWorkerOutbox } from "./worker-outbox";
 import { createWorkerPlatformApi } from "./worker-platform-api";
+import { createWorkerGatewayApi } from "./worker-gateway-api";
 import { createWorkerRuntime, type WorkerRuntime } from "./worker-runtime";
 import { createWorkerWorktreeManager } from "./worker-worktree";
 import { createWorkerLiveSessionConnector } from "./live-session-connector";
 import { createWorkerCodexTuiHost, createWorkerTuiSession } from "./live-session-tui";
+import {
+  createWorkerProviderHarness,
+  providerHarnessEnvironment,
+} from "./provider-harness";
+import { createDirectProviderLiveSession } from "./provider-live-session";
+import { isWorkerProviderSessionHarness } from "./provider-harness";
+import {
+  isAgentProvider,
+  normalizePluginWorkerCapabilities,
+  pluginWorkerCapabilitySchema,
+  projectResourceAssetKindSchema,
+  projectResourceSecretScopeSchema,
+  workerNetworkPolicyObservationSchema,
+  workerPoolRegistrationSchema,
+  workerResourceObservationSchema,
+  type AgentProvider,
+  type PluginWorkerCapability,
+  type WorkerNetworkPolicyObservation,
+  type WorkerResourceObservation,
+} from "@humanthread/shared";
+import { createWorkerTuiPageRegistry } from "./tui-page-registry";
+import { injectTuiPageCallback } from "./tui-page-callback";
 
 function serviceError(code: string, message: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
@@ -76,6 +99,29 @@ function parseResourceConcurrency(value: string | undefined): number {
   return parsePositiveInteger(value, 1);
 }
 
+/**
+ * Transient provider failures (HTTP 429/502/503/504) are re-driven on the same
+ * thread instead of failing the stage. The budget is bounded so a provider
+ * outage that never recovers still reaches the platform as a real failure.
+ */
+function parseTransientTurnRetryMax(value: string | undefined): number {
+  if (value === undefined || value.trim() === "") return 5;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 20) {
+    throw serviceError("invalid_arguments", "Transient turn retry budget must be an integer between 0 and 20");
+  }
+  return parsed;
+}
+
+function parseTransientTurnRetryDelayMs(value: string | undefined): number {
+  if (value === undefined || value.trim() === "") return 5_000;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 300_000) {
+    throw serviceError("invalid_arguments", "Transient turn retry delay must be between 0 and 300000 milliseconds");
+  }
+  return parsed;
+}
+
 function parseJournalRetentionDays(value: string | undefined): number {
   if (value === undefined || value.trim() === "") return 30;
   const parsed = Number(value);
@@ -96,15 +142,59 @@ function parseCapabilities(value: string | undefined): Record<string, unknown> {
   }
 }
 
-export function workerRegistrationCapabilities(environment: NodeJS.ProcessEnv): Record<string, unknown> {
+export function workerRegistrationCapabilities(environment: NodeJS.ProcessEnv): {
+  capabilities: Record<string, unknown>;
+  pluginCapabilities: PluginWorkerCapability[];
+} {
   const capabilities = parseCapabilities(environment.HT_WORKER_CAPABILITIES);
+  const configuredProviders = environment.HT_WORKER_PROVIDERS?.trim();
+  const providers = configuredProviders
+    ? configuredProviders.split(",").map((provider) => provider.trim()).filter(Boolean)
+    : ["codex"];
+  if (providers.length === 0 || providers.some((provider) => !isAgentProvider(provider))) {
+    throw serviceError("invalid_arguments", "HT_WORKER_PROVIDERS must contain codex, deepseek or claude");
+  }
+  const normalizedProviders = [...new Set(providers)] as AgentProvider[];
+  const declaredProviderCapabilities = Object.fromEntries(normalizedProviders.map((provider) => [provider, true]));
+  const rawPluginCapabilities = capabilities.pluginCapabilities;
+  if (rawPluginCapabilities !== undefined && !Array.isArray(rawPluginCapabilities)) {
+    throw serviceError("invalid_arguments", "HT_WORKER_CAPABILITIES pluginCapabilities must be an array");
+  }
+  const pluginCapabilities: PluginWorkerCapability[] = rawPluginCapabilities === undefined
+    ? []
+    : normalizePluginCapabilityInput(rawPluginCapabilities);
+  const { pluginCapabilities: _pluginCapabilities, ...legacyCapabilities } = capabilities;
+  const mergedCapabilities = {
+    ...declaredProviderCapabilities,
+    ...legacyCapabilities,
+  };
   const configurationVersion = environment.HT_ENVIRONMENT_CONFIG_VERSION?.trim();
-  if (configurationVersion === undefined || configurationVersion === "") return capabilities;
+  if (configurationVersion === undefined || configurationVersion === "") {
+    return { capabilities: mergedCapabilities, pluginCapabilities };
+  }
   const parsedVersion = Number(configurationVersion);
   if (!Number.isInteger(parsedVersion) || parsedVersion < 1) {
     throw serviceError("invalid_arguments", "HT_ENVIRONMENT_CONFIG_VERSION must be a positive integer");
   }
-  return { ...capabilities, humanthreadEnvironmentConfigurationVersion: parsedVersion };
+  return {
+    capabilities: {
+      ...mergedCapabilities,
+      humanthreadEnvironmentConfigurationVersion: parsedVersion,
+    },
+    pluginCapabilities,
+  };
+}
+
+function normalizePluginCapabilityInput(value: unknown[]): PluginWorkerCapability[] {
+  const parsed = value.map((capability) => pluginWorkerCapabilitySchema.safeParse(capability));
+  if (parsed.some((capability) => !capability.success)) {
+    throw serviceError("invalid_arguments", "HT_WORKER_CAPABILITIES contains an invalid plugin capability");
+  }
+  try {
+    return normalizePluginWorkerCapabilities(parsed.flatMap((capability) => capability.success ? [capability.data] : []));
+  } catch {
+    throw serviceError("invalid_arguments", "HT_WORKER_CAPABILITIES contains conflicting plugin capabilities");
+  }
 }
 
 export function workerRuntimeMetadata(environment: NodeJS.ProcessEnv): {
@@ -118,6 +208,57 @@ export function workerRuntimeMetadata(environment: NodeJS.ProcessEnv): {
   return {
     runtime,
     ...(taskGroupName ? { taskGroupName } : {}),
+  };
+}
+
+function parseObservationJson(value: string | undefined, name: string): unknown {
+  if (value === undefined || value.trim() === "") return undefined;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    throw serviceError("invalid_arguments", `${name} must contain valid JSON`);
+  }
+}
+
+export function workerRegistrationObservations(environment: NodeJS.ProcessEnv): {
+  resources?: WorkerResourceObservation;
+  networkPolicies: WorkerNetworkPolicyObservation[];
+  assetKinds: Array<"text" | "image" | "video" | "node">;
+  secretScopes: Array<"project" | "company">;
+} {
+  const rawResources = parseObservationJson(environment.HT_WORKER_RESOURCES, "HT_WORKER_RESOURCES");
+  const resources = rawResources === undefined
+    ? undefined
+    : workerResourceObservationSchema.safeParse(rawResources);
+  if (resources !== undefined && !resources.success) {
+    throw serviceError("invalid_arguments", "HT_WORKER_RESOURCES is invalid");
+  }
+  const rawNetworkPolicies = parseObservationJson(environment.HT_WORKER_NETWORK_POLICIES, "HT_WORKER_NETWORK_POLICIES");
+  const parsedNetworkPolicies = rawNetworkPolicies === undefined
+    ? undefined
+    : workerNetworkPolicyObservationSchema.array().max(8).safeParse(rawNetworkPolicies);
+  if (parsedNetworkPolicies !== undefined && !parsedNetworkPolicies.success) {
+    throw serviceError("invalid_arguments", "HT_WORKER_NETWORK_POLICIES is invalid");
+  }
+  const rawAssetKinds = parseObservationJson(environment.HT_WORKER_ASSET_KINDS, "HT_WORKER_ASSET_KINDS");
+  const parsedAssetKinds = rawAssetKinds === undefined
+    ? undefined
+    : projectResourceAssetKindSchema.array().max(32).safeParse(rawAssetKinds);
+  if (parsedAssetKinds !== undefined && !parsedAssetKinds.success) {
+    throw serviceError("invalid_arguments", "HT_WORKER_ASSET_KINDS is invalid");
+  }
+  const rawSecretScopes = parseObservationJson(environment.HT_WORKER_SECRET_SCOPES, "HT_WORKER_SECRET_SCOPES");
+  const parsedSecretScopes = rawSecretScopes === undefined
+    ? undefined
+    : projectResourceSecretScopeSchema.array().max(8).safeParse(rawSecretScopes);
+  if (parsedSecretScopes !== undefined && !parsedSecretScopes.success) {
+    throw serviceError("invalid_arguments", "HT_WORKER_SECRET_SCOPES is invalid");
+  }
+  return {
+    ...(resources === undefined ? {} : { resources: resources.data }),
+    networkPolicies: parsedNetworkPolicies === undefined ? [] : parsedNetworkPolicies.data,
+    assetKinds: parsedAssetKinds === undefined ? [] : [...new Set(parsedAssetKinds.data)].sort(),
+    secretScopes: parsedSecretScopes === undefined ? [] : [...new Set(parsedSecretScopes.data)].sort(),
   };
 }
 
@@ -169,6 +310,7 @@ export function createWorkerRejectionGuard(input: {
 export function createWorkerService(input: {
   platformUrl: string;
   poolToken: string;
+  gatewayWorkerClient?: import("./gateway-client").GatewayWorkerClient;
   stateDirectory: string;
   pollIntervalMs?: number;
   healthPort?: number;
@@ -185,7 +327,10 @@ export function createWorkerService(input: {
     [key: string]: unknown;
   }) => void;
 } = {}) {
-  if (!input.poolToken.trim()) throw serviceError("authentication_required", "Worker Pool token is required");
+  if (!input.poolToken.trim()) throw serviceError("authentication_required", "Worker session token is required");
+  if (input.gatewayWorkerClient && !input.gatewayWorkerClient.claimExecution) {
+    throw serviceError("gateway_execution_assignment_invalid", "Gateway Worker execution claim is unavailable");
+  }
   if (!input.stateDirectory.startsWith("/")) throw serviceError("invalid_arguments", "Worker state directory must be absolute");
   const environment = input.environment ?? process.env;
   const healthPort = parseHealthPort(input.healthPort, environment);
@@ -242,51 +387,109 @@ export function createWorkerService(input: {
     rootDirectory: `${input.stateDirectory}/live-session-journal`,
     retentionDays: parseJournalRetentionDays(environment.HT_LIVE_SESSION_JOURNAL_RETENTION_DAYS),
   });
-  let workerPoolSessionToken: string | null = null;
+  // The full registered session is kept: the page-callback acknowledgement
+  // needs the pool id as well as the token.
+  let workerPoolSession: { poolId: string; sessionToken: string } | null = null;
+  /**
+   * One shared platform client: the pool session it registers is what mints a
+   * fresh execution ticket for every relay reconnect.
+   */
+  const workerApi = input.gatewayWorkerClient
+    ? createWorkerGatewayApi({
+        client: input.gatewayWorkerClient,
+        workerSessionToken: input.poolToken,
+      })
+    : createWorkerPlatformApi({
+        platformUrl: input.platformUrl,
+        poolToken: input.poolToken,
+        onRegistered: (session) => {
+          workerPoolSession = session;
+        },
+      });
+  const refreshLiveSessionRelayUrl = async (sessionId: string) => {
+    const registered = workerPoolSession;
+    if (!registered || !workerApi.liveSessionExecutionTicket) {
+      throw serviceError("internal_connector_offline", "Worker pool session is not registered");
+    }
+    return workerApi.liveSessionExecutionTicket(registered, sessionId);
+  };
   // Terminal output can echo prompts or secrets; only control characters are
   // stripped here and callers must not treat this tail as a credential sink.
   const redactLiveSessionTail = (value: string) => value
     .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/gu, "")
     .slice(-1_024);
+  const registrationCapabilities = workerRegistrationCapabilities(environment);
+  const registrationObservations = workerRegistrationObservations(environment);
   const runtimeDependencies: Parameters<typeof createWorkerRuntime>[0] = {
     config: {
       instanceId: environment.HT_WORKER_INSTANCE_ID?.trim() || hostname(),
       ...(environment.HT_WORKER_POOL_NAME?.trim() ? { poolName: environment.HT_WORKER_POOL_NAME.trim() } : {}),
       ...workerRuntimeMetadata(environment),
-      capabilities: workerRegistrationCapabilities(environment),
+      capabilities: registrationCapabilities.capabilities,
+      ...(registrationCapabilities.pluginCapabilities.length > 0
+        ? { pluginCapabilities: registrationCapabilities.pluginCapabilities }
+        : {}),
+      ...(registrationObservations.resources === undefined
+        ? {}
+        : { resources: registrationObservations.resources }),
+      networkPolicies: registrationObservations.networkPolicies,
+      assetKinds: registrationObservations.assetKinds,
+      secretScopes: registrationObservations.secretScopes,
       requestedConcurrency: parsePositiveInteger(environment.HT_MAX_CONCURRENT_RUNS, 1),
       resourceLimits: {
         gpuConcurrency: parseResourceConcurrency(environment.HT_GPU_CONCURRENCY),
         unityBuildConcurrency: parseResourceConcurrency(environment.HT_UNITY_BUILD_CONCURRENCY),
       },
       stateDirectory: input.stateDirectory,
-      sessionJournalRetentionDays: parseJournalRetentionDays(environment.HT_LIVE_SESSION_JOURNAL_RETENTION_DAYS),
-    },
-    api: createWorkerPlatformApi({
       platformUrl: input.platformUrl,
-      poolToken: input.poolToken,
-      onRegistered: (session) => {
-        workerPoolSessionToken = session.sessionToken;
-      },
-    }),
+      ...(environment.HT_CODEX_PROFILE?.trim() ? { codexProfile: environment.HT_CODEX_PROFILE.trim() } : {}),
+      ...(environment.HT_CODEX_VERSION?.trim() ? { codexVersion: environment.HT_CODEX_VERSION.trim() } : {}),
+      ...(environment.HT_CODEX_EXECUTABLE?.trim() ? { codexExecutable: environment.HT_CODEX_EXECUTABLE.trim() } : {}),
+      sessionJournalRetentionDays: parseJournalRetentionDays(environment.HT_LIVE_SESSION_JOURNAL_RETENTION_DAYS),
+      transientTurnRetryMax: parseTransientTurnRetryMax(environment.HT_TRANSIENT_TURN_RETRY_MAX),
+      transientTurnRetryDelayMs: parseTransientTurnRetryDelayMs(environment.HT_TRANSIENT_TURN_RETRY_DELAY_MS),
+    },
+    api: workerApi,
     outbox: createWorkerOutbox({
       directory: `${input.stateDirectory}/outbox`,
       maxRecords: 10_000,
       maxBytes: 64 * 1024 * 1024,
       maxAgeMs: 7 * 24 * 60 * 60 * 1_000,
     }),
-    prepareWorktree: createWorkerWorktreeManager({
+    prepareWorktree: (worktreeInput) => createWorkerWorktreeManager({
       stateDirectory: input.stateDirectory,
+      environment,
       runtime: environment.HT_WORKER_RUNTIME?.trim() === "kubernetes" ? "kubernetes" : "docker",
       ...(environment.HT_WORKER_TASK_ROOT?.trim() ? { taskRoot: environment.HT_WORKER_TASK_ROOT.trim() } : {}),
-    }).prepare,
+    }).prepare({
+      ...worktreeInput,
+    }),
     appServer: (options) => createCodexAppServerClient({
+      localSqlite: true,
       readBundledModelCatalog: createBundledModelCatalogReader(),
       transport: options?.transport ?? "stdio",
     }),
+    providerHarness: async (provider, options) => {
+      if (provider === "codex") return null;
+      return createWorkerProviderHarness(provider, {
+        cwd: options.cwd,
+        model: options.model,
+        environment: providerHarnessEnvironment(provider, {
+          ambient: environment,
+          projectEnvironment: options.environment,
+          apiKey: options.apiKey,
+          stateDirectory: input.stateDirectory,
+        }),
+        reportedVersions: {
+          deepseek: environment.HT_DEEPSEEK_HARNESS_VERSION?.trim() || "0.2.1-rc.2",
+          claude: environment.HT_CLAUDE_AGENT_SDK_VERSION?.trim() || "0.3.216",
+        },
+        apiKey: options.apiKey,
+      });
+    },
     liveSessionJournal,
     createLiveSessionConnector: (liveSession) => {
-      const sessionToken = workerPoolSessionToken;
+      const sessionToken = workerPoolSession?.sessionToken ?? null;
       if (!sessionToken) throw serviceError("internal_connector_offline", "Worker pool session is not registered");
       return createWorkerLiveSessionConnector({
         relayUrl: liveSession.relayUrl,
@@ -294,6 +497,7 @@ export function createWorkerService(input: {
         workerPoolSessionToken: sessionToken,
         heartbeatMs: 15_000,
         now: () => new Date(),
+        refreshRelayUrl: () => refreshLiveSessionRelayUrl(liveSession.sessionId),
         onInput: async () => {
           // TUI input is routed by the session's own connector; this factory is
           // only used for the early no-TUI phase window.
@@ -301,11 +505,53 @@ export function createWorkerService(input: {
         onInputError: (error) => logLiveSessionInputFailure(liveSession.sessionId, error),
       });
     },
-    onLiveSession: async ({ assignment, appServer, threadId, cwd, codexHome, environment, connector: existingConnector }) => {
+    onLiveSession: async ({ assignment, provider, appServer, providerLiveSession, threadId, cwd, codexHome, environment, connector: existingConnector }) => {
       const liveSession = assignment.liveSession;
-      const sessionToken = workerPoolSessionToken;
-      if (!liveSession || !appServer.endpoint || !sessionToken) return;
+      const poolSession = workerPoolSession;
+      const sessionToken = poolSession?.sessionToken ?? null;
+      if (!liveSession || !sessionToken || !poolSession) return;
+      if (provider !== "codex") {
+        if (!providerLiveSession || !existingConnector) return;
+        existingConnector.attachInputHandlers({
+          onInput: async (bytes) => providerLiveSession.handleInput(bytes),
+          onResize: async (size) => providerLiveSession.resize(size),
+        });
+        existingConnector.attachReplayHandler(async ({ requestId, afterSequence }) => {
+          const replay = await liveSessionJournal.read(liveSession.sessionId, afterSequence);
+          if (replay.status === "replay_unavailable" || replay.chunks.length === 0) {
+            existingConnector.publishReplayState({
+              requestId,
+              status: replay.status === "replay_unavailable" ? "unavailable" : "ready",
+              firstSequence: replay.firstSequence,
+              lastSequence: replay.lastSequence,
+            });
+            return;
+          }
+          for (const chunk of replay.chunks) existingConnector.publishReplayChunk(chunk);
+          existingConnector.publishReplayState({
+            requestId,
+            status: "ready",
+            firstSequence: replay.firstSequence,
+            lastSequence: replay.lastSequence,
+          });
+        });
+        return {
+          async close() {
+            await providerLiveSession.close();
+          },
+        };
+      }
+      if (!appServer?.endpoint) return;
       let tui: ReturnType<typeof createWorkerTuiSession> | null = null;
+      let onPageInteractionOpen: ((input: {
+        interactionId: string;
+        entryPath: string;
+        assets?: readonly string[];
+      }) => Promise<{ entryPath: string }>) | null = null;
+      // `turn/steer` refuses to run without the active turn id, and the turn is
+      // only known once `turn/start` returns. Remember whatever the runtime has
+      // reported so a callback arriving later can steer the right turn.
+      let activeTurnId: string | null = null;
       // The connector opened before worktree preparation keeps the same relay
       // session, so early Git phases and the TUI share one observation stream.
       const connector = existingConnector ?? createWorkerLiveSessionConnector({
@@ -314,6 +560,9 @@ export function createWorkerService(input: {
         workerPoolSessionToken: sessionToken,
         heartbeatMs: 15_000,
         now: () => new Date(),
+        // A degraded early connector is replaced here; that replacement needs
+        // its own ticket refresh or it inherits the same 60-second dead end.
+        refreshRelayUrl: () => refreshLiveSessionRelayUrl(liveSession.sessionId),
         onInput: async (bytes) => {
           if (!tui) throw serviceError("provider_tui_detached", "Worker TUI session is not running");
           await tui.handleInput(bytes);
@@ -359,6 +608,77 @@ export function createWorkerService(input: {
           lastSequence: replay.lastSequence,
         });
       });
+      // The Worker hosts the HTML page on loopback; the Relay only carries the
+      // request/response frames, and callbacks are steered back into the same
+      // provider thread that opened the interaction.
+      const pageRegistry = createWorkerTuiPageRegistry({ rootDirectory: cwd });
+      connector.attachPageProxyHandler(async (request) => {
+        // First page fetch carries the entry the platform registered. The
+        // Worker confines it to its own workspace before registering, so a
+        // browser-supplied path can never widen the served file set.
+        if (!pageRegistry.registeredEntry(request.interactionId) && request.entryPath) {
+          await pageRegistry.register({
+            interactionId: request.interactionId,
+            entryPath: request.entryPath,
+            assets: [],
+          });
+        }
+        return pageRegistry.handlePageProxyRequest(request);
+      });
+      connector.attachPageCallbackHandler(async (callback) => {
+        pageRegistry.deliverCallback(callback.interactionId, {
+          submissionId: callback.submissionId,
+          answers: callback.answers,
+          body: callback.body,
+          occurredAt: new Date(callback.occurredAt),
+        });
+      });
+      connector.attachPageRegisterHandler(async ({ interactionId, entryPath, assets }) => {
+        const registered = await pageRegistry.register({ interactionId, entryPath, assets: assets ?? [] });
+        // A relay redelivery is possible until the platform records the
+        // acknowledgement, and the same submission must never steer the turn
+        // twice. The platform acknowledgement is retried instead.
+        const acknowledgedSubmissions = new Set<string>();
+        // The provider callback is what actually wakes the waiting tool call;
+        // the Worker only acknowledges after app-server accepted the steer.
+        const waiting = pageRegistry.waitForCallback(interactionId).then(async (callback) => {
+          if (!activeTurnId) {
+            throw serviceError("provider_tui_unsupported", "Codex TUI has no active turn to steer");
+          }
+          if (!acknowledgedSubmissions.has(callback.submissionId)) {
+            await injectTuiPageCallback({
+              request: appServer.request.bind(appServer),
+              threadId,
+              expectedTurnId: activeTurnId,
+              callback: { interactionId, ...callback },
+            });
+            acknowledgedSubmissions.add(callback.submissionId);
+          }
+          // Only the TUI acknowledgement restores the Attempt; the platform
+          // keeps the interaction open and redelivers until this succeeds.
+          await runtimeDependencies.api.acknowledgeTuiPageCallback?.(poolSession, {
+            agentRunId: assignment.agentRunId,
+            interactionId,
+            submissionId: callback.submissionId,
+            leaseGeneration: assignment.leaseGeneration,
+            commandId: `tui-page-callback:${callback.submissionId}`,
+          });
+          pageRegistry.acknowledgeCallback(interactionId, callback.submissionId);
+          connector.publishPageCallbackAck({
+            interactionId,
+            submissionId: callback.submissionId,
+            accepted: true,
+            tuiSessionId: threadId,
+          });
+        });
+        void waiting.catch((error) => logLiveSessionOutputFailure(liveSession.sessionId, error));
+        return registered;
+      });
+      onPageInteractionOpen = (page) => pageRegistry.register({ ...page, assets: page.assets ?? [] });
+      const modelSnapshot = assignment.executionSnapshot.model;
+      if (!modelSnapshot) {
+        throw serviceError("configuration_required", "Worker Agent assignment has no model configuration");
+      }
       const host = createWorkerCodexTuiHost({
         client: {
           endpoint: appServer.endpoint.bind(appServer),
@@ -368,9 +688,9 @@ export function createWorkerService(input: {
         codexHome,
         environment,
         attachMode: "resume",
-        model: assignment.executionSnapshot.model.model,
-        reasoningEffort: assignment.executionSnapshot.model.reasoningEffort,
-        providerArguments: modelProviderArguments(assignment.executionSnapshot.model.endpoint),
+        model: modelSnapshot.model,
+        reasoningEffort: modelSnapshot.reasoningEffort,
+        providerArguments: modelProviderArguments(modelSnapshot.endpoint),
         onOutputError: (error) => logLiveSessionOutputFailure(liveSession.sessionId, error),
       });
       tui = createWorkerTuiSession({
@@ -384,14 +704,43 @@ export function createWorkerService(input: {
       });
       await tui.start({ threadId, cwd });
       return {
+        async openPageInteraction(page: { interactionId: string; entryPath: string; assets?: readonly string[] }) {
+          if (!onPageInteractionOpen) throw serviceError("provider_tui_detached", "Worker TUI session is not running");
+          return onPageInteractionOpen(page);
+        },
+        // The runtime calls this once `turn/start` resolves. Steering the
+        // callback needs that exact turn id, otherwise the provider rejects it.
+        setActiveTurnId(turnId: string) {
+          activeTurnId = turnId;
+        },
         async close() {
+          onPageInteractionOpen = null;
+          await pageRegistry.close().catch(() => undefined);
           await tui?.stop();
         },
       };
     },
-    onDirectLiveSession: async ({ session, appServer, threadId, cwd, codexHome }) => {
-      const sessionToken = workerPoolSessionToken;
-      if (!appServer.endpoint || !sessionToken) return;
+    onDirectLiveSession: async ({ session, provider, appServer, providerHarness, threadId, cwd, codexHome }) => {
+      const sessionToken = workerPoolSession?.sessionToken ?? null;
+      if (provider !== "codex") {
+        if (!sessionToken || !providerHarness) return;
+        if (!isWorkerProviderSessionHarness(providerHarness)) {
+          throw serviceError("provider_live_session_unsupported", `${provider} harness cannot host a Direct LiveSession`);
+        }
+        return createDirectProviderLiveSession({
+          provider,
+          sessionId: session.sessionId,
+          relayUrl: session.relayUrl,
+          workerPoolSessionToken: sessionToken,
+          refreshRelayUrl: () => refreshLiveSessionRelayUrl(session.sessionId),
+          cwd,
+          harness: providerHarness,
+          journal: liveSessionJournal,
+          onInputError: (error) => logLiveSessionInputFailure(session.sessionId, error),
+          onOutputError: (error) => logLiveSessionOutputFailure(session.sessionId, error),
+        });
+      }
+      if (!appServer?.endpoint || !sessionToken) return;
       let tui: ReturnType<typeof createWorkerTuiSession> | null = null;
       const connector = createWorkerLiveSessionConnector({
         relayUrl: session.relayUrl,
@@ -399,6 +748,7 @@ export function createWorkerService(input: {
         workerPoolSessionToken: sessionToken,
         heartbeatMs: 15_000,
         now: () => new Date(),
+        refreshRelayUrl: () => refreshLiveSessionRelayUrl(session.sessionId),
         onInput: async (bytes) => {
           if (!tui) throw serviceError("provider_tui_detached", "Worker TUI session is not running");
           await tui.handleInput(bytes);
@@ -460,6 +810,18 @@ export function createWorkerService(input: {
       };
     },
     collectReviewArtifacts: collectWorkerReviewArtifacts,
+    // 启动核实的 Codex 版本必须能被日志与运维看到；事件名由运行时决定，
+    // 这里只负责把它变成结构化日志行。
+    onWorkerNotice: (notice) => log({
+      event: notice.event,
+      // 版本核实不是健康状态变化，沿用运行时的当前状态字段即可。
+      state: "idle",
+      timestamp: new Date().toISOString(),
+      profile: notice.profile ?? null,
+      version: notice.version ?? null,
+      source: notice.source ?? null,
+      code: notice.code ?? null,
+    }),
     onExecutionFailure: (failure) => log({
       event: "worker.assignment.failed",
       state: "degraded",
@@ -544,11 +906,24 @@ export function createWorkerService(input: {
       loggedState = runtime.state();
       loop = (async () => {
         while (!stopping) {
-          await runtime.tick();
+          try {
+            await runtime.tick();
+          } catch (error) {
+            const code = error && typeof error === "object" && "code" in error
+              ? String(error.code)
+              : "worker_tick_failed";
+            log({
+              event: "worker.service.tick_failed",
+              state: runtime.state(),
+              timestamp: new Date().toISOString(),
+              code,
+              message: error instanceof Error ? error.message.slice(0, 512) : "Worker tick failed",
+            });
+          }
           emitStateChange();
           if (!stopping) await wait();
         }
-      })().catch(() => undefined);
+      })();
     },
     async stop(): Promise<void> {
       if (!started || stopping) return;

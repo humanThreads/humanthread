@@ -6,7 +6,9 @@ import {
   loopDefinitionOriginSchema,
   loopDefinitionScopeSchema,
   parsePublishedLoopGraph,
+  projectResourcePolicyDigest,
   projectLoopBindingRoleSchema,
+  projectResourcePolicySchema,
   workerBranchPatternSchema,
   type AutomationGrantSnapshot,
   type LoopAuthoringGraph,
@@ -84,7 +86,7 @@ export interface LoopDefinitionTx extends OrchestrationEventsTx {
     findFirst(args: unknown): Promise<{ id: string } | null>;
   };
   workerModelSite: {
-    findMany(args: unknown): Promise<Array<{ id: string }>>;
+    findMany(args: unknown): Promise<Array<{ id: string; provider: string }>>;
   };
 }
 
@@ -148,6 +150,7 @@ export interface UpsertProjectWorkerExecutionResourceInput {
   command: OrchestrationCommand<unknown>;
   projectId: string;
   workerPoolId: unknown;
+  resourcePolicy: unknown;
   workerRepositoryUrl: unknown;
   workerBranchPolicy: unknown;
   workerImageRepository?: unknown;
@@ -201,6 +204,7 @@ interface LoopDefinitionReferenceSummary {
 
 interface WorkerStageConfiguration {
   workerStageConfigurations: Record<string, {
+    provider?: "codex" | "deepseek" | "claude";
     siteId: string;
     model: string;
     reasoningEffort: "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
@@ -210,6 +214,7 @@ interface WorkerStageConfiguration {
 
 interface ProjectWorkerExecutionResource {
   workerPoolId: string;
+  resourcePolicy: ReturnType<typeof projectResourcePolicySchema.parse>;
   workerRepositoryUrl: string;
   workerBranchPolicy: { allowedBranches: string[] };
   workerImageRepository?: string;
@@ -247,7 +252,13 @@ export async function upsertProjectWorkerExecutionResource(
       await assertProjectWorkerResourceOwnership({ tx, configuration, projectId: input.projectId });
       return {
         result,
-        events: [],
+        events: [projectWorkerResourceEvent({
+          command: input.command,
+          projectId: input.projectId,
+          previousVersion: expectedVersion,
+          version: result.version,
+          configuration,
+        })],
         persist: async (currentTx) => (await currentTx.project.updateMany({
           where: { id: input.projectId, version: expectedVersion },
           data: { ...configuration, version: result.version },
@@ -582,10 +593,18 @@ function parseWorkerStageConfiguration(value: unknown): WorkerStageConfiguration
 }
 
 function parseProjectWorkerExecutionResource(input: Pick<UpsertProjectWorkerExecutionResourceInput,
-  "workerPoolId" | "workerRepositoryUrl" | "workerBranchPolicy" | "workerImageRepository" | "workerImageTag" | "workerImageDigest" | "workerImageResolvedAt"
+  "workerPoolId" | "resourcePolicy" | "workerRepositoryUrl" | "workerBranchPolicy" | "workerImageRepository" | "workerImageTag" | "workerImageDigest" | "workerImageResolvedAt"
 >): ProjectWorkerExecutionResource {
   if (typeof input.workerPoolId !== "string" || !/^[a-f0-9]{32}$/u.test(input.workerPoolId)) {
     throw validationError("Worker Pool is invalid");
+  }
+  const parsedPolicy = projectResourcePolicySchema.safeParse(input.resourcePolicy);
+  if (
+    !parsedPolicy.success
+    || parsedPolicy.data.allowedWorkerPoolIds.length === 0
+    || !parsedPolicy.data.allowedWorkerPoolIds.includes(input.workerPoolId)
+  ) {
+    throw validationError("Project ResourcePolicy is invalid");
   }
   if (typeof input.workerRepositoryUrl !== "string" || input.workerRepositoryUrl.length > 1024) {
     throw validationError("Worker repository URL is invalid");
@@ -600,6 +619,7 @@ function parseProjectWorkerExecutionResource(input: Pick<UpsertProjectWorkerExec
   const image = parseWorkerImage(input);
   return {
     workerPoolId: input.workerPoolId,
+    resourcePolicy: parsedPolicy.data,
     workerRepositoryUrl: input.workerRepositoryUrl,
     workerBranchPolicy: { allowedBranches: parseAllowedBranches(input.workerBranchPolicy) },
     ...(image ?? {}),
@@ -641,8 +661,12 @@ function parseWorkerStageConfigurations(value: JsonRecord): WorkerStageConfigura
   if (entries.length === 0 || entries.length > 96) throw validationError("Worker stage configuration is invalid");
   return Object.fromEntries(entries.map(([nodeKey, configuration]) => {
     const parsedNodeKey = requiredTextValue(nodeKey, "Worker stage", 96);
-    if (!isJsonRecord(configuration) || ![3, 4].includes(Object.keys(configuration).length)) {
+    if (!isJsonRecord(configuration) || ![3, 4, 5].includes(Object.keys(configuration).length)) {
       throw validationError("Worker stage configuration is invalid");
+    }
+    const provider = configuration.provider === undefined ? "codex" : configuration.provider;
+    if (provider !== "codex" && provider !== "deepseek" && provider !== "claude") {
+      throw validationError("Worker provider is invalid");
     }
     const siteId = configuration.siteId;
     if (typeof siteId !== "string" || !/^[a-f0-9]{32}$/u.test(siteId)) {
@@ -654,6 +678,7 @@ function parseWorkerStageConfigurations(value: JsonRecord): WorkerStageConfigura
       throw validationError("Worker reasoning effort is invalid");
     }
     return [parsedNodeKey, {
+      ...(provider === "codex" ? {} : { provider }),
       siteId,
       model: requiredTextValue(configuration.model, "Worker model", 191),
       reasoningEffort,
@@ -683,13 +708,19 @@ async function assertWorkerStageConfigurationOwnership(input: {
     where: {
       id: { in: siteIds },
       ...workerResourceScopeWhere(scope),
-      provider: "codex",
+      provider: { in: ["codex", "deepseek", "claude"] },
       status: "active",
     },
-    select: { id: true },
+    select: { id: true, provider: true },
   });
   if (sites.length !== siteIds.length || new Set(sites.map(({ id }) => id)).size !== siteIds.length) {
     throw validationError("Worker model site is unavailable");
+  }
+  const providerBySite = new Map(sites.map((site) => [site.id, site.provider]));
+  for (const stage of Object.values(input.configuration.workerStageConfigurations)) {
+    if (providerBySite.get(stage.siteId) !== (stage.provider ?? "codex")) {
+      throw validationError("Worker model site provider does not match the stage");
+    }
   }
 }
 
@@ -1044,6 +1075,35 @@ function loopDefinitionEvent(input: {
     actor: input.command.actor,
     occurredAt: input.command.issuedAt,
     payload: input.payload,
+  });
+}
+
+function projectWorkerResourceEvent(input: {
+  command: OrchestrationCommand<unknown>;
+  projectId: string;
+  previousVersion: number;
+  version: number;
+  configuration: ProjectWorkerExecutionResource;
+}) {
+  return createEventEnvelope({
+    id: boundedPersistenceId("event", ["project.worker_resource.updated", input.command.commandId]),
+    eventType: "project.worker_resource.updated",
+    aggregate: { type: "project", id: input.projectId, version: input.version },
+    sequence: input.version,
+    correlationId: input.command.correlationId,
+    commandId: input.command.commandId,
+    actor: input.command.actor,
+    occurredAt: input.command.issuedAt,
+    payload: {
+      projectId: input.projectId,
+      previousVersion: input.previousVersion,
+      version: input.version,
+      workerPoolIds: [input.configuration.workerPoolId],
+      resourcePolicyVersion: projectResourcePolicyDigest(input.configuration.resourcePolicy),
+      allowedWorkerPoolIds: input.configuration.resourcePolicy.allowedWorkerPoolIds,
+      deniedWorkerPoolIds: [],
+      reasons: [],
+    },
   });
 }
 

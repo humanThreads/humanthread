@@ -9,8 +9,8 @@ import {
 } from "./oss-client";
 
 const env = {
-  HUMANTHREAD_OSS_ENDPOINT: "https://s3.example.com",
-  HUMANTHREAD_OSS_REGION: "us-east-1",
+  HUMANTHREAD_OSS_ENDPOINT: "https://humanthread.oss-cn-shanghai.aliyuncs.com",
+  HUMANTHREAD_OSS_REGION: "oss-cn-shanghai",
   HUMANTHREAD_OSS_BUCKET: "humanthread",
   HUMANTHREAD_OSS_ACCESS_KEY_ID: "key",
   HUMANTHREAD_OSS_ACCESS_KEY_SECRET: "secret",
@@ -19,8 +19,8 @@ const env = {
 describe("OSS client configuration", () => {
   it("normalizes the bucket endpoint for the SDK and defaults the TTL", () => {
     expect(readOssDownloadConfig(env)).toEqual({
-      endpoint: "https://s3.example.com",
-      region: "us-east-1",
+      endpoint: "https://oss-cn-shanghai.aliyuncs.com",
+      region: "oss-cn-shanghai",
       bucket: "humanthread",
       accessKeyId: "key",
       accessKeySecret: "secret",

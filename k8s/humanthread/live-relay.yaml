@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: humanthread-live-relay
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: live-relay
@@ -24,7 +24,7 @@ spec:
         component: live-relay
     spec:
       imagePullSecrets:
-        - name: registry-credentials
+        - name: harbor-registry
       containers:
         - name: live-relay
           image: __IMAGE__
@@ -76,7 +76,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: humanthread-live-relay
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: live-relay

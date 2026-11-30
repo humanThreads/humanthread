@@ -20,9 +20,19 @@ const base = {
   capabilities: { workspace: true, files: true, commands: true },
   healthPort: 8080,
   runtimeEnvironment: defaultWorkerRuntimeEnvironment("node-pnpm"),
+  platformUrl: "https://internal.example.com",
 };
 
 describe("Worker 部署命令模型", () => {
+  it("拒绝缺失 Worker 平台地址，避免内网部署静默连接到香港环境", () => {
+    expect(workerDeploymentConfigurationSchema.safeParse({
+      ...base,
+      runtime: "kubernetes",
+      namespace: "ht-inner",
+      platformUrl: undefined,
+    }).success).toBe(false);
+  });
+
   it("只接受项目已保存的不可变镜像引用，不接受临时 tag 或 latest", () => {
     expect(workerDeploymentConfigurationSchema.safeParse({ ...base, runtime: "docker", image: undefined }).success).toBe(false);
     expect(workerDeploymentConfigurationSchema.safeParse({ ...base, runtime: "docker", image: "registry.example.com/worker:20260916" }).success).toBe(false);

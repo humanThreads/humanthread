@@ -8,7 +8,7 @@ describe("project knowledge initialization", () => {
     const versions = new Map<string, Record<string, unknown>>();
     const db = {
       project: {
-        findUnique: vi.fn(async () => ({ id: "project_1", name: "示例项目", objective: "后续补交知识" })),
+        findUnique: vi.fn(async () => ({ id: "project_1", name: "万载景泰", objective: "后续补交知识" })),
       },
       knowledgePolicy: {
         findUnique: vi.fn(async () => null),

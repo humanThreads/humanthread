@@ -1,6 +1,6 @@
 {
   "name": "@humanthread/db",
-  "version": "0.1.2",
+  "version": "0.1.7",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
@@ -8,12 +8,16 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.json && node ../../scripts/fix-node-esm-specifiers.mjs dist",
+    "prebuild": "pnpm --filter @humanthread/shared --filter @humanthread/workflow-core --filter @humanthread/plugin-sdk --filter @humanthread/orchestration-core --workspace-concurrency=1 --sort build && DATABASE_URL=mysql://placeholder:placeholder@localhost:3306/placeholder pnpm --dir ../.. db:generate",
     "lint": "tsc -p tsconfig.json --noEmit",
+    "pretypecheck": "pnpm --filter @humanthread/shared --filter @humanthread/workflow-core --filter @humanthread/plugin-sdk --filter @humanthread/orchestration-core --workspace-concurrency=1 --sort build",
+    "pretest": "pnpm --filter @humanthread/orchestration-core build && DATABASE_URL=mysql://placeholder:placeholder@localhost:3306/placeholder pnpm --dir ../.. db:generate",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@humanthread/orchestration-core": "workspace:*",
+    "@humanthread/plugin-sdk": "workspace:*",
     "@humanthread/shared": "workspace:*",
     "@humanthread/workflow-core": "workspace:*",
     "@prisma/adapter-mariadb": "^7.8.0",

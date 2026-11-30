@@ -25,7 +25,7 @@ describe("registerAgentDevice", () => {
       {
         userId: "user_owner",
         deviceId: "device_mac_1",
-        deviceName: "agent-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
         capabilitySnapshot,
         now: new Date("2026-07-30T08:00:00.000Z"),
@@ -66,7 +66,7 @@ describe("registerAgentDevice", () => {
       {
         userId: "user_owner",
         deviceId: "device_mac_1",
-        deviceName: "agent-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
         currentDeviceToken: "device_token_existing",
         now: new Date("2026-05-19T02:00:00.000Z"),
@@ -82,7 +82,7 @@ describe("registerAgentDevice", () => {
     expect(upsertDevice).toHaveBeenCalledWith({
       id: "device_mac_1",
       userId: "user_owner",
-      name: "agent-macbook",
+      name: "caoty-macbook",
       platform: "macos",
       now: new Date("2026-05-19T02:00:00.000Z"),
       status: "authorized",
@@ -118,7 +118,7 @@ describe("registerAgentDevice", () => {
       {
         userId: "user_owner",
         deviceId: "device_mac_1",
-        deviceName: "agent-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
         now: new Date("2026-05-19T02:00:00.000Z"),
       },
@@ -139,7 +139,7 @@ describe("registerAgentDevice", () => {
     expect(upsertDevice).toHaveBeenCalledWith({
       id: "device_mac_1",
       userId: "user_owner",
-      name: "agent-macbook",
+      name: "caoty-macbook",
       platform: "macos",
       now: new Date("2026-05-19T02:00:00.000Z"),
       status: "authorized",
@@ -158,7 +158,7 @@ describe("registerAgentDevice", () => {
       {
         userId: "user_owner",
         deviceId: "device_mac_1",
-        deviceName: "agent-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
       },
       {
@@ -197,7 +197,7 @@ describe("registerAgentDevice", () => {
       {
         userId: "user_owner",
         deviceId: "device_mac_1",
-        deviceName: "agent-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
         authorizeDevice: true,
         now,
@@ -216,7 +216,7 @@ describe("registerAgentDevice", () => {
     expect(upsertDevice).toHaveBeenCalledWith({
       id: "device_mac_1",
       userId: "user_owner",
-      name: "agent-macbook",
+      name: "caoty-macbook",
       platform: "macos",
       now,
       status: "authorized",
@@ -240,7 +240,7 @@ describe("registerAgentDevice", () => {
       {
         userId: "user_owner",
         deviceId: "device_mac_1",
-        deviceName: "agent-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
         currentDeviceToken: "device_token_stale",
         authorizeDevice: true,
@@ -282,7 +282,7 @@ describe("registerAgentDevice", () => {
       {
         userId: "user_owner",
         deviceId: "device_mac_1",
-        deviceName: "agent-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
       },
       {
@@ -315,7 +315,7 @@ describe("registerAgentDevice", () => {
         {
           userId: "user_owner",
           deviceId: "device_mac_1",
-          deviceName: "agent-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
         },
         {
@@ -334,7 +334,7 @@ describe("registerAgentDevice", () => {
         {
           userId: "user_owner",
           deviceId: "device_mac_1",
-          deviceName: "agent-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
         },
         {
@@ -361,7 +361,7 @@ describe("registerAgentDevice", () => {
         {
           userId: "user_owner",
           deviceId: "device_mac_1",
-          deviceName: "agent-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
           allowAuthorizedDeviceTokenRotation: false,
         },
@@ -406,7 +406,7 @@ describe("heartbeatLocalAgentWorker", () => {
       loadDevice: vi.fn().mockResolvedValue({
         id: "device_mac_1",
         userId: "user_owner",
-        name: "agent-macbook",
+        name: "caoty-macbook",
         status: "authorized",
       }),
       resolveWorkerSpace: vi.fn().mockResolvedValue({
@@ -420,7 +420,7 @@ describe("heartbeatLocalAgentWorker", () => {
       workerId: "local-worker:device_mac_1",
       userId: "user_owner",
       deviceId: "device_mac_1",
-      deviceName: "agent-macbook",
+      deviceName: "caoty-macbook",
       spaceId: "space_company",
       capabilities: ["workspace", "commands", "codex"],
       maxConcurrentRuns: 1,

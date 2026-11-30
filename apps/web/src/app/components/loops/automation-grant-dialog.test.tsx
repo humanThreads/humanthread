@@ -18,7 +18,7 @@ describe("AutomationGrantDialog", () => {
       workspaceBindings: [{
         id: "workspace_1",
         deviceId: "device_1",
-        deviceName: "Alice MacBook",
+        deviceName: "Caoty MacBook",
         status: "ready" as const,
         configurationVersion: 2,
       }],
@@ -49,7 +49,7 @@ describe("AutomationGrantDialog", () => {
 
     await user.click(screen.getByLabelText("允许项目 Workspace 内自动修改"));
 
-    expect(screen.getByText("Alice MacBook · 配置 v2")).toBeTruthy();
+    expect(screen.getByText("Caoty MacBook · 配置 v2")).toBeTruthy();
     expect(screen.getByDisplayValue(".")).toBeTruthy();
     expect(screen.getByText("不包含 Git 推送、外部收件人、生产系统和 Workspace 外路径")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "确认授权" }));

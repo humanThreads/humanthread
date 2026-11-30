@@ -40,6 +40,46 @@ const legacyHumanGateGraph: LoopGraph = {
 };
 
 describe("loop transition budgets", () => {
+  it("does not charge a changed progress fingerprint against the repeat budget", () => {
+    const counters = {
+      transitions: 4,
+      repeats: 2,
+      edgeTraversals: { feedback: 1 },
+      progressFingerprints: { feedback: "progress:a" },
+    };
+
+    expect(applyTransitionBudget({
+      counters,
+      edge: feedbackEdge,
+      limits: { maxRepeatCount: 2, maxTransitions: 9 },
+      progressFingerprint: "progress:b",
+    })).toEqual({
+      ok: true,
+      counters: {
+        transitions: 5,
+        repeats: 2,
+        edgeTraversals: { feedback: 2 },
+        progressFingerprints: { feedback: "progress:b" },
+      },
+    });
+  });
+
+  it("stops only an exact no-progress feedback loop", () => {
+    const counters = {
+      transitions: 4,
+      repeats: 2,
+      edgeTraversals: { feedback: 1 },
+      progressFingerprints: { feedback: "progress:a" },
+    };
+
+    expect(applyTransitionBudget({
+      counters,
+      edge: feedbackEdge,
+      limits: { maxRepeatCount: 2, maxTransitions: 9 },
+      progressFingerprint: "progress:a",
+    })).toEqual({ ok: false, reason: "max_repeat_count_exhausted" });
+  });
+
   it("exhausts before routing past the hard cap", () => {
     expect(applyTransitionBudget({
       counters: { transitions: 8, repeats: 2, edgeTraversals: { feedback: 2 } },
@@ -214,5 +254,114 @@ describe("loop transition budgets", () => {
       status: "routed",
       edge: legacyHumanGateGraph.edges[1],
     }));
+  });
+
+  it("charges an identical Human Gate rework only once against the repeat budget", () => {
+    const graph: LoopGraph = {
+      ...legacyHumanGateGraph,
+      limits: { maxStages: 3, maxRepeatCount: 1 },
+      edges: [
+        ...legacyHumanGateGraph.edges,
+        { id: "confirm-rework", source: "confirm", target: "work", kind: "feedback", outcome: "rework", maxTraversals: 4 },
+      ],
+      nodes: [
+        ...legacyHumanGateGraph.nodes,
+        { key: "work", label: "Work", type: "agent_action", executionTarget: "local", promptTemplate: "Work" },
+      ],
+    };
+    const decision: GateDecision = {
+      outcome: "rework",
+      reasonCode: "quality_below_threshold",
+      message: "Audit found the same issue",
+      evidenceRefs: ["review:chapter-1"],
+      selectedEdgeId: "confirm-rework",
+    };
+    const first = transitionLoopNode({
+      graph,
+      nodeKey: "confirm",
+      decision,
+      counters: { transitions: 0, repeats: 0, edgeTraversals: {} },
+      limits: { maxRepeatCount: 1, maxTransitions: 9 },
+    });
+    expect(first.status).toBe("routed");
+    if (first.status !== "routed") return;
+    expect(first.counters).toMatchObject({ repeats: 0 });
+    expect(first.counters.progressFingerprints?.["confirm-rework"]).toBeDefined();
+
+    expect(transitionLoopNode({
+      graph,
+      nodeKey: "confirm",
+      decision,
+      counters: first.counters,
+      limits: { maxRepeatCount: 1, maxTransitions: 9 },
+    })).toMatchObject({ status: "routed", counters: { repeats: 1 } });
+    const second = transitionLoopNode({
+      graph,
+      nodeKey: "confirm",
+      decision,
+      counters: first.counters,
+      limits: { maxRepeatCount: 1, maxTransitions: 9 },
+    });
+    if (second.status !== "routed") throw new Error("Expected second Gate route");
+
+    expect(transitionLoopNode({
+      graph,
+      nodeKey: "confirm",
+      decision,
+      counters: second.counters,
+      limits: { maxRepeatCount: 1, maxTransitions: 9 },
+    })).toEqual(expect.objectContaining({
+      status: "exhausted",
+      reason: "max_repeat_count_exhausted",
+    }));
+  });
+
+  it.each([
+    ["message", { message: "Audit found a new issue" }],
+    ["target", { targetNodeId: "end" }],
+    ["evidence", { evidenceRefs: ["review:chapter-2"] }],
+  ] as const)("lets a changed Human Gate %s advance without charging the repeat budget", (_label, change) => {
+    const graph: LoopGraph = {
+      ...legacyHumanGateGraph,
+      limits: { maxStages: 3, maxRepeatCount: 1 },
+      edges: [
+        ...legacyHumanGateGraph.edges,
+        { id: "confirm-rework", source: "confirm", target: "work", kind: "feedback", outcome: "rework", maxTraversals: 4 },
+      ],
+      nodes: [
+        ...legacyHumanGateGraph.nodes,
+        { key: "work", label: "Work", type: "agent_action", executionTarget: "local", promptTemplate: "Work" },
+      ],
+    };
+    const decision: GateDecision = {
+      outcome: "rework",
+      reasonCode: "quality_below_threshold",
+      message: "Audit found the same issue",
+      evidenceRefs: ["review:chapter-1"],
+      selectedEdgeId: "confirm-rework",
+    };
+    const first = transitionLoopNode({
+      graph,
+      nodeKey: "confirm",
+      decision,
+      counters: { transitions: 0, repeats: 0, edgeTraversals: {} },
+      limits: { maxRepeatCount: 1, maxTransitions: 9 },
+    });
+    expect(first.status).toBe("routed");
+    if (first.status !== "routed") return;
+
+    const next = transitionLoopNode({
+      graph,
+      nodeKey: "confirm",
+      decision: { ...decision, ...change },
+      counters: first.counters,
+      limits: { maxRepeatCount: 1, maxTransitions: 9 },
+    });
+    expect(next).toEqual(expect.objectContaining({ status: "routed" }));
+    if (next.status !== "routed") return;
+    expect(next.counters.repeats).toBe(0);
+    expect(next.counters.progressFingerprints?.[next.edge.id]).not.toBe(
+      first.counters.progressFingerprints?.[first.edge.id],
+    );
   });
 });

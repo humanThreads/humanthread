@@ -1,0 +1,62 @@
+{
+  "name": "@humanthread/plugin-sdk",
+  "version": "0.1.0",
+  "description": "Build, validate, package, and inspect HumanThread extension node plugins",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./test-fixture": {
+      "types": "./src/test-fixture.ts",
+      "import": "./src/test-fixture.ts"
+    }
+  },
+  "bin": {
+    "ht-plugin": "./dist/cli.js"
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "!dist/**/*.test.js",
+    "!dist/**/*.test.d.ts",
+    "!dist/test-fixture.js",
+    "!dist/test-fixture.d.ts",
+    "README.md",
+    "schema"
+  ],
+  "keywords": [
+    "humanthread",
+    "plugin",
+    "workflow",
+    "extension",
+    "sdk"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node ../../scripts/fix-node-esm-specifiers.mjs dist",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "pretest": "pnpm build",
+    "test": "vitest run src",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@humanthread/shared": "workspace:*",
+    "ajv": "8.20.0",
+    "jszip": "3.10.2",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.41",
+    "ajv-formats": "3.0.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.16"
+  }
+}

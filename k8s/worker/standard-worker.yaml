@@ -2,7 +2,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: humanthread-standard-worker-state
-  namespace: humanthread
+  namespace: etl
 spec:
   accessModes: [ReadWriteOnce]
   resources:
@@ -13,7 +13,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: humanthread-linux-worker
-  namespace: humanthread
+  namespace: etl
 spec:
   replicas: 1
   selector:
@@ -23,7 +23,7 @@ spec:
       labels: { app: humanthread-linux-worker }
     spec:
       imagePullSecrets:
-        - name: registry-credentials
+        - name: harbor-registry
       containers:
         - name: worker
           image: __IMAGE__
@@ -37,6 +37,14 @@ spec:
               value: "2"
             - name: HT_WORKER_CAPABILITIES
               value: '{"workspace":true,"files":true,"commands":true}'
+            - name: HT_WORKER_RESOURCES
+              value: '{"cpu":4,"memoryMb":16384,"gpu":0,"diskMb":102400}'
+            - name: HT_WORKER_NETWORK_POLICIES
+              value: '[]'
+            - name: HT_WORKER_ASSET_KINDS
+              value: '["text","image","video","node"]'
+            - name: HT_WORKER_SECRET_SCOPES
+              value: '["project"]'
             - name: HT_WORKER_HEALTH_PORT
               value: "8080"
             - name: HT_WORKER_POOL_TOKEN

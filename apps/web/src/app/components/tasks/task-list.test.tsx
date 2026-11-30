@@ -10,7 +10,7 @@ const tasks = [{
   status: { id: "status_1", name: "开发中", category: "in_progress", color: "#1f883d" },
   visibility: "project", priority: 2, startAt: null, dueAt: new Date("2026-07-20T08:00:00.000Z"),
   overdue: true, version: 3, createdAt: new Date("2026-07-18T00:00:00.000Z"), updatedAt: new Date("2026-07-22T00:00:00.000Z"),
-  createdById: "user_1", assignee: { id: "user_1", name: "Alice", avatarUrl: null },
+  createdById: "user_1", assignee: { id: "user_1", name: "Caoty", avatarUrl: null },
   project: { id: "project_1", name: "HumanThread" },
   blocker: { id: "blocker_1", reason: "等待安全审查", ownerUserId: "user_1", createdAt: new Date("2026-07-21T00:00:00.000Z") },
   labels: [{ id: "label_1", name: "安全", color: "#cf222e" }], childCount: 2, automation: null,
@@ -40,19 +40,20 @@ describe("TaskList", () => {
     expect(container.textContent).not.toContain("task_1");
   });
 
-  it("shows Loop progress and a status icon for automated tasks", () => {
+  it("不再渲染 Loop 进度条（列表只保留任务本体信息）", () => {
+    // 历史任务的 Loop 进度条已按要求全面移除，避免占位与视觉噪音。
     const { container } = render(<TaskList tasks={[{ ...tasks[0]!, loopRun: { id: "run_1", status: "paused", progress: { completed: 2, total: 5, percent: 40 }, pendingInteraction: null } }]} selectedTaskIds={[]} onSelectionChange={vi.fn()} onCommand={vi.fn()} />);
 
-    expect(screen.getAllByRole("progressbar", { name: "Loop 运行进度 40%" })).toHaveLength(2);
-    expect(screen.getAllByLabelText("Loop 状态：已暂停")).toHaveLength(2);
-    expect(container.querySelector("[data-testid=task-loop-indicator]")).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(container.querySelector("[data-testid=task-loop-indicator]")).toBeNull();
+    expect(screen.queryByLabelText(/Loop 状态/)).toBeNull();
   });
 
   it("selects rows, opens the full detail page, and sends inline status commands", async () => {
     const user = userEvent.setup();
     const onSelectionChange = vi.fn();
     const onCommand = vi.fn().mockResolvedValue(undefined);
-    render(<TaskList tasks={tasks} selectedTaskIds={[]} currentTaskId="task_1" queryString="relation=assigned&sort=due_asc" onSelectionChange={onSelectionChange} onCommand={onCommand} />);
+    render(<TaskList tasks={tasks} selectedTaskIds={[]} selectionMode currentTaskId="task_1" queryString="relation=assigned&sort=due_asc" onSelectionChange={onSelectionChange} onCommand={onCommand} />);
 
     await user.click(screen.getAllByRole("checkbox", { name: "选择完成内部发布与安全复核" })[0]!);
     expect(onSelectionChange).toHaveBeenCalledWith(["task_1"]);

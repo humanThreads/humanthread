@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "./route";
-import { resolveWorkbenchSession } from "../../../../lib/workbench/workbench-session";
+import { resolveWorkbenchIdentitySession } from "../../../../lib/workbench/workbench-session";
 import { getWorkbenchNotificationSummary } from "../../../../lib/workbench/workbench-notification-summary";
 import { getWorkbenchCompanyFilters } from "../../../../lib/workbench/workbench-companies";
 
 vi.mock("../../../../lib/workbench/workbench-session", () => ({
-  resolveWorkbenchSession: vi.fn(),
+  resolveWorkbenchIdentitySession: vi.fn(),
 }));
 
 vi.mock("../../../../lib/workbench/workbench-companies", () => ({
@@ -22,15 +22,14 @@ describe("GET /api/notifications/summary", () => {
   });
 
   it("returns the real unread count for the current session and selected space", async () => {
-    vi.mocked(resolveWorkbenchSession).mockResolvedValue({
+    vi.mocked(resolveWorkbenchIdentitySession).mockResolvedValue({
       loginEmail: "owner@example.com",
       selectedUserId: null,
       webSessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      account: { id: "user_owner", name: "Owner", email: "owner@example.com", status: "active", lastSeenAt: null, avatarUrl: null, avatarUpdatedAt: null, isSiteAdmin: false },
       context: {
         teamId: "team_1",
         userId: "user_owner",
-        projectId: "project_1",
-        matterTypeId: "matter_1",
       },
     });
     vi.mocked(getWorkbenchNotificationSummary).mockResolvedValue({
@@ -85,17 +84,7 @@ describe("GET /api/notifications/summary", () => {
   });
 
   it("rejects anonymous requests", async () => {
-    vi.mocked(resolveWorkbenchSession).mockResolvedValue({
-      loginEmail: null,
-      selectedUserId: null,
-      webSessionId: null,
-      context: {
-        teamId: "team_1",
-        userId: "user_owner",
-        projectId: "project_1",
-        matterTypeId: "matter_1",
-      },
-    });
+    vi.mocked(resolveWorkbenchIdentitySession).mockResolvedValue(null);
     vi.mocked(getWorkbenchCompanyFilters).mockResolvedValue([
       { key: "all", label: "全部", companyId: null, ownerType: null },
     ]);

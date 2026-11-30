@@ -8,7 +8,6 @@ import {
 import { SettingsFormActions } from "../../components/settings-form";
 
 const INITIAL_STATE: WorkbenchSettingsActionState = { ok: false };
-const INPUT_CLASS = "rounded-md border border-[#8c959f] bg-white px-3 py-2 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10";
 
 export function CompanyProfileForm({
   companyId,
@@ -53,22 +52,21 @@ export function CompanyProfileForm({
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-4 md:max-w-2xl">
+    <form onSubmit={submit} className="dashboard-settings-form">
       <input type="hidden" name="companyId" value={companyId} />
-      <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
-        公司简介
+      <label className="dashboard-field dashboard-field--wide dashboard-field--block">
+        <span>公司简介</span>
         <textarea
           name="description"
           rows={5}
           value={description}
           onChange={(event) => setDescription(event.target.value)}
           placeholder="介绍公司定位、团队协作方式或空间用途"
-          className={INPUT_CLASS}
         />
       </label>
-      <label className="grid gap-1.5 text-sm font-semibold text-[#24292f] md:max-w-sm">
-        认证等级
-        <select name="certificationLevel" value={certificationLevel} onChange={(event) => setCertificationLevel(event.target.value)} className={INPUT_CLASS}>
+      <label className="dashboard-field">
+        <span>认证等级</span>
+        <select name="certificationLevel" value={certificationLevel} onChange={(event) => setCertificationLevel(event.target.value)}>
           <option value="none">未认证</option>
           <option value="normal">普通认证</option>
           <option value="vip">会员认证</option>

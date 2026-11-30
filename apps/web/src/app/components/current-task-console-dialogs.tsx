@@ -48,18 +48,18 @@ function CurrentTaskActionDialog({
         type="button"
         aria-label="关闭弹窗"
         onClick={onClose}
-        className="absolute inset-0 bg-[#1f2328]/50"
+        className="absolute inset-0 bg-[#17233a]/50"
       />
-      <div className="relative mx-auto mt-24 w-[min(92vw,560px)] rounded-2xl border border-[#d0d7de] bg-white shadow-[0_24px_60px_rgba(31,35,40,0.24)]">
-        <div className="flex items-start justify-between gap-4 border-b border-[#d8dee4] px-5 py-4">
+      <div className="relative mx-auto mt-24 w-[min(92vw,560px)] rounded-2xl border border-[#ccd5e1] bg-white shadow-[0_24px_60px_rgba(31,35,40,0.24)]">
+        <div className="flex items-start justify-between gap-4 border-b border-[#dde4ee] px-5 py-4">
           <div>
-            <h3 className="text-base font-semibold text-[#24292f]">{title}</h3>
-            <p className="mt-1 text-sm leading-6 text-[#57606a]">{description}</p>
+            <h3 className="text-base font-semibold text-[#17233a]">{title}</h3>
+            <p className="mt-1 text-sm leading-6 text-[#5d6b83]">{description}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="grid h-8 w-8 place-items-center rounded-full text-[#57606a] transition hover:bg-[#f6f8fa] hover:text-[#24292f]"
+            className="grid h-8 w-8 place-items-center rounded-full text-[#5d6b83] transition hover:bg-[#f2f5fa] hover:text-[#17233a]"
             aria-label="关闭"
           >
             ×
@@ -96,7 +96,7 @@ function ReasonDialogForm({
         <input type="hidden" name="taskId" value={taskId} />
         <input type="hidden" name="actionType" value={actionType} />
         {actionType !== "complete" ? (
-          <label className="grid gap-1 text-sm font-semibold text-[#24292f]">
+          <label className="grid gap-1 text-sm font-semibold text-[#17233a]">
             原因 / 说明
             <input
               name="reason"
@@ -105,11 +105,11 @@ function ReasonDialogForm({
               value={reason}
               onChange={(event) => setReason(event.target.value)}
               placeholder={actionType === "follow_up" ? "输入跟进说明" : "输入原因"}
-              className="rounded-md border border-[#d0d7de] bg-white px-3 py-2 text-sm font-normal outline-none focus:border-[#0969da]"
+              className="rounded-md border border-[#ccd5e1] bg-white px-3 py-2 text-sm font-normal outline-none focus:border-[#0969da]"
             />
           </label>
         ) : (
-          <div className="rounded-md border border-[#d0d7de] bg-[#f6f8fa] px-3 py-2 text-sm text-[#57606a]">
+          <div className="rounded-md border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-2 text-sm text-[#5d6b83]">
             确认后会把当前任务标记为完成。
           </div>
         )}
@@ -147,7 +147,7 @@ function TransferDialogForm({
       <form action={submitWorkbenchTaskAction} className="grid gap-4">
         <input type="hidden" name="taskId" value={taskId} />
         <input type="hidden" name="actionType" value="transfer" />
-        <label className="grid gap-1 text-sm font-semibold text-[#24292f]">
+        <label className="grid gap-1 text-sm font-semibold text-[#17233a]">
           转交对象 ID
           <input
             name="targetUserId"
@@ -156,10 +156,10 @@ function TransferDialogForm({
             value={targetUserId}
             onChange={(event) => setTargetUserId(event.target.value)}
             placeholder="输入转交对象 ID"
-            className="rounded-md border border-[#d0d7de] bg-white px-3 py-2 text-sm font-normal outline-none focus:border-[#0969da]"
+            className="rounded-md border border-[#ccd5e1] bg-white px-3 py-2 text-sm font-normal outline-none focus:border-[#0969da]"
           />
         </label>
-        <label className="grid gap-1 text-sm font-semibold text-[#24292f]">
+        <label className="grid gap-1 text-sm font-semibold text-[#17233a]">
           原因 / 说明
           <input
             name="reason"
@@ -168,7 +168,7 @@ function TransferDialogForm({
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             placeholder="输入转交原因"
-            className="rounded-md border border-[#d0d7de] bg-white px-3 py-2 text-sm font-normal outline-none focus:border-[#0969da]"
+            className="rounded-md border border-[#ccd5e1] bg-white px-3 py-2 text-sm font-normal outline-none focus:border-[#0969da]"
           />
         </label>
         <div className="flex justify-end gap-2">
@@ -249,7 +249,7 @@ export function CurrentTaskActionDialogs({
         <form action={submitWorkbenchTaskAction} className="grid gap-4">
           <input type="hidden" name="taskId" value={taskId} />
           <input type="hidden" name="actionType" value="start" />
-          <div className="rounded-md border border-[#d0d7de] bg-[#f6f8fa] px-3 py-2 text-sm text-[#57606a]">
+          <div className="rounded-md border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-2 text-sm text-[#5d6b83]">
             当前任务开始后，将进入执行状态。
           </div>
           <div className="flex justify-end gap-2">
@@ -276,7 +276,7 @@ export function CurrentTaskActionDialogs({
           <input type="hidden" name="taskId" value={taskId} />
           <input type="hidden" name="projectPath" value={projectPath ?? ""} />
           <input type="hidden" name="command" value={command ?? ""} />
-          <div className="rounded-md border border-[#d0d7de] bg-[#f6f8fa] px-3 py-2 text-sm text-[#57606a]">
+          <div className="rounded-md border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-2 text-sm text-[#5d6b83]">
             {projectPath ? `目录：${projectPath}` : "目录未配置"}
             <br />
             {command ? `命令：${command}` : "命令未配置"}

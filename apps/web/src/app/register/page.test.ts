@@ -57,4 +57,18 @@ describe("Register page", () => {
     expect(markup).toContain('value="company"');
     expect(markup).toContain('name="companyName"');
   });
+
+  it("uses the same landing glass language as the login page", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const markup = renderToStaticMarkup(await (await import("./page")).default({}));
+
+    expect(markup).toContain('class="ht-public-home auth-shell"');
+    expect(markup).toContain('data-material="clear"');
+    expect(markup).toContain("process-backdrop");
+    expect(markup).toContain("auth-card glass-surface");
+    expect(markup).toContain("auth-choice");
+    expect(markup).toContain("primary-action auth-submit");
+    expect(markup).toContain("auth-secondary-button");
+    expect(markup).not.toContain("bg-[radial-gradient");
+  });
 });

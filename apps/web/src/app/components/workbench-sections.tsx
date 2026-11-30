@@ -38,6 +38,7 @@ import {
   submitWorkbenchTaskAction,
 } from "../workbench/actions";
 import { CurrentTaskActionDialogs } from "./current-task-console-dialogs";
+import { resolveClientDownloadHrefFromEnv } from "../../lib/workbench/workbench-client-download";
 import { DeviceAuthorizationControl } from "./device-authorization-control";
 import { LocalAgentBindingCodePanel } from "./local-agent-binding-code-panel";
 import { LocalAgentTokenPanel } from "./local-agent-token-panel";
@@ -285,18 +286,18 @@ export function SelectedTaskContextPanel({
     >
       <div className="space-y-3">
         <div>
-          <div className="text-sm font-semibold text-[#24292f]">
+          <div className="text-sm font-semibold text-[#17233a]">
             {detail.task.workflow.title}
           </div>
-          <div className="mt-1 text-xs text-[#57606a]">
+          <div className="mt-1 text-xs text-[#5d6b83]">
             {detail.task.project.name}
             {detail.task.displayQueueLabel ? ` · ${detail.task.displayQueueLabel}` : ""}
           </div>
         </div>
-        <div className="text-sm leading-6 text-[#57606a]">
+        <div className="text-sm leading-6 text-[#5d6b83]">
           当前步骤：{detail.task.task.title}
         </div>
-        <div className="text-sm leading-6 text-[#57606a]">
+        <div className="text-sm leading-6 text-[#5d6b83]">
           下一步：{detail.nextAction.label}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -350,21 +351,21 @@ export function DashboardStatsCards({
             key={stat.key}
             href={href}
             className={[
-              "rounded-lg border bg-white p-4 transition hover:border-[#0969da] hover:bg-[#f6f8fa]",
+              "rounded-lg border bg-white p-4 transition hover:border-[#0969da] hover:bg-[#f2f5fa]",
               isActive
                 ? "border-[#0969da] bg-[#ddf4ff]"
-                : "border-[#d0d7de]",
+                : "border-[#ccd5e1]",
             ]
               .filter(Boolean)
               .join(" ")}
           >
-            <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#57606a]">
+            <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#5d6b83]">
               {stat.label}
             </div>
-            <div className="mt-2 text-3xl font-semibold tracking-[-0.03em] text-[#24292f]">
+            <div className="mt-2 text-3xl font-semibold tracking-[-0.03em] text-[#17233a]">
               {stat.count}
             </div>
-            <div className="mt-2 text-xs leading-5 text-[#57606a]">
+            <div className="mt-2 text-xs leading-5 text-[#5d6b83]">
               {stat.description}
             </div>
           </Link>
@@ -450,7 +451,7 @@ export function TaskInboxPanel({
                     "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
                     view.key === activeView
                       ? "border-[#0969da] bg-[#ddf4ff] text-[#0a3069]"
-                      : "border-[#d0d7de] bg-white text-[#57606a] hover:border-[#0969da] hover:text-[#0969da]",
+                      : "border-[#ccd5e1] bg-white text-[#5d6b83] hover:border-[#0969da] hover:text-[#0969da]",
                   ].join(" ")}
                 >
                   {view.label}
@@ -458,7 +459,7 @@ export function TaskInboxPanel({
               );
             })}
           </div>
-          <div className="text-xs font-medium text-[#57606a]">
+          <div className="text-xs font-medium text-[#5d6b83]">
             当前筛选：
             {savedView
               ? `${savedView === "today" ? "今日" : savedView === "unscheduled" ? "未安排" : savedView === "missing_context" ? "缺上下文" : savedView === "agent_ready" ? "Agent 可派单" : "阻塞"} · ${viewLabel}`
@@ -468,7 +469,7 @@ export function TaskInboxPanel({
             <div className="text-xs text-[#0969da]">模板状态：已应用 {templatePreset.title}</div>
           ) : null}
           {intentDefinition ? (
-            <div className="text-xs text-[#57606a]">视图状态：{intentDefinition.title}</div>
+            <div className="text-xs text-[#5d6b83]">视图状态：{intentDefinition.title}</div>
           ) : null}
         </div>
         {groups.length > 0 ? (
@@ -477,10 +478,10 @@ export function TaskInboxPanel({
             <div key={group.key}>
               <div className="mb-3 flex items-end justify-between gap-3">
                 <div>
-                  <div className="text-sm font-semibold text-[#24292f]">{group.title}</div>
-                  <div className="mt-1 text-xs text-[#57606a]">{group.description}</div>
+                  <div className="text-sm font-semibold text-[#17233a]">{group.title}</div>
+                  <div className="mt-1 text-xs text-[#5d6b83]">{group.description}</div>
                 </div>
-                <div className="text-xs font-medium text-[#57606a]">
+                <div className="text-xs font-medium text-[#5d6b83]">
                   {group.tasks.length} 项
                 </div>
               </div>
@@ -516,7 +517,7 @@ export function TaskInboxPanel({
                           ? "border-[#0969da] bg-[#ddf4ff]"
                           : isRiskTask
                             ? "border-[#cf222e] bg-[#fff5f5] hover:border-[#a40e26]"
-                          : "border-[#d0d7de] bg-white hover:border-[#8c959f]",
+                          : "border-[#ccd5e1] bg-white hover:border-[#97a5b7]",
                       ]
                         .filter(Boolean)
                         .join(" ")}
@@ -527,23 +528,23 @@ export function TaskInboxPanel({
                             <StatusPill tone={getTaskStatusTone(task.task.status)}>
                               {formatQueueTaskStatusLabel(task.task.status)}
                             </StatusPill>
-                            <span className="text-xs font-semibold text-[#57606a]">
+                            <span className="text-xs font-semibold text-[#5d6b83]">
                               阶段 · {task.task.title}
                             </span>
                           </div>
                           <Link
                             href={taskHref}
-                            className="mt-2 block text-base font-semibold text-[#24292f] hover:text-[#0969da]"
+                            className="mt-2 block text-base font-semibold text-[#17233a] hover:text-[#0969da]"
                           >
                             {task.workflow.title}
                           </Link>
-                          <div className="mt-2 text-sm text-[#57606a]">
+                          <div className="mt-2 text-sm text-[#5d6b83]">
                             {task.project.name} · {task.project.spaceLabel ?? "公司空间"}
                             {formatTaskQueueLabel(task)
                               ? ` · ${formatTaskQueueLabel(task)}`
                               : ""}
                           </div>
-                          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[#57606a]">
+                          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[#5d6b83]">
                             <span>负责人 · {task.assignee.name}</span>
                             <span>优先级 {formatTaskPriorityLabel(task.priority)}</span>
                             <span>{task.timeBucketLabel}</span>
@@ -553,7 +554,7 @@ export function TaskInboxPanel({
                               {environmentHints.map((hint) => (
                                 <span
                                   key={`${task.task.id}:${hint}`}
-                                  className="rounded-full border border-[#d0d7de] bg-[#f6f8fa] px-2 py-0.5 font-medium text-[#57606a]"
+                                  className="rounded-full border border-[#ccd5e1] bg-[#f2f5fa] px-2 py-0.5 font-medium text-[#5d6b83]"
                                 >
                                   {hint}
                                 </span>
@@ -567,7 +568,7 @@ export function TaskInboxPanel({
                           ) : null}
                           <SmallTaskActionRow task={task} taskHref={taskHref} />
                         </div>
-                        <div className="shrink-0 text-xs text-[#57606a]">
+                        <div className="shrink-0 text-xs text-[#5d6b83]">
                           最后活动 {formatWorkbenchDateTime(task.task.updatedAt)}
                         </div>
                       </div>
@@ -626,12 +627,12 @@ export function CurrentTaskConsole({
     >
       <div className="space-y-5">
         <div>
-          <div className="text-xs font-semibold text-[#57606a]">当前阶段</div>
-          <h2 className="mt-1 text-2xl font-semibold text-[#24292f]">
+          <div className="text-xs font-semibold text-[#5d6b83]">当前阶段</div>
+          <h2 className="mt-1 text-2xl font-semibold text-[#17233a]">
             {detail.task.workflow.title}
           </h2>
-          <p className="mt-2 text-sm text-[#57606a]">{detail.task.task.title}</p>
-          <p className="mt-2 text-sm text-[#57606a]">
+          <p className="mt-2 text-sm text-[#5d6b83]">{detail.task.task.title}</p>
+          <p className="mt-2 text-sm text-[#5d6b83]">
             {detail.task.project.name}
             {formatTaskQueueLabel(detail.task)
               ? ` · ${formatTaskQueueLabel(detail.task)}`
@@ -639,7 +640,7 @@ export function CurrentTaskConsole({
           </p>
         </div>
 
-        <div className="grid gap-3 rounded-lg border border-[#d0d7de] bg-[#f6f8fa] p-4 sm:grid-cols-2">
+        <div className="grid gap-3 rounded-lg border border-[#ccd5e1] bg-[#f2f5fa] p-4 sm:grid-cols-2">
           {[
             ["负责人", detail.metadata.ownerLabel],
             ["Agent 协同", detail.metadata.agentLabel],
@@ -649,10 +650,10 @@ export function CurrentTaskConsole({
             ["项目", detail.metadata.projectLabel],
           ].map(([label, value]) => (
             <div key={label}>
-              <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#57606a]">
+              <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#5d6b83]">
                 {label}
               </div>
-              <div className="mt-1 text-sm font-medium text-[#24292f]">{value}</div>
+              <div className="mt-1 text-sm font-medium text-[#17233a]">{value}</div>
             </div>
           ))}
         </div>
@@ -662,7 +663,7 @@ export function CurrentTaskConsole({
         </Callout>
 
         {detail.workflowDescription ? (
-          <div className="rounded-md border border-[#d8dee4] bg-[#f6f8fa] p-3 text-sm leading-6 text-[#57606a]">
+          <div className="rounded-md border border-[#dde4ee] bg-[#f2f5fa] p-3 text-sm leading-6 text-[#5d6b83]">
             {detail.workflowDescription}
           </div>
         ) : null}
@@ -693,9 +694,9 @@ export function CurrentTaskConsole({
           }
         />
 
-        <div className="rounded-lg border border-[#d0d7de] bg-white">
-          <div className="border-b border-[#d8dee4] px-4 py-3">
-            <div className="text-sm font-semibold text-[#24292f]">
+        <div className="rounded-lg border border-[#ccd5e1] bg-white">
+          <div className="border-b border-[#dde4ee] px-4 py-3">
+            <div className="text-sm font-semibold text-[#17233a]">
               上下文完整度 {detail.context.complete} / {detail.context.total}
             </div>
           </div>
@@ -703,11 +704,11 @@ export function CurrentTaskConsole({
             {detail.context.items.map((item) => (
               <div
                 key={item.key}
-                className="flex items-start justify-between gap-3 rounded-md border border-[#d8dee4] bg-[#f6f8fa] px-3 py-2"
+                className="flex items-start justify-between gap-3 rounded-md border border-[#dde4ee] bg-[#f2f5fa] px-3 py-2"
               >
                 <div>
-                  <div className="text-sm font-semibold text-[#24292f]">{item.label}</div>
-                  <div className="mt-1 text-xs leading-5 text-[#57606a]">{item.detail}</div>
+                  <div className="text-sm font-semibold text-[#17233a]">{item.label}</div>
+                  <div className="mt-1 text-xs leading-5 text-[#5d6b83]">{item.detail}</div>
                 </div>
                 <StatusPill tone={item.complete ? "success" : "default"}>
                   {item.complete ? "已就绪" : "待补齐"}
@@ -719,16 +720,16 @@ export function CurrentTaskConsole({
 
         {detail.relatedDocuments.length > 0 ? (
           <div>
-            <div className="text-sm font-semibold text-[#24292f]">相关文档</div>
+            <div className="text-sm font-semibold text-[#17233a]">相关文档</div>
             <div className="mt-3 space-y-2">
               {detail.relatedDocuments.map((document) => (
                 <Link
                   key={document.id}
                   href={`/projects/${encodeURIComponent(document.projectId)}/documents/${encodeURIComponent(document.id)}`}
-                  className="block rounded-md border border-[#d0d7de] bg-[#f6f8fa] px-3 py-2 text-sm text-[#24292f] hover:border-[#0969da]"
+                  className="block rounded-md border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-2 text-sm text-[#17233a] hover:border-[#0969da]"
                 >
                   <div className="font-medium">{document.title}</div>
-                  <div className="mt-1 text-xs text-[#57606a]">{document.path}</div>
+                  <div className="mt-1 text-xs text-[#5d6b83]">{document.path}</div>
                 </Link>
               ))}
             </div>
@@ -737,7 +738,7 @@ export function CurrentTaskConsole({
 
         {detail.risks.length > 0 ? (
           <div>
-            <div className="text-sm font-semibold text-[#24292f]">风险提示</div>
+            <div className="text-sm font-semibold text-[#17233a]">风险提示</div>
             <div className="mt-3 space-y-2">
               {detail.risks.map((risk) => (
                 <div
@@ -750,11 +751,11 @@ export function CurrentTaskConsole({
                         ? "border-[#d4a72c33] bg-[#fff8c5]"
                         : risk.tone === "blue"
                           ? "border-[#0969da33] bg-[#ddf4ff]"
-                          : "border-[#d0d7de] bg-[#f6f8fa]",
+                          : "border-[#ccd5e1] bg-[#f2f5fa]",
                   ].join(" ")}
                 >
-                  <div className="text-sm font-semibold text-[#24292f]">{risk.title}</div>
-                  <div className="mt-1 text-xs leading-5 text-[#57606a]">
+                  <div className="text-sm font-semibold text-[#17233a]">{risk.title}</div>
+                  <div className="mt-1 text-xs leading-5 text-[#5d6b83]">
                     {risk.description}
                   </div>
                 </div>
@@ -764,7 +765,7 @@ export function CurrentTaskConsole({
         ) : null}
 
         <div>
-          <div className="text-sm font-semibold text-[#24292f]">工作流时间线</div>
+          <div className="text-sm font-semibold text-[#17233a]">工作流时间线</div>
           <div className="mt-3 space-y-3">
             {detail.timelineEvents.map((event) => {
               const payloadLines = describeWorkbenchTimelinePayload(event.payload);
@@ -772,15 +773,15 @@ export function CurrentTaskConsole({
               return (
                 <div
                   key={event.id}
-                  className="rounded-md border border-[#d8dee4] bg-[#f6f8fa] px-3 py-3"
+                  className="rounded-md border border-[#dde4ee] bg-[#f2f5fa] px-3 py-3"
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <div className="text-sm font-semibold text-[#24292f]">{event.type}</div>
-                    <div className="text-xs text-[#57606a]">
+                    <div className="text-sm font-semibold text-[#17233a]">{event.type}</div>
+                    <div className="text-xs text-[#5d6b83]">
                       {formatWorkbenchDateTime(event.createdAt)}
                     </div>
                   </div>
-                  <div className="mt-1 text-sm text-[#57606a]">
+                  <div className="mt-1 text-sm text-[#5d6b83]">
                     {event.message ?? event.task.title}
                   </div>
                   {payloadLines.length > 0 ? (
@@ -807,16 +808,16 @@ function ExecutionHooksPanel({
 }) {
   return (
     <div>
-      <div className="text-sm font-semibold text-[#24292f]">执行联动</div>
+      <div className="text-sm font-semibold text-[#17233a]">执行联动</div>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {links.map((link) => (
           <Link
             key={link.href}
             href={link.href}
-            className="rounded-lg border border-[#d0d7de] bg-[#f6f8fa] px-3 py-3 transition hover:border-[#0969da] hover:bg-[#ddf4ff]"
+            className="rounded-lg border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-3 transition hover:border-[#0969da] hover:bg-[#ddf4ff]"
           >
-            <div className="text-sm font-semibold text-[#24292f]">{link.label}</div>
-            <div className="mt-1 text-xs leading-5 text-[#57606a]">{link.description}</div>
+            <div className="text-sm font-semibold text-[#17233a]">{link.label}</div>
+            <div className="mt-1 text-xs leading-5 text-[#5d6b83]">{link.description}</div>
           </Link>
         ))}
       </div>
@@ -865,14 +866,14 @@ export function TimelinePanel({ events }: { events: TimelineEvent[] }) {
             const payloadLines = describeWorkbenchTimelinePayload(event.payload);
 
             return (
-              <div key={event.id} className="border-b border-[#d8dee4] pb-3 last:border-0 last:pb-0">
+              <div key={event.id} className="border-b border-[#dde4ee] pb-3 last:border-0 last:pb-0">
                 <div className="flex items-center justify-between gap-3">
-                  <div className="text-sm font-semibold text-[#24292f]">{event.type}</div>
-                  <div className="text-xs text-[#57606a]">
+                  <div className="text-sm font-semibold text-[#17233a]">{event.type}</div>
+                  <div className="text-xs text-[#5d6b83]">
                     {formatWorkbenchDateTime(event.createdAt)}
                   </div>
                 </div>
-                <div className="mt-1 text-sm text-[#57606a]">
+                <div className="mt-1 text-sm text-[#5d6b83]">
                   {event.message ?? event.task.title}
                 </div>
                 {payloadLines.length > 0 ? (
@@ -918,7 +919,7 @@ export function TeamSnapshotPanel({
               className={
                 member.user.id === selectedUserId
                   ? "rounded-full border border-[#0969da] bg-[#ddf4ff] px-3 py-1 text-xs font-semibold text-[#0969da]"
-                  : "rounded-full border border-[#d0d7de] bg-white px-3 py-1 text-xs font-semibold text-[#57606a]"
+                  : "rounded-full border border-[#ccd5e1] bg-white px-3 py-1 text-xs font-semibold text-[#5d6b83]"
               }
             >
               {member.user.name}
@@ -926,27 +927,27 @@ export function TeamSnapshotPanel({
           ))}
         </form>
       ) : (
-        <div className="mb-3 rounded-md border border-[#d0d7de] bg-[#f6f8fa] px-3 py-2 text-xs text-[#57606a]">
+        <div className="mb-3 rounded-md border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-2 text-xs text-[#5d6b83]">
           已启用邮箱登录会话。团队快照仅用于观察，不再通过按钮切换当前用户。
         </div>
       )}
       <div className="space-y-3">
         {members.map((member) => (
-          <div key={member.user.id} className="rounded-md border border-[#d0d7de] p-3">
+          <div key={member.user.id} className="rounded-md border border-[#ccd5e1] p-3">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-sm font-semibold text-[#24292f]">
+                <div className="text-sm font-semibold text-[#17233a]">
                   {member.user.name}
                 </div>
-                <div className="mt-1 text-xs text-[#57606a]">
+                <div className="mt-1 text-xs text-[#5d6b83]">
                   {member.user.status} · 队列 {member.queueLength}
                 </div>
               </div>
-              <div className="text-xs text-[#57606a]">
+              <div className="text-xs text-[#5d6b83]">
                 {formatWorkbenchDateTime(member.user.lastSeenAt)}
               </div>
             </div>
-            <div className="mt-2 text-sm text-[#57606a]">
+            <div className="mt-2 text-sm text-[#5d6b83]">
               {member.currentTask
                 ? `${member.currentTask.workflow.title} · ${member.currentTask.task.title}`
                 : "当前空闲"}
@@ -981,11 +982,11 @@ export function DeviceAgentPanel({
       <div className="space-y-3">
         {orderedDevices.length > 0 ? (
           orderedDevices.map((device) => (
-            <div key={device.id} className="rounded-md border border-[#d0d7de] p-3">
+            <div key={device.id} className="rounded-md border border-[#ccd5e1] p-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-sm font-semibold text-[#24292f]">{device.name}</div>
-                  <div className="mt-1 text-xs text-[#57606a]">
+                  <div className="text-sm font-semibold text-[#17233a]">{device.name}</div>
+                  <div className="mt-1 text-xs text-[#5d6b83]">
                     {device.platform} · {device.user.name}
                   </div>
                   <div
@@ -993,15 +994,15 @@ export function DeviceAgentPanel({
                   >
                     {getWorkbenchDeviceStatusLabel(device.status)}
                   </div>
-                  <div className="mt-2 text-xs leading-5 text-[#57606a]">
+                  <div className="mt-2 text-xs leading-5 text-[#5d6b83]">
                     {getWorkbenchDeviceStatusHint(device.status)}
                   </div>
-                  <div className="mt-2 rounded-md border border-[#d8dee4] bg-[#f6f8fa] px-2 py-1.5 text-xs leading-5 text-[#57606a]">
+                  <div className="mt-2 rounded-md border border-[#dde4ee] bg-[#f2f5fa] px-2 py-1.5 text-xs leading-5 text-[#5d6b83]">
                     <div>设备 ID：{device.id}</div>
                     <div>{getWorkbenchDeviceAuthorizationPrompt(device)}</div>
                   </div>
                 </div>
-                <div className="text-xs text-[#57606a]">
+                <div className="text-xs text-[#5d6b83]">
                   {formatWorkbenchDateTime(device.lastSeenAt)}
                 </div>
               </div>
@@ -1019,10 +1020,10 @@ export function DeviceAgentPanel({
           />
         )}
       </div>
-      <div className="mt-4 border-t border-[#d8dee4] pt-4">
+      <div className="mt-4 border-t border-[#dde4ee] pt-4">
         <LocalAgentBindingCodePanel userId={userId} />
       </div>
-      <div className="mt-4 border-t border-[#d8dee4] pt-4">
+      <div className="mt-4 border-t border-[#dde4ee] pt-4">
         <LocalAgentTokenPanel userId={userId} />
       </div>
     </Panel>
@@ -1055,25 +1056,25 @@ export function AgentCenterPanel({
       <div className="grid content-start gap-5">
         <Panel title="Agent 概览">
           <div className="grid gap-3 sm:grid-cols-4">
-            <div className="rounded-lg border border-[#d0d7de] bg-white p-4">
-              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#57606a]">可用 Agent</div>
-              <div className="mt-2 text-3xl font-semibold text-[#24292f]">{authorizedCount}</div>
-              <div className="mt-2 text-xs text-[#57606a]">已授权设备可直接接管任务</div>
+            <div className="rounded-lg border border-[#ccd5e1] bg-white p-4">
+              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#5d6b83]">可用 Agent</div>
+              <div className="mt-2 text-3xl font-semibold text-[#17233a]">{authorizedCount}</div>
+              <div className="mt-2 text-xs text-[#5d6b83]">已授权设备可直接接管任务</div>
             </div>
-            <div className="rounded-lg border border-[#d0d7de] bg-white p-4">
-              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#57606a]">待授权</div>
-              <div className="mt-2 text-3xl font-semibold text-[#24292f]">{pendingCount}</div>
-              <div className="mt-2 text-xs text-[#57606a]">等待人工确认的新设备</div>
+            <div className="rounded-lg border border-[#ccd5e1] bg-white p-4">
+              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#5d6b83]">待授权</div>
+              <div className="mt-2 text-3xl font-semibold text-[#17233a]">{pendingCount}</div>
+              <div className="mt-2 text-xs text-[#5d6b83]">等待人工确认的新设备</div>
             </div>
-            <div className="rounded-lg border border-[#d0d7de] bg-white p-4">
-              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#57606a]">活跃任务</div>
-              <div className="mt-2 text-3xl font-semibold text-[#24292f]">{activeTaskCount}</div>
-              <div className="mt-2 text-xs text-[#57606a]">当前收件箱中的进行中事项</div>
+            <div className="rounded-lg border border-[#ccd5e1] bg-white p-4">
+              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#5d6b83]">活跃任务</div>
+              <div className="mt-2 text-3xl font-semibold text-[#17233a]">{activeTaskCount}</div>
+              <div className="mt-2 text-xs text-[#5d6b83]">当前收件箱中的进行中事项</div>
             </div>
-            <div className="rounded-lg border border-[#d0d7de] bg-white p-4">
-              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#57606a]">MCP 凭据</div>
-              <div className="mt-2 text-3xl font-semibold text-[#24292f]">{credentialCount}</div>
-              <div className="mt-2 text-xs text-[#57606a]">可供 Agent 使用的凭据数量</div>
+            <div className="rounded-lg border border-[#ccd5e1] bg-white p-4">
+              <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#5d6b83]">MCP 凭据</div>
+              <div className="mt-2 text-3xl font-semibold text-[#17233a]">{credentialCount}</div>
+              <div className="mt-2 text-xs text-[#5d6b83]">可供 Agent 使用的凭据数量</div>
             </div>
           </div>
         </Panel>
@@ -1113,11 +1114,11 @@ export function AgentCenterPanel({
               先清风险任务
             </WorkbenchButton>
             <WorkbenchButton href="/settings/mcp" size="small">管理 MCP 凭据</WorkbenchButton>
-            <WorkbenchButton href="/downloads" size="small">下载 Agent</WorkbenchButton>
+            <WorkbenchButton href={resolveClientDownloadHrefFromEnv()} size="small">下载 Agent</WorkbenchButton>
           </div>
         </Panel>
         <Panel title="危险操作">
-          <div className="space-y-2 text-xs text-[#57606a]">
+          <div className="space-y-2 text-xs text-[#5d6b83]">
             <div>确认撤销授权</div>
             <div>确认生成绑定码</div>
             <div>确认生成新 Token</div>
@@ -1154,8 +1155,8 @@ export function QuickCreatePanel({
                 <div className="font-semibold">已应用{templatePreset.title}</div>
                 <div className="mt-1 text-xs leading-5">{templatePreset.description}</div>
               </div>
-              <div className="rounded-lg border border-[#d0d7de] bg-[#f6f8fa] px-4 py-3 text-xs leading-5 text-[#57606a]">
-                <div className="font-semibold text-[#24292f]">从模板创建事项</div>
+              <div className="rounded-lg border border-[#ccd5e1] bg-[#f2f5fa] px-4 py-3 text-xs leading-5 text-[#5d6b83]">
+                <div className="font-semibold text-[#17233a]">从模板创建事项</div>
                 <div className="mt-1">
                   预填阶段、优先级、验收标准、所需文档和 Agent 前置条件，创建后可继续细化。
                 </div>

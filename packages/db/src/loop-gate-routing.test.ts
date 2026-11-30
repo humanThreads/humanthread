@@ -48,9 +48,11 @@ function input(overrides: Record<string, unknown> = {}) {
 }
 
 function createFixture(overrides: {
+  nodeStatus?: string;
   transitions?: number;
   repeats?: number;
   edgeTraversals?: Record<string, number>;
+  usageAggregate?: Record<string, unknown>;
   maxRepeatCount?: number;
   maxTransitions?: number;
   latestTargetActivation?: number;
@@ -70,7 +72,7 @@ function createFixture(overrides: {
     loopRunId: "loop_run_1",
     nodeKey: "review",
     activationNo: 1,
-    status: "waiting_approval",
+    status: overrides.nodeStatus ?? "waiting_approval",
     version: 4,
     loopRun: {
       id: "loop_run_1",
@@ -80,7 +82,7 @@ function createFixture(overrides: {
       projectionVersion: 5,
       transitionCount: transitions,
       repeatCount: repeats,
-      usageAggregate: { transitions, repeats, edgeTraversals },
+      usageAggregate: overrides.usageAggregate ?? { transitions, repeats, edgeTraversals },
       budgetSnapshot: {
         maxStages: 4,
         maxRepeatCount: overrides.maxRepeatCount ?? 3,
@@ -165,14 +167,17 @@ describe("routeGateDecision", () => {
       data: expect.objectContaining({
         status: "running",
         transitionCount: 4,
-        repeatCount: 2,
+        repeatCount: 1,
         usageAggregate: {
           transitions: 4,
-          repeats: 2,
+          repeats: 1,
           edgeTraversals: {
             "start-work": 1,
             "work-review": 1,
             "review-work": 2,
+          },
+          progressFingerprints: {
+            "review-work": expect.stringMatching(/^fingerprint:/u),
           },
         },
       }),
@@ -191,8 +196,28 @@ describe("routeGateDecision", () => {
   });
 
   it.each([
-    ["max_repeat_count_exhausted", { repeats: 3 }],
-    ["edge_max_traversals_exhausted", { edgeTraversals: { "review-work": 3 } }],
+    ["max_repeat_count_exhausted", {
+      repeats: 3,
+      usageAggregate: {
+        transitions: 3,
+        repeats: 3,
+        edgeTraversals: { "start-work": 1, "work-review": 1, "review-work": 1 },
+        progressFingerprints: {
+          "review-work": "fingerprint:913c75786dd218dfea3d27702523565e2dd6498169dc4fd8247257c5faac444d",
+        },
+      },
+    }],
+    ["edge_max_traversals_exhausted", {
+      edgeTraversals: { "review-work": 3 },
+      usageAggregate: {
+        transitions: 3,
+        repeats: 1,
+        edgeTraversals: { "start-work": 1, "work-review": 1, "review-work": 3 },
+        progressFingerprints: {
+          "review-work": "fingerprint:913c75786dd218dfea3d27702523565e2dd6498169dc4fd8247257c5faac444d",
+        },
+      },
+    }],
     ["max_transitions_exhausted", { transitions: 15 }],
   ] as const)("stops with %s before creating another activation", async (reason, counters) => {
     const fixture = createFixture(counters);
@@ -222,6 +247,54 @@ describe("routeGateDecision", () => {
 
     expect(fixture.tx.loopNodeRun.updateMany).not.toHaveBeenCalled();
     expect(fixture.tx.loopRun.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("routes a Human Gate to any node in the frozen snapshot without an authored edge", async () => {
+    const fixture = createFixture();
+
+    await expect(routeGateDecision(input({
+      decision: {
+        ...decision,
+        targetNodeId: "end",
+        selectedEdgeId: "unused-because-a-target-is-declared",
+      },
+    }), { db: fixture.db })).resolves.toEqual({
+      status: "routed",
+      selectedEdgeId: "decision:end",
+      targetNodeRunId: "loop-node:loop_run_1:end:2",
+    });
+
+    expect(fixture.tx.loopNodeRun.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ nodeKey: "end", status: "ready" }),
+    }));
+  });
+
+  it("auto-routes a Human Gate that is still ready, without an execution attempt", async () => {
+    const fixture = createFixture({ nodeStatus: "ready" });
+
+    await expect(routeGateDecision({
+      ...input(),
+      autoAdopted: true,
+    }, { db: fixture.db })).resolves.toMatchObject({ status: "routed" });
+
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "node_run_review_1", status: "ready", version: 4 }),
+      data: expect.objectContaining({ status: "succeeded" }),
+    }));
+    const events = fixture.tx.orchestrationEvent.createMany.mock.calls[0]?.[0] as {
+      data: Array<{ payload: Record<string, unknown> }>;
+    };
+    expect(events.data[0]?.payload).toMatchObject({ autoAdopted: true });
+  });
+
+  it("rejects a Human Gate target that is not in the frozen snapshot", async () => {
+    const fixture = createFixture();
+
+    await expect(routeGateDecision(input({
+      decision: { ...decision, targetNodeId: "missing-node" },
+    }), { db: fixture.db })).rejects.toMatchObject({ code: "validation_failed" });
+
+    expect(fixture.tx.loopNodeRun.updateMany).not.toHaveBeenCalled();
   });
 
   it("returns a stored duplicate result without loading or mutating the gate", async () => {

@@ -61,7 +61,10 @@ describe("TaskCenter", () => {
 
   it("fills the workspace with relation views, toolbar, saved views and settings", () => {
     const { container } = render(<TaskCenter {...props} />);
-    expect(container.firstElementChild?.className).toContain("h-full min-h-0 overflow-hidden");
+    // The reviewed task page scrolls with the document instead of trapping the
+    // wheel inside a fixed-height inner scroller.
+    expect(container.firstElementChild?.className).not.toContain("overflow-hidden");
+    expect(container.firstElementChild?.className).not.toContain("overscroll");
     expect(screen.getByRole("link", { name: /分配给我/ })).toBeTruthy();
     expect(screen.getByRole("link", { name: /已归档/ })).toBeTruthy();
     expect(screen.getByRole("link", { name: "本周待办" })).toBeTruthy();
@@ -71,26 +74,85 @@ describe("TaskCenter", () => {
     expect(screen.getByRole("link", { name: "列表视图" })).toBeTruthy();
   });
 
-  it("submits search, multi-value status/project and sort as URL-backed filters", () => {
+  it("keeps row checkboxes hidden until batch selection is enabled", async () => {
+    const user = userEvent.setup();
+    const item = task("task_batch", "批量任务");
+    const { container } = render(<TaskCenter {...props} collection={{ ...props.collection, listRows: [item], total: 1 }} />);
+
+    expect(container.querySelector(".dashboard-table--tasks")?.className).not.toContain("is-selection-mode");
+    expect(screen.queryByLabelText("选择批量任务")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "批量操作" }));
+
+    expect(container.querySelector(".dashboard-table--tasks")?.className).toContain("is-selection-mode");
+    expect(screen.getByLabelText("选择批量任务")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "退出多选" })).toBeTruthy();
+  });
+
+  it("submits search and multi-value filters through the cascading filter", async () => {
+    const user = userEvent.setup();
     render(<TaskCenter {...props} queryString="spaceKey=personal&relation=assigned&view=list&status=todo&status=in_review&project=project_1&sort=due_asc" projects={[{ id: "project_1", name: "HumanThread" }]} />);
 
     const form = screen.getByRole("form", { name: "筛选任务" });
     expect(form.getAttribute("method")).toBe("get");
     expect(form.getAttribute("action")).toBe("/tasks");
     expect(screen.getByLabelText("搜索任务").getAttribute("name")).toBe("search");
-    expect(screen.getByLabelText("排序方式").getAttribute("name")).toBe("sort");
-    const statusInputs = [...form.querySelectorAll<HTMLInputElement>('input[type="checkbox"][name="status"]')];
+
+    await user.click(screen.getByTitle("筛选任务"));
+    // Facet one is the project list; the other facets live behind their tabs.
     const projectInputs = [...form.querySelectorAll<HTMLInputElement>('input[type="checkbox"][name="project"]')];
-    expect(statusInputs).toHaveLength(6);
     expect(projectInputs).toHaveLength(2);
+    expect(projectInputs.find((input) => input.value === "project_1")?.checked).toBe(true);
+    expect(projectInputs.find((input) => input.value === "__none__")?.checked).toBe(false);
+
+    await user.click(screen.getByRole("tab", { name: /^状态/u }));
+    const statusInputs = [...form.querySelectorAll<HTMLInputElement>('input[type="checkbox"][name="status"]')];
+    expect(statusInputs).toHaveLength(6);
     expect(statusInputs.find((input) => input.value === "todo")?.checked).toBe(true);
     expect(statusInputs.find((input) => input.value === "in_review")?.checked).toBe(true);
     expect(statusInputs.find((input) => input.value === "completed")?.checked).toBe(false);
-    expect(projectInputs.find((input) => input.value === "project_1")?.checked).toBe(true);
-    expect(projectInputs.find((input) => input.value === "__none__")?.checked).toBe(false);
+
     expect(form.querySelector('input[type="hidden"][name="spaceKey"]')?.getAttribute("value")).toBe("personal");
     expect(form.querySelector('input[type="hidden"][name="relation"]')?.getAttribute("value")).toBe("assigned");
     expect(form.querySelector('input[type="hidden"][name="view"]')?.getAttribute("value")).toBe("list");
+  });
+
+  it("sorts from the column headers instead of a toolbar control", () => {
+    render(<TaskCenter {...props} collection={{ ...props.collection, listRows: [task("task_1", "登录改造")], total: 1 }} queryString="spaceKey=personal&relation=all&view=list&sort=updated_desc" />);
+
+    expect(screen.queryByLabelText("排序方式")).toBeNull();
+    const prioritySort = screen.getByRole("link", { name: "按优先级排序" });
+    expect(prioritySort.getAttribute("href")).toContain("sort=priority_desc");
+    const dueSort = screen.getByRole("link", { name: "按截止时间排序" });
+    expect(dueSort.getAttribute("href")).toContain("sort=due_asc");
+  });
+
+  it("opens the reviewed quick view before navigating to the task detail page", () => {
+    render(<TaskCenter {...props} collection={{ ...props.collection, listRows: [task("task_1", "登录改造")], total: 1 }} queryString="spaceKey=personal&relation=all&view=list" />);
+
+    fireEvent.click(screen.getAllByRole("link", { name: "登录改造" })[0]!);
+
+    expect(screen.getByRole("dialog", { name: "登录改造" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "打开任务" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "开始任务" })).toBeTruthy();
+  });
+
+  it("portals the quick view outside the clipped dashboard view", () => {
+    render(
+      <div className="ht-dashboard">
+        <div className="dashboard-view" data-testid="clipping-view">
+          <TaskCenter {...props} collection={{ ...props.collection, listRows: [task("task_1", "登录改造")], total: 1 }} />
+        </div>
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "打开任务 登录改造" }));
+
+    const modal = document.querySelector<HTMLElement>("[data-task-modal]");
+    expect(modal).not.toBeNull();
+    expect(modal?.closest('[data-testid="clipping-view"]')).toBeNull();
+    expect(modal?.parentElement?.classList.contains("dashboard-modal-layer")).toBe(true);
+    expect(modal?.parentElement?.parentElement).toBe(document.body);
   });
 
   it("restores multi-value saved view filters into the URL", () => {

@@ -116,7 +116,7 @@ describe("GET /api/loops/:loopDefinitionId", () => {
       },
       nodeCatalog: [],
       subloopOptions: [],
-      platformCaps: { maxStages: 64, maxRepeatCount: 20, maxTransitions: 1024 },
+      platformCaps: { maxStages: 256, maxRepeatCount: 20, maxTransitions: 1024 },
     });
 
     const response = await GET(new Request("http://localhost/api/loops/loop_definition_1"), context);

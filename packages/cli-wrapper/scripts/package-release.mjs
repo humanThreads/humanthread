@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,14 +29,19 @@ function releaseManifest(sourceManifest) {
   return {
     name: sourceManifest.name,
     version: sourceManifest.version,
-    description: "HumanThread Agent CLI",
+    description: sourceManifest.description,
+    homepage: sourceManifest.homepage,
+    repository: sourceManifest.repository,
+    bugs: sourceManifest.bugs,
+    keywords: sourceManifest.keywords,
+    license: sourceManifest.license,
     type: "module",
     engines: { node: ">=22" },
     bin: {
       ht: "./dist/ht-cli.js",
       "ht-run": "./dist/cli.js",
     },
-    files: ["dist"],
+    files: ["dist", "README.md", "LICENSE"],
   };
 }
 
@@ -75,6 +80,8 @@ export async function packageRelease({
       join(stagingDirectory, "package.json"),
       `${JSON.stringify(releaseManifest(sourceManifest), null, 2)}\n`,
     );
+    copyFileSync(join(packageRoot, "README.md"), join(stagingDirectory, "README.md"));
+    copyFileSync(resolve(packageRoot, "../../LICENSE"), join(stagingDirectory, "LICENSE"));
     const packed = JSON.parse(execFileSync(
       "npm",
       ["pack", "--json", "--pack-destination", outputDirectory, stagingDirectory],

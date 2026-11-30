@@ -86,6 +86,10 @@ interface LoopNotificationStore {
       where: { id: string };
       data: { status: string; deliveryState: Record<string, unknown> };
     }): Promise<{ count: number }>;
+    updateMany(args: {
+      where: { recipientUserId: string; id: { in: string[] }; readAt: null };
+      data: { readAt: Date };
+    }): Promise<{ count: number }>;
   };
 }
 
@@ -129,6 +133,7 @@ const ACTION_REQUIRED_EVENTS = new Set([
   "loop.configuration.required",
   "loop.input.required",
   "loop.intervention.required",
+  "loop.continuation.blocked",
   "loop.reconciliation.required",
   "workflow_requirement_pending",
   "workflow_mention",
@@ -375,6 +380,26 @@ export async function listLoopNotificationIntents(
     take: limit,
   });
   return rows.map(projectRow);
+}
+
+/** Bulk variant used by the notification center's "mark all as read" action.
+    Takes explicit ids so the caller marks exactly the notifications it showed;
+    marking a whole project would silently consume intents the user never saw
+    (this account has thousands of non-in-app intents). */
+export async function markLoopNotificationIntentsRead(
+  input: { recipientUserId: string; notificationIds: readonly string[]; readAt?: Date },
+  dependencies: LoopNotificationDependencies = DEFAULT_DEPENDENCIES,
+): Promise<{ count: number }> {
+  const recipientUserId = requiredId(input.recipientUserId, "recipientUserId");
+  const notificationIds = [
+    ...new Set(input.notificationIds.map((notificationId) => requiredId(notificationId, "notificationId"))),
+  ];
+  if (notificationIds.length === 0) return { count: 0 };
+  const result = await dependencies.db.notificationIntent.updateMany({
+    where: { recipientUserId, id: { in: notificationIds }, readAt: null },
+    data: { readAt: input.readAt ?? new Date() },
+  });
+  return { count: result.count };
 }
 
 export async function markLoopNotificationIntentRead(

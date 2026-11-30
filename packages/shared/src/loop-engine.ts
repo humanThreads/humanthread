@@ -1,10 +1,39 @@
 import { z } from "zod";
+import { agentProviderSchema } from "./agent-provider";
+import { pluginDigestSchema, pluginPersistenceIdSchema } from "./plugin-installation";
 import { workflowInteractionPolicySchema } from "./workflow-interactions";
 
 const nodeKeySchema = z.string().min(1).max(96);
 const nodeLabelSchema = z.string().min(1).max(191);
 const nodeResponsibilitySchema = z.string().trim().max(4_000);
 const capabilitySchema = z.string().min(1).max(96);
+const workerRequirementAssetKindSchema = z.enum(["text", "image", "video", "node"]);
+const workerRequirementSecretScopeSchema = z.enum(["project", "company"]);
+const workerRequirementNetworkTargetSchema = z.object({
+  host: z.string().trim().min(1).max(253).refine(
+    (value) => !/[\s/?#@]/u.test(value),
+    "Network target must be a host name or address without credentials or a path",
+  ),
+  port: z.number().int().positive().max(65_535),
+  protocol: z.enum(["tcp", "https"]),
+}).strict();
+
+export const loopNodeWorkerRequirementsSchema = z.object({
+  cpu: z.number().positive().max(1_024).optional(),
+  memoryMb: z.number().int().positive().max(4_194_304).optional(),
+  gpu: z.number().int().nonnegative().max(128).optional(),
+  diskMb: z.number().int().positive().max(16_777_216).optional(),
+  durationMs: z.number().int().positive().max(7 * 24 * 60 * 60 * 1_000).optional(),
+  costUsd: z.number().finite().nonnegative().max(1_000_000).optional(),
+  assetKinds: z.array(workerRequirementAssetKindSchema).max(32)
+    .transform((values) => [...new Set(values)].sort()),
+  secretScopes: z.array(workerRequirementSecretScopeSchema).max(8)
+    .transform((values) => [...new Set(values)].sort()),
+  networkTargets: z.array(workerRequirementNetworkTargetSchema).max(256),
+}).strict();
+
+export type LoopNodeWorkerRequirements = z.infer<typeof loopNodeWorkerRequirementsSchema>;
+
 const schemaDefinition = z.unknown();
 const runtimeIdSchema = z.string().min(1).max(96);
 const runtimeWideIdSchema = z.string().min(1).max(128);
@@ -43,8 +72,7 @@ const projectRelativePathSchema = z.string().min(1).max(512).refine(
 );
 const projectRelativePathValuesSchema = z.array(projectRelativePathSchema).max(128)
   .transform((values) => [...new Set(values)].sort());
-
-export const executionTargetSchema = z.enum(["platform", "local", "either"]);
+export const executionTargetSchema = z.enum(["platform", "worker", "local", "either"]);
 export const reasoningEffortSchema = z.enum([
   "low",
   "medium",
@@ -74,6 +102,10 @@ const DURABLE_LOOP_AGENT_EVENT_TYPES = new Set([
   "worker.app_server.started",
   "worker.stage.completed",
   "worker.stage.failed",
+  // A transient provider failure does not end the stage: the Worker re-issues
+  // the turn on the same thread. The record explains why an Attempt that is
+  // still running briefly restarted its Codex turn.
+  "worker.turn.retrying",
   "worker.cleanup.started",
   "worker.cleanup.completed",
   "loop.node.execution_phase_changed",
@@ -167,6 +199,15 @@ export const loopFailureEnvelopeSchema = z.object({
     reason: z.string().trim().min(1).max(4_000),
     retryAfterMs: z.number().int().min(0).max(3_600_000).optional(),
   }).strict().optional(),
+  /**
+   * Node the stage itself decided the Run must return to. Platform Loops
+   * support returning to any node in the frozen Run snapshot, so a stage that
+   * can prove it worked on the wrong input does not need a hand-drawn feedback
+   * edge. The runtime still validates the node against the snapshot before
+   * routing; an unknown or boundary node keeps the stage in the normal
+   * failure/retry/intervention path.
+   */
+  suggestedRoute: nodeKeySchema.optional(),
   checkpoint: z.unknown().optional(),
   occurredAt: z.iso.datetime({ offset: true }),
 }).strict();
@@ -177,6 +218,13 @@ export const gateDecisionSchema = z.object({
   message: z.string().max(4_000),
   evidenceRefs: z.array(z.string().min(1).max(191)),
   selectedEdgeId: z.string().min(1).max(96),
+  /**
+   * Human Gate may return the Run to any node that exists in the immutable
+   * Run graph snapshot, not just to a node with a drawn edge. When present the
+   * platform routes a virtual decision to this node; the historical graph is
+   * never modified.
+   */
+  targetNodeId: nodeKeySchema.optional(),
 }).strict();
 
 export const loopEdgeDefinitionSchema = z.object({
@@ -199,6 +247,7 @@ const platformNodeShape = {
   label: nodeLabelSchema,
   offlinePolicy: offlinePolicySchema.optional().default("online_required"),
   requiredCapabilities: z.array(capabilitySchema).optional(),
+  workerRequirements: loopNodeWorkerRequirementsSchema.optional(),
 };
 
 const commonNodeShape = {
@@ -224,15 +273,34 @@ export const loopNodeDefinitionSchema = z.discriminatedUnion("type", [
   z.object({
     ...commonNodeShape,
     type: z.literal("platform_action"),
-    executionTarget: z.enum(["platform", "either"]),
+    executionTarget: z.enum(["platform", "worker", "either"]),
     action: z.string().min(1).max(191).optional(),
     config: z.unknown().optional(),
-  }).strict(),
+  }).strict().superRefine((node, context) => {
+    if (node.executionTarget === "worker" && node.action !== "worker.git.sync") {
+      context.addIssue({
+        code: "custom",
+        message: "Worker execution is reserved for the platform Worker Git sync action",
+        path: ["action"],
+      });
+    }
+  }),
   z.object({
     ...commonNodeShape,
     type: z.literal("condition"),
     executionTarget: z.literal("platform"),
     expression: z.unknown().optional(),
+  }).strict(),
+  z.object({
+    ...commonNodeShape,
+    type: z.literal("extension_action"),
+    executionTarget: z.literal("worker"),
+    packageId: z.string().trim().min(3).max(191),
+    packageVersion: z.string().trim().min(1).max(128),
+    packageDigest: pluginDigestSchema,
+    nodeType: z.string().trim().min(3).max(191),
+    projectGrantId: pluginPersistenceIdSchema,
+    config: z.unknown().optional(),
   }).strict(),
   z.object({
     ...commonNodeShape,
@@ -272,10 +340,10 @@ export const loopGraphSchema = z.object({
   outputSchema: schemaDefinition,
   retryPolicy: loopRetryPolicySchema.optional(),
   limits: z.object({
-    maxStages: z.number().int().positive().max(64),
+    maxStages: z.number().int().positive().max(256),
     maxRepeatCount: z.number().int().positive().max(20),
   }).strict(),
-  nodes: z.array(loopNodeDefinitionSchema).min(1).max(64),
+  nodes: z.array(loopNodeDefinitionSchema).min(1).max(256),
   edges: z.array(loopEdgeDefinitionSchema),
 }).strict();
 
@@ -289,10 +357,10 @@ export const loopGraphV2Schema = z.object({
   outputSchema: schemaDefinition,
   retryPolicy: loopRetryPolicySchema.optional(),
   limits: z.object({
-    maxStages: z.number().int().positive().max(64),
+    maxStages: z.number().int().positive().max(256),
     maxRepeatCount: z.number().int().positive().max(20),
   }).strict(),
-  nodes: z.array(loopNodeDefinitionSchema).min(1).max(64),
+  nodes: z.array(loopNodeDefinitionSchema).min(1).max(256),
   edges: z.array(loopEdgeDefinitionSchema),
   routingMetadata: z.record(nodeKeySchema, authoringRoutingMetadataSchema),
 }).strict();
@@ -311,12 +379,22 @@ export const platformLoopNodeDefinitionSchema = z.discriminatedUnion("type", [
   z.object({
     ...platformNodeShape,
     type: z.literal("platform_action"),
-    executionTarget: z.enum(["platform", "either"]),
+    executionTarget: z.enum(["platform", "worker", "either"]),
   }).strict(),
   z.object({
     ...platformNodeShape,
     type: z.literal("condition"),
     executionTarget: z.literal("platform"),
+  }).strict(),
+  z.object({
+    ...platformNodeShape,
+    type: z.literal("extension_action"),
+    executionTarget: z.literal("worker"),
+    packageId: z.string().trim().min(3).max(191),
+    packageVersion: z.string().trim().min(1).max(128),
+    packageDigest: pluginDigestSchema,
+    nodeType: z.string().trim().min(3).max(191),
+    projectGrantId: pluginPersistenceIdSchema,
   }).strict(),
   z.object({
     ...platformNodeShape,
@@ -360,16 +438,22 @@ export const platformLoopEdgeDefinitionSchema = z.object({
 export const platformLoopGraphSchema = z.object({
   schemaVersion: z.literal(1),
   limits: z.object({
-    maxStages: z.number().int().positive().max(64),
+    maxStages: z.number().int().positive().max(256),
     maxRepeatCount: z.number().int().positive().max(20),
   }).strict(),
-  nodes: z.array(platformLoopNodeDefinitionSchema).min(1).max(64),
+  nodes: z.array(platformLoopNodeDefinitionSchema).min(1).max(256),
   edges: z.array(platformLoopEdgeDefinitionSchema),
 }).strict();
 
 export const nodeRoutingMetadataSchema = z.object({
   responsibility: nodeResponsibilitySchema.pipe(z.string().min(1)),
-  allowedRouteTargets: z.array(nodeKeySchema).max(64)
+  /**
+   * Default destinations derived from the authored out-edges. This is NOT an
+   * allow-list: the drawn lines describe the default forward path, and the
+   * Router may return the Run to any non-start node in the frozen snapshot
+   * without an explicit feedback edge.
+   */
+  allowedRouteTargets: z.array(nodeKeySchema).max(256)
     .transform((values) => [...new Set(values)]),
 }).strict();
 
@@ -388,8 +472,18 @@ export const platformLoopNodeDefinitionV2Schema = z.discriminatedUnion("type", [
     executionTarget: z.enum(["local", "either"]),
     reasoningEffort: reasoningEffortSchema.optional(),
   }).strict(),
-  z.object({ ...platformRoutingNodeShape, type: z.literal("platform_action"), executionTarget: z.enum(["platform", "either"]) }).strict(),
+  z.object({ ...platformRoutingNodeShape, type: z.literal("platform_action"), executionTarget: z.enum(["platform", "worker", "either"]) }).strict(),
   z.object({ ...platformRoutingNodeShape, type: z.literal("condition"), executionTarget: z.literal("platform") }).strict(),
+  z.object({
+    ...platformRoutingNodeShape,
+    type: z.literal("extension_action"),
+    executionTarget: z.literal("worker"),
+    packageId: z.string().trim().min(3).max(191),
+    packageVersion: z.string().trim().min(1).max(128),
+    packageDigest: pluginDigestSchema,
+    nodeType: z.string().trim().min(3).max(191),
+    projectGrantId: pluginPersistenceIdSchema,
+  }).strict(),
   z.object({ ...platformRoutingNodeShape, type: z.literal("policy_gate"), executionTarget: z.literal("platform") }).strict(),
   z.object({ ...platformRoutingNodeShape, type: z.literal("human_gate"), executionTarget: z.literal("platform") }).strict(),
   z.object({ ...platformRoutingNodeShape, type: z.literal("wait_callback"), executionTarget: z.literal("platform") }).strict(),
@@ -407,11 +501,11 @@ export const platformLoopNodeDefinitionV2Schema = z.discriminatedUnion("type", [
 export const platformLoopGraphV2Schema = z.object({
   schemaVersion: z.literal(2),
   limits: z.object({
-    maxStages: z.number().int().positive().max(64),
+    maxStages: z.number().int().positive().max(256),
     maxRepeatCount: z.number().int().positive().max(20),
   }).strict(),
-  nodes: z.array(platformLoopNodeDefinitionV2Schema).min(1).max(64),
-  edges: z.array(platformLoopEdgeDefinitionSchema).max(256),
+  nodes: z.array(platformLoopNodeDefinitionV2Schema).min(1).max(256),
+  edges: z.array(platformLoopEdgeDefinitionSchema).max(1_024),
 }).strict().superRefine((graph, context) => {
   const nodesByStableId = new Map(graph.nodes.map((node) => [stableNodeId(node), node]));
   for (const [index, node] of graph.nodes.entries()) {
@@ -422,14 +516,6 @@ export const platformLoopGraphV2Schema = z.object({
         context.addIssue({
           code: "custom",
           message: `Allowed route target is outside the graph: ${targetId}`,
-          path: ["nodes", index, "allowedRouteTargets", targetIndex],
-        });
-        continue;
-      }
-      if (!graph.edges.some((edge) => edge.source === node.key && edge.target === target.key)) {
-        context.addIssue({
-          code: "custom",
-          message: `Allowed route target has no graph edge: ${targetId}`,
           path: ["nodes", index, "allowedRouteTargets", targetIndex],
         });
       }
@@ -537,7 +623,7 @@ export const offlineContinuationGrantSchema = z.object({
   agentProfileId: runtimeIdSchema,
   workspaceBindingId: runtimeIdSchema,
   snapshotDigest: graphDigestSchema,
-  allowedNodeIds: z.array(nodeKeySchema).max(64),
+  allowedNodeIds: z.array(nodeKeySchema).max(256),
 }).strict();
 
 export type RunGraphSnapshotV2 = z.infer<typeof runGraphSnapshotV2Schema>;
@@ -597,6 +683,7 @@ export const loopNodeRunStatusSchema = z.enum([
   "waiting_configuration",
   "waiting_approval",
   "waiting_input",
+  "waiting_tui_interaction",
   "retry_scheduled",
   "reconciliation_required",
   "succeeded",
@@ -638,6 +725,16 @@ export const loopConfigurationWaitingReasonSchema = z.enum([
   "worker_offline",
   "repository_credential_unverified",
   "grant_missing",
+  "plugin_capability_missing",
+  "plugin_grant_missing",
+  "plugin_installation_unavailable",
+  "plugin_scan_pending",
+  "worker_pool_not_allowed",
+  "worker_capability_mismatch",
+  "resource_limit_exceeded",
+  "network_not_allowed",
+  "data_boundary_violation",
+  "resource_policy_invalid",
 ]);
 export type LoopConfigurationWaitingReason = z.infer<
   typeof loopConfigurationWaitingReasonSchema
@@ -655,7 +752,7 @@ export const automationGrantSchema = z.object({
   spaceId: runtimeIdSchema,
   projectId: runtimeIdSchema,
   bindingIds: automationScopeValuesSchema,
-  nodeKeys: z.array(nodeKeySchema).max(64).transform((values) => [...new Set(values)].sort()),
+  nodeKeys: z.array(nodeKeySchema).max(256).transform((values) => [...new Set(values)].sort()),
   executionPlanes: z.array(z.enum(["platform", "local"])).min(1).max(2)
     .transform((values) => [...new Set(values)].sort()),
   deviceIds: automationScopeValuesSchema,
@@ -769,7 +866,7 @@ export const loopAssignmentSchema = z.object({
   grantSnapshot: z.unknown(),
   runtime: z.object({
     agentProfileId: runtimeIdSchema,
-    provider: z.enum(["codex", "claude"]),
+    provider: agentProviderSchema,
     runtimeProfileId: runtimeIdSchema,
     configurationVersion: positiveRuntimeIntegerSchema,
   }).strict(),
@@ -996,10 +1093,20 @@ export const loopTransitionCountersSchema = z.object({
     z.string().min(1).max(96),
     z.number().int().nonnegative().max(1_024),
   ),
+  /**
+   * Last observed progress fingerprint per decision key. Two traversals that
+   * share a fingerprint repeated identical routing, input, output and reason,
+   * so only those consume the repeat budget; a changed fingerprint proves the
+   * optimization loop made progress and advances automatically.
+   */
+  progressFingerprints: z.record(
+    z.string().min(1).max(96),
+    z.string().min(1).max(128),
+  ).optional(),
 }).strict();
 
 export const loopRuntimeBudgetSchema = z.object({
-  maxStages: z.number().int().positive().max(64).optional(),
+  maxStages: z.number().int().positive().max(256).optional(),
   maxRepeatCount: z.number().int().positive().max(20),
   maxTransitions: z.number().int().positive().max(1_024),
 }).strict();

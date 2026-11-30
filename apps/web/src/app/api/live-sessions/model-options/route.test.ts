@@ -43,6 +43,7 @@ describe("live session model options API", () => {
       workerPoolCapacity: 1,
     });
     mocks.resolveDirectWorkerRuntime.mockResolvedValue({
+      provider: "deepseek",
       endpoint: "https://model.example.com/v1",
       apiKey: "key",
       model: "gpt-5.6-terra",
@@ -62,7 +63,7 @@ describe("live session model options API", () => {
     expect(body.result.sites).toEqual([
       { id: "c".repeat(32), name: "mc", models: [{ name: "gpt-5.6-terra", label: "GPT-5.6 Terra" }] },
     ]);
-    expect(body.result.default).toMatchObject({ model: "gpt-5.6-terra", reasoningEffort: "high" });
+    expect(body.result.default).toMatchObject({ provider: "deepseek", model: "gpt-5.6-terra", reasoningEffort: "high" });
     expect(body.result.defaultSource).toBe("project-binding");
     expect(body.result.unavailableReason).toBeNull();
   });

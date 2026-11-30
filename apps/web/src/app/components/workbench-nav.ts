@@ -1,3 +1,6 @@
+// Nav plan carried over from the reviewed 2026M10 workbench sample: one flat
+// rail of 11 menus. Online sessions and Loop runs are no longer separate rail
+// entries; they are tabs inside the Agent and Loop centers.
 export const WORKBENCH_NAV_ITEMS = [
   {
     href: "/dashboard",
@@ -14,32 +17,11 @@ export const WORKBENCH_NAV_ITEMS = [
     icon: "tasks",
   },
   {
-    href: "/agents",
-    label: "Agent 中心",
-    compactLabel: "Agent",
-    key: "agents",
-    icon: "agent",
-  },
-  {
-    href: "/live-sessions",
-    label: "在线会话",
+    href: "/conversations",
+    label: "会话工作台",
     compactLabel: "会话",
-    key: "live-sessions",
-    icon: "agent",
-  },
-  {
-    href: "/loops",
-    label: "Loop 中心",
-    compactLabel: "Loop",
-    key: "loops",
-    icon: "loop",
-  },
-  {
-    href: "/loop-runs",
-    label: "运行记录",
-    compactLabel: "运行",
-    key: "loop-runs",
-    icon: "chart",
+    key: "conversations",
+    icon: "message",
   },
   {
     href: "/notifications",
@@ -49,18 +31,25 @@ export const WORKBENCH_NAV_ITEMS = [
     icon: "bell",
   },
   {
-    href: "/team",
-    label: "团队协作",
-    compactLabel: "团队",
-    key: "team",
-    icon: "users",
-  },
-  {
     href: "/projects",
     label: "项目空间",
     compactLabel: "项目",
     key: "projects",
     icon: "folder",
+  },
+  {
+    href: "/plugins",
+    label: "扩展中心",
+    compactLabel: "扩展",
+    key: "plugins",
+    icon: "puzzle",
+  },
+  {
+    href: "/team",
+    label: "智能团队",
+    compactLabel: "团队",
+    key: "team",
+    icon: "users",
   },
   {
     href: "/documents",
@@ -92,14 +81,21 @@ export const WORKBENCH_NAV_ITEMS = [
   },
 ] as const;
 
+// The reviewed sample renders one ungrouped rail; the group wrapper stays so the
+// mobile drawer and older layouts keep a single source of ordering.
 export const WORKBENCH_NAV_GROUPS = [
-  { key: "推进", label: "推进", items: ["workbench", "tasks", "notifications"] },
-  { key: "自动化", label: "自动化", items: ["loops", "agents", "live-sessions", "loop-runs"] },
-  { key: "协作", label: "协作", items: ["projects", "team", "documents"] },
-  { key: "复盘", label: "复盘", items: ["reports", "templates", "settings"] },
+  { key: "workbench", label: "", items: WORKBENCH_NAV_ITEMS.map((item) => item.key) },
 ] as const;
 
 export type WorkbenchNavGroup = (typeof WORKBENCH_NAV_GROUPS)[number];
 
 export type WorkbenchNavItem = (typeof WORKBENCH_NAV_ITEMS)[number];
 export type WorkbenchNavKey = WorkbenchNavItem["key"];
+
+// Routes that used to own a rail entry now highlight the menu that contains
+// them as a tab, matching the reviewed information architecture.
+export const WORKBENCH_NAV_ALIASES: Readonly<Record<string, WorkbenchNavKey>> = {
+  "live-sessions": "team",
+  "loop-runs": "team",
+  "loops": "team",
+};

@@ -16,6 +16,7 @@ import {
 
 const NOW = new Date("2026-08-23T08:00:00.000Z");
 const TOKEN_KEY = Buffer.alloc(32, 7).toString("base64");
+const PROCESS_EPOCH = "9".repeat(32);
 
 describe("worker pool repository", () => {
   let fixture: ReturnType<typeof createFixture>;
@@ -130,6 +131,189 @@ describe("worker pool repository", () => {
     }, fixture.dependencies)).resolves.toEqual([]);
   });
 
+  it("persists the worker process generation and refreshes it on re-registration", async () => {
+    const created = await createPool();
+    const first = await createWorkerPoolSession({
+      poolId: created.pool.id,
+      ownerUserId: "user_owner",
+      instanceId: "worker-disaster-1",
+      capabilities: {},
+      requestedConcurrency: 1,
+      processEpoch: "1".repeat(32),
+      now: NOW,
+      expiresAt: new Date("2026-08-23T09:00:00.000Z"),
+    }, fixture.dependencies);
+
+    expect(fixture.sessions.get(first.sessionId)).toMatchObject({ processEpoch: "1".repeat(32) });
+
+    const second = await createWorkerPoolSession({
+      poolId: created.pool.id,
+      ownerUserId: "user_owner",
+      instanceId: "worker-disaster-1",
+      capabilities: {},
+      requestedConcurrency: 1,
+      processEpoch: "2".repeat(32),
+      now: new Date("2026-08-23T08:05:00.000Z"),
+      expiresAt: new Date("2026-08-23T09:05:00.000Z"),
+    }, fixture.dependencies);
+
+    expect(second.sessionId).toBe(first.sessionId);
+    expect(fixture.sessions.get(second.sessionId)).toMatchObject({ processEpoch: "2".repeat(32) });
+  });
+
+  it("persists the resolved Codex profile and version on the session row", async () => {
+    const created = await createPool();
+    const session = await createWorkerPoolSession({
+      poolId: created.pool.id,
+      ownerUserId: "user_owner",
+      instanceId: "worker-disaster-1",
+      capabilities: {},
+      requestedConcurrency: 1,
+      processEpoch: PROCESS_EPOCH,
+      codexProfile: "standard-verified",
+      codexVersion: "0.160.0",
+      now: NOW,
+      expiresAt: new Date("2026-08-23T09:00:00.000Z"),
+    }, fixture.dependencies);
+
+    // 版本是排查「这台 Worker 到底跑哪个 Codex」的唯一入口。
+    expect(fixture.sessions.get(session.sessionId)).toMatchObject({
+      codexProfile: "standard-verified",
+      codexVersion: "0.160.0",
+    });
+  });
+
+  it("persists top-level plugin capabilities in the session claim snapshot", async () => {
+    const created = await createPool();
+    const pluginCapabilities = [{
+      packageId: "io.humanthread.examples.video-trim",
+      version: "0.1.0",
+      digest: `sha256:${"d".repeat(64)}`,
+      nodeType: "io.humanthread.examples.video.trim@1",
+      protocolVersion: 1 as const,
+      isolation: [{ engine: "linux_netns" as const, network: "none" as const, healthy: true }],
+      healthy: true,
+    }];
+    const session = await createWorkerPoolSession({
+      poolId: created.pool.id,
+      ownerUserId: "user_owner",
+      instanceId: "worker-disaster-1",
+      capabilities: { gpu: true },
+      pluginCapabilities,
+      requestedConcurrency: 1,
+      processEpoch: PROCESS_EPOCH,
+      now: NOW,
+      expiresAt: new Date("2026-08-23T09:00:00.000Z"),
+    }, fixture.dependencies);
+
+    expect(fixture.sessions.get(session.sessionId)).toMatchObject({
+      capabilities: {
+        gpu: true,
+        pluginCapabilities,
+      },
+    });
+    await expect(authenticateWorkerPoolSession({
+      poolId: created.pool.id,
+      sessionToken: session.sessionToken,
+      now: NOW,
+    }, fixture.dependencies)).resolves.toMatchObject({
+      capabilities: {
+        gpu: true,
+        pluginCapabilities,
+      },
+    });
+  });
+
+  it("persists and authenticates the registered resource observations", async () => {
+    const created = await createPool();
+    const resources = { cpu: 8, memoryMb: 16_384, gpu: 1, diskMb: 102_400 };
+    const networkPolicies = [{
+      engine: "linux_netns" as const,
+      network: "allowlisted" as const,
+      targets: [{ host: "models.internal.example", port: 443, protocol: "https" as const }],
+    }];
+    const session = await createWorkerPoolSession({
+      poolId: created.pool.id,
+      ownerUserId: "user_owner",
+      instanceId: "worker-disaster-1",
+      capabilities: {},
+      resources,
+      networkPolicies,
+      requestedConcurrency: 1,
+      processEpoch: PROCESS_EPOCH,
+      now: NOW,
+      expiresAt: new Date("2026-08-23T09:00:00.000Z"),
+    }, fixture.dependencies);
+    const activeRun = {
+      status: "running",
+      linuxWorkerPoolSessionId: session.sessionId,
+      leaseExpiresAt: new Date("2026-08-23T08:01:00.000Z"),
+    };
+    fixture.agentRuns.push(activeRun);
+
+    expect(fixture.sessions.get(session.sessionId)).toMatchObject({ resources, networkPolicies });
+    await expect(authenticateWorkerPoolSession({
+      poolId: created.pool.id,
+      sessionToken: session.sessionToken,
+      now: NOW,
+    }, fixture.dependencies)).resolves.toMatchObject({ resources, networkPolicies, health: "running" });
+  });
+
+  it("persists Worker asset and credential scopes in the claim snapshot", async () => {
+    const created = await createPool();
+    const session = await createWorkerPoolSession({
+      poolId: created.pool.id,
+      ownerUserId: "user_owner",
+      instanceId: "worker-disaster-1",
+      capabilities: {
+        assetKinds: ["image", "text", "video"],
+        secretScopes: ["company", "project"],
+      },
+      requestedConcurrency: 1,
+      processEpoch: PROCESS_EPOCH,
+      now: NOW,
+      expiresAt: new Date("2026-08-23T09:00:00.000Z"),
+    }, fixture.dependencies);
+
+    expect(fixture.sessions.get(session.sessionId)).toMatchObject({
+      capabilities: {
+        assetKinds: ["image", "text", "video"],
+        secretScopes: ["company", "project"],
+      },
+    });
+    await expect(authenticateWorkerPoolSession({
+      poolId: created.pool.id,
+      sessionToken: session.sessionToken,
+      now: NOW,
+    }, fixture.dependencies)).resolves.toMatchObject({
+      capabilities: {
+        assetKinds: ["image", "text", "video"],
+        secretScopes: ["company", "project"],
+      },
+    });
+  });
+
+  it("authenticates a pre-existing Session without network observations as fail-closed empty", async () => {
+    const created = await createPool();
+    const session = await createWorkerPoolSession({
+      poolId: created.pool.id,
+      ownerUserId: "user_owner",
+      instanceId: "legacy-worker-1",
+      capabilities: {},
+      processEpoch: PROCESS_EPOCH,
+      requestedConcurrency: 1,
+      now: NOW,
+      expiresAt: new Date("2026-08-23T09:00:00.000Z"),
+    }, fixture.dependencies);
+    fixture.sessions.get(session.sessionId)!.networkPolicies = null;
+
+    await expect(authenticateWorkerPoolSession({
+      poolId: created.pool.id,
+      sessionToken: session.sessionToken,
+      now: NOW,
+    }, fixture.dependencies)).resolves.toMatchObject({ networkPolicies: [] });
+  });
+
   it("projects live capacity and active Linux runs without exposing session credentials", async () => {
     const created = await createPool();
     const session = await createWorkerPoolSession({
@@ -137,6 +321,7 @@ describe("worker pool repository", () => {
       ownerUserId: "user_owner",
       instanceId: "worker-disaster-1",
       capabilities: { gpu: true },
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 2,
       now: NOW,
       expiresAt: new Date("2026-08-23T09:00:00.000Z"),
@@ -168,6 +353,7 @@ describe("worker pool repository", () => {
       ownerUserId: "user_owner",
       instanceId: "human-agent-01",
       capabilities: {},
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 1,
       now: NOW,
       expiresAt: new Date("2026-08-23T09:00:00.000Z"),
@@ -177,6 +363,7 @@ describe("worker pool repository", () => {
       ownerUserId: "user_owner",
       instanceId: "human-agent-02",
       capabilities: {},
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 1,
       now: new Date("2026-08-23T08:00:10.000Z"),
       expiresAt: new Date("2026-08-23T09:00:10.000Z"),
@@ -202,6 +389,7 @@ describe("worker pool repository", () => {
       runtime: "kubernetes",
       taskGroupName: "ht-agnet",
       capabilities: {},
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 1,
       now: NOW,
       expiresAt: new Date("2026-08-23T09:00:00.000Z"),
@@ -213,6 +401,7 @@ describe("worker pool repository", () => {
       runtime: "kubernetes",
       taskGroupName: "ht-agnet",
       capabilities: {},
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 1,
       now: new Date("2026-08-23T08:00:10.000Z"),
       expiresAt: new Date("2026-08-23T09:00:10.000Z"),
@@ -224,6 +413,7 @@ describe("worker pool repository", () => {
       runtime: "kubernetes",
       taskGroupName: "ht-agnet",
       capabilities: {},
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 1,
       now: new Date("2026-08-23T07:57:00.000Z"),
       expiresAt: new Date("2026-08-23T09:00:00.000Z"),
@@ -247,6 +437,7 @@ describe("worker pool repository", () => {
       ownerUserId: "user_owner",
       instanceId: "human-agent-01",
       capabilities: {},
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 1,
       now: NOW,
       expiresAt: new Date("2026-08-23T08:01:00.000Z"),
@@ -264,6 +455,26 @@ describe("worker pool repository", () => {
     );
   });
 
+  it("derives idle session health from server-side state instead of trusting the Worker payload", async () => {
+    const created = await createPool();
+    const session = await createWorkerPoolSession({
+      poolId: created.pool.id,
+      ownerUserId: "user_owner",
+      instanceId: "human-agent-idle",
+      capabilities: {},
+      processEpoch: PROCESS_EPOCH,
+      requestedConcurrency: 1,
+      now: NOW,
+      expiresAt: new Date("2026-08-23T08:01:00.000Z"),
+    }, fixture.dependencies);
+
+    await expect(authenticateWorkerPoolSession({
+      poolId: created.pool.id,
+      sessionToken: session.sessionToken,
+      now: NOW,
+    }, fixture.dependencies)).resolves.toMatchObject({ health: "idle" });
+  });
+
   it("updates the pool last-seen time when an instance registers", async () => {
     const created = await createPool();
     const registeredAt = new Date("2026-08-23T08:02:00.000Z");
@@ -273,6 +484,7 @@ describe("worker pool repository", () => {
       ownerUserId: "user_owner",
       instanceId: "worker-disaster-1",
       capabilities: { gpu: true },
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 2,
       now: registeredAt,
       expiresAt: new Date("2026-08-23T09:02:00.000Z"),
@@ -298,6 +510,7 @@ describe("worker pool repository", () => {
       instanceId: "worker-disaster-1",
       poolName: "standard-linux",
       capabilities: { gpu: true },
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 1,
       now: NOW,
       expiresAt: new Date("2026-08-23T09:00:00.000Z"),
@@ -335,6 +548,7 @@ describe("worker pool repository", () => {
       ownerUserId: "user_owner",
       instanceId: "worker-disaster-1",
       capabilities: { gpu: true },
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 2,
       now: NOW,
       expiresAt: new Date("2026-08-23T09:00:00.000Z"),
@@ -376,6 +590,7 @@ describe("worker pool repository", () => {
       ownerUserId: "user_owner",
       instanceId: "worker-disaster-1",
       capabilities: { gpu: true },
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 2,
       now: NOW,
       expiresAt: new Date("2026-08-23T09:00:00.000Z"),
@@ -407,6 +622,7 @@ describe("worker pool repository", () => {
       ownerUserId: "user_owner",
       instanceId: "worker-disaster-1",
       capabilities: { gpu: true },
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 2,
       now: NOW,
       expiresAt: new Date("2026-08-23T09:00:00.000Z"),
@@ -423,6 +639,7 @@ describe("worker pool repository", () => {
       ownerUserId: "user_owner",
       instanceId: "worker-disaster-1",
       capabilities: { gpu: true },
+      processEpoch: PROCESS_EPOCH,
       requestedConcurrency: 2,
       now: new Date("2026-08-23T08:06:00.000Z"),
       expiresAt: new Date("2026-08-23T09:06:00.000Z"),
@@ -462,12 +679,24 @@ describe("worker pool repository", () => {
 function createFixture() {
   const pools = new Map<string, Record<string, unknown>>();
   const sessions = new Map<string, Record<string, unknown>>();
+  const agentRuns: Array<Record<string, unknown>> = [];
   const audits: Array<Record<string, unknown>> = [];
   const tokens = ["htwp_first_token", "htwp_rotated_token"];
   const sessionTokens = ["htwps_initial_session_token", "htwps_refreshed_session_token"];
   let sequence = 0;
 
   const tx = {
+    agentRun: {
+      count: async ({ where }: { where: {
+        linuxWorkerPoolSessionId: string;
+        status: { in: string[] };
+        leaseExpiresAt: { gt: Date };
+      } }) => agentRuns.filter((run) => (
+        run.linuxWorkerPoolSessionId === where.linuxWorkerPoolSessionId
+        && where.status.in.includes(String(run.status))
+        && (run.leaseExpiresAt as Date).getTime() > where.leaseExpiresAt.gt.getTime()
+      )).length,
+    },
     workerPool: {
       findUnique: async ({ where }: { where: {
         id?: string;
@@ -568,6 +797,7 @@ function createFixture() {
   return {
     pools,
     sessions,
+    agentRuns,
     audits,
     dependencies: {
       db: { $transaction: async (callback: (value: typeof tx) => Promise<unknown>) => callback(tx) },

@@ -58,9 +58,7 @@ interface ProjectRow {
   localPath: string | null;
   defaultCommand: string | null;
   updatedAt: Date;
-  workflowInstances: Array<{
-    id: string;
-  }>;
+  _count: { workflowInstances: number };
   milestones?: Array<{ id: string; name: string }>;
 }
 
@@ -131,6 +129,28 @@ export interface GetWorkbenchProjectDetailInput {
 
 export type ProjectHealth = "healthy" | "at_risk" | "blocked" | "complete" | "unknown";
 
+// Project Center's everyday "all" view excludes resolved history. Explicit
+// status filters must be able to recover those records.
+export const DEFAULT_HIDDEN_PROJECT_STATUSES = ["completed", "cancelled", "archived"] as const;
+
+export interface GetProjectListItemsInput {
+  userId: string;
+  spaceId?: string;
+  companyId?: string;
+  ownerType?: "company" | "personal";
+  search?: string;
+  status?: string;
+  /** Applies only when no explicit status is requested, so terminal filters remain recoverable. */
+  excludeStatuses?: readonly string[];
+  health?: ProjectHealth;
+  now?: Date;
+  db?: {
+    project: { findMany: typeof prisma.project.findMany; count?: typeof prisma.project.count };
+    task: { groupBy: typeof prisma.task.groupBy };
+    user?: { findMany: typeof prisma.user.findMany };
+  };
+}
+
 export interface ProjectListItem {
   id: string;
   version?: number;
@@ -157,6 +177,7 @@ export interface ProjectHubView {
     startAt: Date | null;
     targetAt: Date | null;
     visibility: string;
+    companyId: string | null;
     developmentTemplateKey: string | null;
     developmentTemplateVersion: number | null;
     developmentTemplateConfig: unknown;
@@ -167,6 +188,7 @@ export interface ProjectHubView {
     environmentConfiguration: unknown;
     environmentConfigurationVersion: number;
     repositoryConfiguration: unknown;
+    mcpConfiguration: unknown;
     workerDeploymentConfiguration: unknown;
     developmentLoopVersionId: string | null;
     releaseLoopVersionId: string | null;
@@ -234,6 +256,7 @@ interface ProjectProjectionRow {
   objective?: string | null;
   ownerType: string;
   visibility: string;
+  companyId?: string | null;
   orchestrationStatus?: string | null;
   managerUserId?: string | null;
   ownerUser?: { id: string; name: string } | null;
@@ -251,6 +274,7 @@ interface ProjectProjectionRow {
   environmentConfiguration?: unknown;
   environmentConfigurationVersion?: number;
   repositoryConfiguration?: unknown;
+  mcpConfiguration?: unknown;
   workerDeploymentConfiguration?: unknown;
   loopBindings?: Array<{ bindingRole: string; activeVersionId: string }>;
   stages: ProjectProjectionStage[];
@@ -345,6 +369,7 @@ function projectSelect(): Prisma.ProjectSelect {
     objective: true,
     ownerType: true,
     visibility: true,
+    companyId: true,
     orchestrationStatus: true,
     managerUserId: true,
     ownerUser: { select: { id: true, name: true } },
@@ -361,6 +386,7 @@ function projectSelect(): Prisma.ProjectSelect {
     environmentConfiguration: true,
     environmentConfigurationVersion: true,
     repositoryConfiguration: true,
+    mcpConfiguration: true,
     workerDeploymentConfiguration: true,
     loopBindings: { where: { bindingRole: { in: ["task_development", "milestone_release"] } }, select: { bindingRole: true, activeVersionId: true } },
     updatedAt: true,
@@ -373,44 +399,128 @@ function projectSelect(): Prisma.ProjectSelect {
   };
 }
 
-export async function getProjectListItems(input: {
-  userId: string;
-  companyId?: string;
-  ownerType?: "company" | "personal";
-  search?: string;
-  status?: string;
-  health?: ProjectHealth;
-  now?: Date;
-  db?: { project: { findMany: typeof prisma.project.findMany }; user?: { findMany: typeof prisma.user.findMany } };
-}): Promise<ProjectListItem[]> {
+// List queries deliberately do not reuse the hub's configuration/task graph.
+function projectListSelect() {
+  return {
+    id: true, version: true, shortCode: true, spaceId: true, name: true,
+    description: true, objective: true, orchestrationStatus: true,
+    managerUserId: true, ownerUser: { select: { id: true, name: true } },
+    space: { select: { name: true } }, updatedAt: true,
+    stages: {
+      orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+      select: { id: true, milestones: {
+        orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+        select: { id: true, name: true, status: true, targetAt: true },
+      } },
+    },
+    // Health needs only existence, not every milestone or its risk text.
+    milestones: { where: { status: "at_risk" }, take: 1, select: { status: true } },
+  } satisfies Prisma.ProjectSelect;
+}
+
+function projectListWhere(input: GetProjectListItemsInput, now: Date): Prisma.ProjectWhereInput {
+  if (input.search && input.search.length > 500) throw new Error("项目搜索不能超过500个字符");
+  const and: Prisma.ProjectWhereInput[] = [buildAccessibleProjectWhere({
+    userId: input.userId,
+    ...(input.companyId ? { companyId: input.companyId } : {}),
+    ...(input.ownerType ? { ownerType: input.ownerType } : {}),
+  }) as Prisma.ProjectWhereInput];
+  if (input.status) {
+    and.push(input.status === "draft" ? { OR: [{ orchestrationStatus: "draft" }, { orchestrationStatus: null }] } : { orchestrationStatus: input.status });
+  } else if (input.excludeStatuses?.length) {
+    and.push({ OR: [{ orchestrationStatus: { notIn: [...input.excludeStatuses] } }, ...(input.excludeStatuses.includes("draft") ? [] : [{ orchestrationStatus: null }])] });
+  }
+  if (input.spaceId) and.push({ spaceId: input.spaceId });
+  // Preserve contains(name + " " + displayed excerpt), including a match that
+  // straddles the inserted space. A non-null objective hides description.
+  if (input.search) {
+    const search = input.search;
+    const alternatives: Prisma.ProjectWhereInput[] = [
+      { name: { contains: search } }, { objective: { contains: search } },
+      { objective: null, description: { contains: search } },
+    ];
+    for (let index = 0; index < search.length; index += 1) {
+      if (search[index] !== " ") continue;
+      const prefix = search.slice(0, index);
+      const suffix = search.slice(index + 1);
+      alternatives.push({ name: { endsWith: prefix }, OR: [
+        { objective: { startsWith: suffix } },
+        { objective: null, description: { startsWith: suffix } },
+        ...(suffix === "" ? [{ objective: null, description: null }] : []),
+      ] });
+    }
+    and.push({ OR: alternatives });
+  }
+  const complete: Prisma.ProjectWhereInput = { orchestrationStatus: { in: ["completed", "archived"] } };
+  const notComplete: Prisma.ProjectWhereInput = { OR: [{ orchestrationStatus: { notIn: ["completed", "archived"] } }, { orchestrationStatus: null }] };
+  const blocked: Prisma.ProjectWhereInput = { tasks: { some: { blockers: { some: { status: "active" } } } } };
+  const risk: Prisma.ProjectWhereInput = { OR: [
+    { tasks: { some: { statusCategory: { not: "completed" }, dueAt: { lt: now } } } },
+    { milestones: { some: { status: "at_risk" } } },
+  ] };
+  if (input.health === "complete") and.push(complete);
+  else if (input.health === "blocked") and.push(notComplete, blocked);
+  else if (input.health === "at_risk") and.push(notComplete, { NOT: blocked }, risk);
+  else if (input.health === "healthy") and.push(notComplete, { NOT: blocked }, { NOT: risk });
+  else if (input.health) and.push({ id: { in: [] } });
+  return { AND: and };
+}
+
+async function projectListRows(input: GetProjectListItemsInput, where: Prisma.ProjectWhereInput, now: Date, pagination?: { skip: number; take: number }): Promise<ProjectListItem[]> {
   const db = input.db ?? prisma;
-  const where: Prisma.ProjectWhereInput = buildAccessibleProjectWhere({ userId: input.userId, ...(input.companyId ? { companyId: input.companyId } : {}), ...(input.ownerType ? { ownerType: input.ownerType } : {}) }) as Prisma.ProjectWhereInput;
-  const rows = await db.project.findMany({ where, orderBy: [{ updatedAt: "desc" }, { name: "asc" }], select: projectSelect() }) as unknown as ProjectProjectionRow[];
-  const names = await managerNames(db as ProjectProjectionDb, rows.flatMap((row) => row.managerUserId ? [row.managerUserId] : []));
-  const now = input.now ?? new Date();
+  const rows = await db.project.findMany({ where, orderBy: [{ updatedAt: "desc" }, { name: "asc" }, { id: "asc" }], ...pagination, select: projectListSelect() }) as unknown as ProjectProjectionRow[];
+  if (rows.length === 0) return [];
+  const projectIds = rows.map((row) => row.id);
+  const aggregate = async (filter: Prisma.TaskWhereInput) => {
+    const groups = await db.task.groupBy({ by: ["projectId"], where: { projectId: { in: projectIds }, ...filter }, _count: { _all: true } });
+    return new Map(groups.map((group) => [group.projectId, group._count._all]));
+  };
+  const [names, open, overdue, blocked] = await Promise.all([
+    managerNames(db as ProjectProjectionDb, [...new Set(rows.flatMap((row) => row.managerUserId ? [row.managerUserId] : []))]),
+    aggregate({ statusCategory: { not: "completed" } }),
+    aggregate({ statusCategory: { not: "completed" }, dueAt: { lt: now } }),
+    // Completed tasks can still carry active blockers; preserve that contract.
+    aggregate({ blockers: { some: { status: "active" } } }),
+  ]);
   return rows.map((project) => {
-    const summary = projectTaskSummary(project.tasks, now);
-    const progress = stageProgress(project.stages);
-    const nextMilestone = nextDeliveryMilestone(project.stages);
+    const summary = { open: open.get(project.id) ?? 0, overdue: overdue.get(project.id) ?? 0, blocked: blocked.get(project.id) ?? 0, total: 0, completed: 0 };
     return {
-      id: project.id,
-      version: project.version ?? 1,
-      shortCode: project.shortCode ?? null,
-      spaceId: project.spaceId ?? "",
-      spaceLabel: project.space?.name ?? "未知空间",
-      name: project.name,
-      objectiveExcerpt: project.objective ?? project.description,
-      owner: projectOwner(project, names),
-      status: project.orchestrationStatus ?? "draft",
-      health: projectHealth(project, summary),
-      stageProgress: progress,
-      openTaskCount: summary.open,
-      overdueTaskCount: summary.overdue,
-      blockedTaskCount: summary.blocked,
-      nextMilestone,
-      updatedAt: project.updatedAt,
+      id: project.id, version: project.version ?? 1, shortCode: project.shortCode ?? null,
+      spaceId: project.spaceId ?? "", spaceLabel: project.space?.name ?? "未知空间", name: project.name,
+      objectiveExcerpt: project.objective ?? project.description, owner: projectOwner(project, names),
+      status: project.orchestrationStatus ?? "draft", health: projectHealth(project, summary),
+      stageProgress: stageProgress(project.stages), nextMilestone: nextDeliveryMilestone(project.stages),
+      openTaskCount: summary.open, overdueTaskCount: summary.overdue, blockedTaskCount: summary.blocked, updatedAt: project.updatedAt,
     };
-  }).filter((project) => (!input.search || `${project.name} ${project.objectiveExcerpt ?? ""}`.toLowerCase().includes(input.search.toLowerCase())) && (!input.status || project.status === input.status) && (!input.health || project.health === input.health));
+  });
+}
+
+/** Full accessible array for reports, MCP, desktop and document switchers. */
+export async function getProjectListItems(input: GetProjectListItemsInput): Promise<ProjectListItem[]> {
+  const now = input.now ?? new Date();
+  return projectListRows(input, projectListWhere(input, now), now);
+}
+
+export interface ProjectListPage {
+  items: ProjectListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** Explicit pagination is opt-in; predicates and count share the same SQL where. */
+export async function getProjectListPage(input: GetProjectListItemsInput & { page?: number; pageSize?: number }): Promise<ProjectListPage> {
+  const db = input.db ?? prisma;
+  const now = input.now ?? new Date();
+  const pageSize = Number.isSafeInteger(input.pageSize) && input.pageSize! > 0 ? Math.min(input.pageSize!, 100) : 24;
+  const page = Number.isSafeInteger(input.page) && input.page! > 0 && Number.isSafeInteger((input.page! - 1) * pageSize) ? input.page! : 1;
+  const where = projectListWhere(input, now);
+  if (!db.project.count) throw new Error("项目分页查询需要count支持");
+  const [total, items] = await Promise.all([
+    db.project.count({ where }),
+    projectListRows(input, where, now, { skip: (page - 1) * pageSize, take: pageSize }),
+  ]);
+  return { items, total, page, pageSize };
 }
 
 export async function getProjectHubView(input: { projectId: string; userId: string; now?: Date; db?: { project: { findFirst: typeof prisma.project.findFirst }; user?: { findMany: typeof prisma.user.findMany } }; canWriteProject?: (input: { userId: string; projectId: string }) => Promise<boolean> }): Promise<ProjectHubView | null> {
@@ -427,7 +537,7 @@ export async function getProjectHubView(input: { projectId: string; userId: stri
   const canWrite = await (input.canWriteProject ?? ((scope) => canWriteProject(scope.userId, scope.projectId)))({ userId: input.userId, projectId: input.projectId });
   const nextMilestone = nextDeliveryMilestone(row.stages);
   return {
-    project: { id: row.id, version: row.version ?? 1, shortCode: row.shortCode ?? null, spaceId: row.spaceId ?? "", spaceLabel: row.space?.name ?? "未知空间", name: row.name, objectiveExcerpt: row.objective ?? row.description, owner, status: row.orchestrationStatus ?? "draft", health, stageProgress: progress, openTaskCount: summary.open, overdueTaskCount: summary.overdue, blockedTaskCount: summary.blocked, nextMilestone, updatedAt: row.updatedAt, description: row.description, startAt: row.startAt ?? null, targetAt: row.targetAt ?? null, visibility: row.visibility, developmentTemplateKey: row.developmentTemplateKey ?? null, developmentTemplateVersion: row.developmentTemplateVersion ?? null, developmentTemplateConfig: row.developmentTemplateConfig ?? null, loopGroupConfig: row.loopGroupConfig ?? null, productionBranch: row.productionBranch ?? null, stagingBranch: row.stagingBranch ?? null, releaseAgentProfileId: row.releaseAgentProfileId ?? null, environmentConfiguration: row.environmentConfiguration ?? null, environmentConfigurationVersion: row.environmentConfigurationVersion ?? 1, repositoryConfiguration: row.repositoryConfiguration ?? null, workerDeploymentConfiguration: row.workerDeploymentConfiguration ?? null, developmentLoopVersionId: row.loopBindings?.find((binding) => binding.bindingRole === "task_development")?.activeVersionId ?? null, releaseLoopVersionId: row.loopBindings?.find((binding) => binding.bindingRole === "milestone_release")?.activeVersionId ?? null, capabilities: { edit: canWrite, manageMembers: canWrite, changeLifecycle: canWrite, manageRoadmap: canWrite } },
+    project: { id: row.id, version: row.version ?? 1, shortCode: row.shortCode ?? null, spaceId: row.spaceId ?? "", spaceLabel: row.space?.name ?? "未知空间", name: row.name, objectiveExcerpt: row.objective ?? row.description, owner, status: row.orchestrationStatus ?? "draft", health, stageProgress: progress, openTaskCount: summary.open, overdueTaskCount: summary.overdue, blockedTaskCount: summary.blocked, nextMilestone, updatedAt: row.updatedAt, description: row.description, startAt: row.startAt ?? null, targetAt: row.targetAt ?? null, visibility: row.visibility, companyId: row.companyId ?? null, developmentTemplateKey: row.developmentTemplateKey ?? null, developmentTemplateVersion: row.developmentTemplateVersion ?? null, developmentTemplateConfig: row.developmentTemplateConfig ?? null, loopGroupConfig: row.loopGroupConfig ?? null, productionBranch: row.productionBranch ?? null, stagingBranch: row.stagingBranch ?? null, releaseAgentProfileId: row.releaseAgentProfileId ?? null, environmentConfiguration: row.environmentConfiguration ?? null, environmentConfigurationVersion: row.environmentConfigurationVersion ?? 1, repositoryConfiguration: row.repositoryConfiguration ?? null, mcpConfiguration: row.mcpConfiguration ?? null, workerDeploymentConfiguration: row.workerDeploymentConfiguration ?? null, developmentLoopVersionId: row.loopBindings?.find((binding) => binding.bindingRole === "task_development")?.activeVersionId ?? null, releaseLoopVersionId: row.loopBindings?.find((binding) => binding.bindingRole === "milestone_release")?.activeVersionId ?? null, capabilities: { edit: canWrite, manageMembers: canWrite, changeLifecycle: canWrite, manageRoadmap: canWrite } },
     roadmap,
     health: { objectiveState: row.objective?.trim() ? "complete" : "missing", currentStageName: row.stages.find((stage) => ["active", "at_risk"].includes(stage.status)) ? projectStageName(row.stages.find((stage) => ["active", "at_risk"].includes(stage.status))!) : null, nextAction: row.objective?.trim() ? (summary.blocked > 0 ? "处理阻塞任务" : summary.overdue > 0 ? "处理逾期任务" : "推进下一交付节点") : "补充项目目标", blockers: summary.blocked, overdueTasks: summary.overdue },
     resources: { documents: row.documents?.length ?? 0, members: row.members?.length ?? 0, activities: 0, automationState: row.workflowInstances?.length ? "已自动化" : "未自动化" },
@@ -464,20 +574,11 @@ export async function getWorkbenchProjects(
       spaceId: true,
       name: true,
       description: true,
-      objective: true,
-      orchestrationStatus: true,
       localPath: true,
       defaultCommand: true,
       updatedAt: true,
-      workflowInstances: {
-        where: {
-          status: {
-            in: ["active", "pending"],
-          },
-        },
-        select: {
-          id: true,
-        },
+      _count: {
+        select: { workflowInstances: { where: { status: { in: ["active", "pending"] } } } },
       },
       milestones: {
         orderBy: { targetAt: "asc" },
@@ -494,7 +595,7 @@ export async function getWorkbenchProjects(
     localPath: project.localPath,
     defaultCommand: project.defaultCommand,
     updatedAt: project.updatedAt,
-    activeWorkflowCount: project.workflowInstances.length,
+    activeWorkflowCount: project._count.workflowInstances,
     milestones: (project.milestones ?? []).map((milestone) => ({ ...milestone, name: projectMilestoneName(milestone) })),
   }));
 }

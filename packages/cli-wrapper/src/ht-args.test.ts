@@ -37,7 +37,7 @@ describe("parseHtArgs", () => {
   });
 
   it("requires explicit resident Worker transport and state arguments", () => {
-    expect(() => parseHtArgs(["worker", "run"])).toThrow("--platform-url");
+    expect(() => parseHtArgs(["worker", "run"])).toThrow("exactly one");
     expect(parseHtArgs([
       "worker", "run",
       "--platform-url", "http://localhost:3000",
@@ -45,10 +45,35 @@ describe("parseHtArgs", () => {
       "--state-dir", "/var/lib/humanthread",
     ])).toEqual({
       command: "worker_run",
-      platformUrl: "http://localhost:3000",
-      poolTokenEnv: "HT_WORKER_POOL_TOKEN",
+      transport: {
+        kind: "pool",
+        platformUrl: "http://localhost:3000",
+        poolTokenEnv: "HT_WORKER_POOL_TOKEN",
+      },
       stateDir: "/var/lib/humanthread",
       json: false,
     });
+  });
+
+  it("accepts a protected Gateway session file without a pool token", () => {
+    expect(parseHtArgs([
+      "worker", "run",
+      "--gateway-session-file", "/run/humanthread-gateway-session.json",
+      "--state-dir", "/var/lib/humanthread",
+    ])).toEqual({
+      command: "worker_run",
+      transport: {
+        kind: "gateway",
+        gatewaySessionFile: "/run/humanthread-gateway-session.json",
+      },
+      stateDir: "/var/lib/humanthread",
+      json: false,
+    });
+    expect(() => parseHtArgs([
+      "worker", "run",
+      "--gateway-session-file", "/run/humanthread-gateway-session.json",
+      "--pool-token-env", "HT_WORKER_POOL_TOKEN",
+      "--state-dir", "/var/lib/humanthread",
+    ])).toThrow(/exactly one/u);
   });
 });

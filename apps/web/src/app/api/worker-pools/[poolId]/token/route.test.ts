@@ -38,30 +38,38 @@ describe("POST /api/worker-pools/:poolId/token", () => {
     vi.mocked(rotateWorkerPoolToken).mockResolvedValue({ bootstrapToken: "htwp_rotated", tokenVersion: 2 } as never);
   });
 
-  it("requires the signed-in user's current password before revealing a token", async () => {
+  it("retires legacy token reveal before authentication or database access", async () => {
     const { verifyPasswordHash } = await import("@/lib/workbench/workbench-auth");
+    const { prisma } = await import("@humanthread/db");
+    const { resolveWorkbenchApiActor } = await import("@/lib/workbench/workbench-api-session");
     const { revealWorkerPoolToken } = await import("@humanthread/db");
     vi.mocked(verifyPasswordHash).mockReturnValue(true);
 
     const response = await POST(request({ action: "reveal", password: "correct-password" }), context);
 
-    expect(response.status).toBe(200);
-    expect(verifyPasswordHash).toHaveBeenCalledWith({ password: "correct-password", passwordHash: "hash" });
-    expect(revealWorkerPoolToken).toHaveBeenCalledWith(expect.objectContaining({
-      poolId: "a".repeat(32), actorUserId: "user_1", reauthenticated: true,
-      scope: { ownerType: "personal", ownerUserId: "user_1", companyId: null },
-    }));
-    await expect(response.json()).resolves.toEqual({ bootstrapToken: "htwp_revealed" });
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toEqual({
+      ok: false,
+      code: "legacy_worker_path_retired",
+      error: "Worker 启动凭证已下线，请在公司管理的执行网关中重新接入 Worker。",
+      repairRoute: "/companies",
+    });
+    expect(resolveWorkbenchApiActor).not.toHaveBeenCalled();
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(verifyPasswordHash).not.toHaveBeenCalled();
+    expect(revealWorkerPoolToken).not.toHaveBeenCalled();
   });
 
-  it("rejects an incorrect password without revealing or rotating a token", async () => {
-    const { verifyPasswordHash } = await import("@/lib/workbench/workbench-auth");
+  it("retires token rotation without parsing malformed request bodies", async () => {
     const { revealWorkerPoolToken, rotateWorkerPoolToken } = await import("@humanthread/db");
-    vi.mocked(verifyPasswordHash).mockReturnValue(false);
 
-    const response = await POST(request({ action: "rotate", password: "wrong-password" }), context);
+    const response = await POST(new Request("http://localhost/api/worker-pools/pool/token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{not-valid-json",
+    }), context);
 
-    expect(response.status).toBe(401);
+    expect(response.status).toBe(410);
     expect(revealWorkerPoolToken).not.toHaveBeenCalled();
     expect(rotateWorkerPoolToken).not.toHaveBeenCalled();
   });

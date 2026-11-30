@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { LiveRelayRouter, MAX_OUTPUT_QUEUE_BYTES, parseRelayPhaseFrame } from "./router";
+import {
+  LiveRelayRouter,
+  MAX_OUTPUT_QUEUE_BYTES,
+  parseProxyRequestFrame,
+  parseRelayPhaseFrame,
+} from "./router";
 
 function attached(router: LiveRelayRouter, sessionId = "a".repeat(32)) {
   const sent: number[] = [];
@@ -16,6 +21,259 @@ function attached(router: LiveRelayRouter, sessionId = "a".repeat(32)) {
 }
 
 describe("LiveRelayRouter", () => {
+  it("accepts only relative page proxy requests", () => {
+    const frame = {
+      requestId: "request_1",
+      interactionId: "interaction_1",
+      method: "GET" as const,
+      path: "/pages/index.html",
+      headers: { accept: "text/html" },
+    };
+
+    expect(parseProxyRequestFrame(frame)).toEqual(frame);
+    expect(() => parseProxyRequestFrame({ ...frame, path: "https://evil.example/" }))
+      .toThrow(expect.objectContaining({ code: "live_session_invalid" }));
+    expect(() => parseProxyRequestFrame({ ...frame, path: "/pages/../secret.html" }))
+      .toThrow(expect.objectContaining({ code: "live_session_invalid" }));
+    expect(() => parseProxyRequestFrame({ ...frame, method: "POST" }))
+      .toThrow(expect.objectContaining({ code: "live_session_invalid" }));
+    expect(() => parseProxyRequestFrame({ ...frame, extra: true }))
+      .toThrow(expect.objectContaining({ code: "live_session_invalid" }));
+  });
+
+  it("carries the registered entry path to the execution side", () => {
+    // The Worker only learns which file to serve from this frame; without it
+    // the page bridge answers tui_page_not_found and the member sees nothing.
+    const frame = {
+      requestId: "request_entry",
+      interactionId: "interaction_entry",
+      method: "GET" as const,
+      path: "/smoke/interaction.html",
+      entryPath: "smoke/interaction.html",
+      headers: { accept: "text/html" },
+    };
+
+    expect(parseProxyRequestFrame(frame)).toEqual(frame);
+    expect(() => parseProxyRequestFrame({ ...frame, entryPath: "/etc/passwd" }))
+      .toThrow(expect.objectContaining({ code: "live_session_invalid" }));
+    expect(() => parseProxyRequestFrame({ ...frame, entryPath: "../escape.html" }))
+      .toThrow(expect.objectContaining({ code: "live_session_invalid" }));
+    expect(() => parseProxyRequestFrame({ ...frame, entryPath: "smoke/interaction.txt" }))
+      .toThrow(expect.objectContaining({ code: "live_session_invalid" }));
+  });
+
+  it("rejects a proxy response that exceeds the page size limit", () => {
+    const router = new LiveRelayRouter();
+    const sessionId = "6".repeat(32);
+    router.registerSession({ sessionId, firstSequence: 1, lastSequence: 0 });
+    router.attachViewer({
+      sessionId,
+      connectionId: "viewer_proxy",
+      lastSequence: 0,
+      send: () => undefined,
+      sendText: () => undefined,
+      disconnect: () => undefined,
+    });
+    router.requestPageProxy({
+      sessionId,
+      connectionId: "viewer_proxy",
+      requestId: "request_large",
+      interactionId: "interaction_1",
+      method: "GET",
+      path: "/pages/index.html",
+      headers: {},
+    });
+
+    expect(() => router.routePageProxyResponse(sessionId, {
+      requestId: "request_large",
+      status: 200,
+      contentType: "text/html",
+      bodyBase64: Buffer.alloc(512 * 1024 + 1).toString("base64"),
+      checksum: "a".repeat(64),
+    })).toThrow(expect.objectContaining({ code: "live_session_backpressure" }));
+  });
+
+  it("answers a pending page proxy request when the execution node disconnects", () => {
+    const router = new LiveRelayRouter();
+    const sessionId = "7".repeat(32);
+    router.registerExecution({ sessionId, connectionId: "exec_1", firstSequence: 1, lastSequence: 0 });
+    const viewerFrames: string[] = [];
+    router.attachViewer({
+      sessionId,
+      connectionId: "viewer_offline",
+      lastSequence: 0,
+      send: () => undefined,
+      sendText: (text) => viewerFrames.push(text),
+      disconnect: () => undefined,
+    });
+    const proxied: unknown[] = [];
+    router.attachPageProxySender(sessionId, (frame) => proxied.push(frame));
+    router.requestPageProxy({
+      sessionId,
+      connectionId: "viewer_offline",
+      requestId: "request_offline",
+      interactionId: "interaction_1",
+      method: "GET",
+      path: "/pages/index.html",
+      headers: {},
+    });
+
+    router.detachExecution(sessionId, "exec_1");
+
+    // 挂起的代理请求再也不会有人回应：必须立刻给 viewer 一条稳定的离线
+    // 响应，否则浏览器只能等到自己的 15 秒超时。
+    const offline = viewerFrames
+      .map((text) => JSON.parse(text) as Record<string, unknown>)
+      .filter((frame) => frame.type === "server.pageProxyResponse");
+    expect(offline).toHaveLength(1);
+    expect(offline[0]).toMatchObject({
+      requestId: "request_offline",
+      errorCode: "proxy_target_offline",
+      status: 503,
+    });
+
+    // 清理后再重连：新请求照常路由到新的 execution 连接。
+    const replayed: unknown[] = [];
+    router.registerExecution({ sessionId, connectionId: "exec_2", firstSequence: 1, lastSequence: 0 });
+    router.attachPageProxySender(sessionId, (frame) => replayed.push(frame));
+    expect(router.requestPageProxy({
+      sessionId,
+      connectionId: "viewer_offline",
+      requestId: "request_after_reconnect",
+      interactionId: "interaction_1",
+      method: "GET",
+      path: "/pages/index.html",
+      headers: {},
+    })).toBe(true);
+    expect(replayed).toHaveLength(1);
+    router.routePageProxyResponse(sessionId, {
+      requestId: "request_after_reconnect",
+      status: 200,
+      contentType: "text/html",
+      bodyBase64: Buffer.from("<p>ok</p>").toString("base64"),
+      checksum: "c".repeat(64),
+    });
+    const resumed = viewerFrames
+      .map((text) => JSON.parse(text) as Record<string, unknown>)
+      .filter((frame) => frame.requestId === "request_after_reconnect");
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]).toMatchObject({ status: 200 });
+  });
+
+  it("answers a page proxy request immediately when no execution worker is attached", () => {
+    const router = new LiveRelayRouter();
+    const sessionId = "8".repeat(32);
+    router.registerSession({ sessionId, firstSequence: 1, lastSequence: 0 });
+    const viewerFrames: string[] = [];
+    router.attachViewer({
+      sessionId,
+      connectionId: "viewer_before_worker",
+      lastSequence: 0,
+      send: () => undefined,
+      sendText: (text) => viewerFrames.push(text),
+      disconnect: () => undefined,
+    });
+
+    // Worker 尚未（或不再）连接：浏览器此时点链接不能悬挂到自己的 15 秒超时，
+    // 必须立刻拿到可重试的离线错误码。
+    expect(router.requestPageProxy({
+      sessionId,
+      connectionId: "viewer_before_worker",
+      requestId: "request_no_exec",
+      interactionId: "interaction_1",
+      method: "GET",
+      path: "/pages/index.html",
+      headers: {},
+    })).toBe(false);
+
+    expect(viewerFrames.map((text) => JSON.parse(text) as Record<string, unknown>)).toEqual([
+      expect.objectContaining({
+        type: "server.pageProxyResponse",
+        requestId: "request_no_exec",
+        status: 503,
+        errorCode: "proxy_target_offline",
+      }),
+    ]);
+  });
+
+  it("routes a page proxy response only to the requesting viewer", () => {
+    const router = new LiveRelayRouter();
+    const sessionId = "5".repeat(32);
+    router.registerSession({ sessionId, firstSequence: 1, lastSequence: 0 });
+    const first: string[] = [];
+    const second: string[] = [];
+    router.attachViewer({
+      sessionId,
+      connectionId: "viewer_first",
+      lastSequence: 0,
+      send: () => undefined,
+      sendText: (text) => first.push(text),
+      disconnect: () => undefined,
+    });
+    router.attachViewer({
+      sessionId,
+      connectionId: "viewer_second",
+      lastSequence: 0,
+      send: () => undefined,
+      sendText: (text) => second.push(text),
+      disconnect: () => undefined,
+    });
+    // 有一个真的 execution 侧在听，才谈得上「只回给发起请求的 viewer」。
+    router.attachPageProxySender(sessionId, () => undefined);
+    router.requestPageProxy({
+      sessionId,
+      connectionId: "viewer_first",
+      requestId: "request_targeted",
+      interactionId: "interaction_1",
+      method: "GET",
+      path: "/pages/index.html",
+      headers: {},
+    });
+
+    router.routePageProxyResponse(sessionId, {
+      requestId: "request_targeted",
+      status: 200,
+      contentType: "text/html",
+      bodyBase64: Buffer.from("<p>ok</p>").toString("base64"),
+      checksum: "b".repeat(64),
+    });
+
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(0);
+    expect(JSON.parse(first[0]!)).toMatchObject({ type: "server.pageProxyResponse", status: 200 });
+  });
+
+  it("delivers a page callback only to the current execution connection", () => {
+    const router = new LiveRelayRouter();
+    const sessionId = "4".repeat(32);
+    router.registerSession({ sessionId, firstSequence: 1, lastSequence: 0 });
+    const delivered: string[] = [];
+    router.attachPageCallbackSender(sessionId, (frame) => delivered.push(JSON.stringify(frame)));
+
+    router.publishPageCallback(sessionId, {
+      interactionId: "interaction_1",
+      submissionId: "submission_1",
+      answers: { decision: ["approve"] },
+      body: "approved",
+      occurredAt: "2026-10-08T00:00:00.000Z",
+    });
+
+    expect(delivered).toHaveLength(1);
+    expect(JSON.parse(delivered[0]!)).toMatchObject({
+      type: "tui.page.callback",
+      submissionId: "submission_1",
+    });
+    router.attachPageCallbackSender(sessionId, null);
+    router.publishPageCallback(sessionId, {
+      interactionId: "interaction_1",
+      submissionId: "submission_2",
+      answers: {},
+      body: "",
+      occurredAt: "2026-10-08T00:00:01.000Z",
+    });
+    expect(delivered).toHaveLength(1);
+  });
+
   it("accepts a bounded relay phase frame and rejects unknown keys", () => {
     const frame = {
       phase: "git.fetch",
@@ -170,6 +428,33 @@ describe("LiveRelayRouter", () => {
     });
 
     expect(frames).toContainEqual(expect.objectContaining({ type: "server.phase", phase: "worktree.prepare" }));
+  });
+
+  it("publishes target state as a text control frame instead of terminal bytes", () => {
+    const router = new LiveRelayRouter();
+    const sessionId = "9".repeat(32);
+    router.registerSession({ sessionId, firstSequence: 1, lastSequence: 0 });
+    const binaryFrames: Array<{ sequence: number; bytes: Uint8Array }> = [];
+    const textFrames: string[] = [];
+    router.attachViewer({
+      sessionId,
+      connectionId: "viewer_state",
+      lastSequence: 0,
+      readOnly: true,
+      send: (frame) => binaryFrames.push(frame),
+      sendText: (text) => textFrames.push(text),
+      disconnect: () => undefined,
+    });
+
+    router.publishState(sessionId, { targetOnline: true });
+
+    // A browser writes binary frames to xterm. Sending this JSON as binary makes
+    // it look like the execution target never came online, so the waiting
+    // overlay stays up until a manual refresh.
+    expect(binaryFrames).toEqual([]);
+    expect(textFrames.map((text) => JSON.parse(text) as Record<string, unknown>)).toEqual([
+      { type: "server.state", targetOnline: true },
+    ]);
   });
 
   it("rejects input unless the same connection holds control", () => {

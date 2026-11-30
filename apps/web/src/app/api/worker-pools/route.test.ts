@@ -35,17 +35,8 @@ describe("/api/worker-pools", () => {
     await expect(response.json()).resolves.toEqual({ pools: [] });
   });
 
-  it("creates a pool for the signed-in user and returns the bootstrap token only at issuance", async () => {
+  it("retires legacy Worker Pool creation without creating a bootstrap token", async () => {
     const { createWorkerPool } = await import("@humanthread/db");
-    vi.mocked(createWorkerPool).mockResolvedValue({
-      pool: {
-        id: "a".repeat(32), ownerType: "personal", ownerUserId: "user_owner", companyId: null, displayName: "disaster-gpu", status: "active",
-        maxConcurrentRuns: 2, health: "offline", capacity: 0, currentRuns: 0, instances: [], configuration: { gpuConcurrency: 1 }, tokenVersion: 1,
-        runtime: "docker", taskGroupName: null, aliveInstanceCount: 0,
-        lastSeenAt: null, revokedAt: null, createdAt: "2026-08-23T08:00:00.000Z", updatedAt: "2026-08-23T08:00:00.000Z",
-      },
-      bootstrapToken: "htwp_bootstrap_value",
-    });
 
     const response = await POST(new Request("http://localhost/api/worker-pools", {
       method: "POST",
@@ -57,10 +48,13 @@ describe("/api/worker-pools", () => {
       }),
     }));
 
-    expect(response.status).toBe(201);
-    expect(createWorkerPool).toHaveBeenCalledWith(expect.objectContaining({
-      actorUserId: "user_owner", displayName: "disaster-gpu", maxConcurrentRuns: 2,
-    }));
-    await expect(response.json()).resolves.toMatchObject({ bootstrapToken: "htwp_bootstrap_value" });
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toEqual({
+      ok: false,
+      code: "legacy_worker_path_retired",
+      error: "Worker 创建与部署已下线，请在公司管理的执行网关中管理 Worker。",
+      repairRoute: "/companies",
+    });
+    expect(createWorkerPool).not.toHaveBeenCalled();
   });
 });

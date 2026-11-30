@@ -21,7 +21,7 @@ export async function linkTaskDocument(input: { userId: string; taskId: string; 
   const [task, document] = await Promise.all([db.task.findUnique({ where: { id: input.taskId }, select: { id: true, spaceId: true } }) as Promise<ScopedTask | null>, db.document.findUnique({ where: { id: input.documentId }, select: { id: true, spaceId: true } }) as Promise<ScopedDocument | null>]);
   if (!task || !document || task.spaceId !== document.spaceId) throw new Error("Document is not accessible");
   const result = await db.taskDocumentLink.create({ data: { id: linkId(input.taskId, input.documentId), taskId: input.taskId, documentId: input.documentId, linkedById: input.userId } });
-  if (db.taskActivity?.create) await db.taskActivity.create({ data: { id: activityId("linked", input.taskId, input.documentId), taskId: input.taskId, actorType: "user", actorId: input.userId, type: "document_linked", message: "已关联文档", payload: { documentId: input.documentId } } });
+  if (db.taskActivity?.create) await db.taskActivity.create({ data: { id: activityId("linked", input.taskId, input.documentId), taskId: input.taskId, actorType: "user", actorUserId: input.userId, type: "document_linked", message: "已关联文档", payload: { documentId: input.documentId } } });
   return result;
 }
 
@@ -30,7 +30,7 @@ export async function unlinkTaskDocument(input: { userId: string; taskId: string
   await (db.assertCanEditTask ?? assertCanEditTask)({ userId: input.userId, taskId: input.taskId });
   if (!db.taskDocumentLink?.deleteMany) throw new Error("Document unlinking is unavailable");
   const result = await db.taskDocumentLink.deleteMany({ where: { taskId: input.taskId, documentId: input.documentId } });
-  if (result.count === 1 && db.taskActivity?.create) await db.taskActivity.create({ data: { id: activityId("unlinked", input.taskId, input.documentId), taskId: input.taskId, actorType: "user", actorId: input.userId, type: "document_unlinked", message: "已解除文档关联", payload: { documentId: input.documentId } } });
+  if (result.count === 1 && db.taskActivity?.create) await db.taskActivity.create({ data: { id: activityId("unlinked", input.taskId, input.documentId), taskId: input.taskId, actorType: "user", actorUserId: input.userId, type: "document_unlinked", message: "已解除文档关联", payload: { documentId: input.documentId } } });
   return { removed: result.count === 1 };
 }
 

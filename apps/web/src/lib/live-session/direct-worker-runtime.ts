@@ -1,3 +1,7 @@
+import type { ProjectMcpRuntimeServer } from "../../../../../packages/shared/src/index";
+import { normalizeAgentProvider, type AgentProvider } from "../../../../../packages/shared/src/index";
+import { assembleProjectMcpRuntimeServers } from "../orchestration/worker-commands";
+
 type WorkerResourceScope = {
   ownerType: "personal" | "company";
   ownerUserId: string | null;
@@ -5,25 +9,31 @@ type WorkerResourceScope = {
 };
 
 type WorkerStageConfiguration = {
+  provider: AgentProvider;
   siteId: string;
   model: string;
   reasoningEffort: string;
 };
 
 export type DirectWorkerRuntime = {
+  provider: AgentProvider;
   endpoint: string;
   apiKey: string;
   model: string;
   reasoningEffort: string;
+  projectMcpServers?: ProjectMcpRuntimeServer[];
+  projectMcpEnvironment?: Record<string, string>;
 };
 
 export interface DirectWorkerRuntimeDependencies {
   loadProject(projectId: string): Promise<WorkerResourceScope | null>;
   loadBinding(projectId: string): Promise<{ workerStageConfigurations: unknown } | null>;
+  loadProjectMcp?(projectId: string): Promise<unknown>;
+  resolveProjectEnvironmentSecrets?(input: { projectId: string; names: string[] }): Promise<Record<string, string>>;
   resolveModelSiteSecret(input: {
     scope: WorkerResourceScope;
     siteId: string;
-  }): Promise<{ id: string; endpoint: string; apiKeyReference: string; apiKey: string }>;
+  }): Promise<{ id: string; endpoint: string; apiKeyReference: string; apiKey: string; provider?: AgentProvider | null }>;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -45,6 +55,7 @@ function firstStageConfiguration(value: unknown): WorkerStageConfiguration | nul
       && typeof stage.reasoningEffort === "string"
     ) {
       return {
+        provider: normalizeAgentProvider(stage.provider),
         siteId: stage.siteId,
         model: stage.model,
         reasoningEffort: stage.reasoningEffort,
@@ -58,7 +69,7 @@ export async function resolveDirectWorkerRuntime(
   projectId: string,
   dependencies: DirectWorkerRuntimeDependencies,
   /** Session-level choice made at creation time; takes priority over the project default. */
-  selection?: { siteId: string; model: string; reasoningEffort: string } | null,
+  selection?: { provider?: AgentProvider; siteId: string; model: string; reasoningEffort: string } | null,
 ): Promise<DirectWorkerRuntime> {
   const [project, binding] = await Promise.all([
     dependencies.loadProject(projectId),
@@ -79,10 +90,28 @@ export async function resolveDirectWorkerRuntime(
     scope: project,
     siteId: chosen.siteId,
   });
+  const provider = normalizeAgentProvider(selection?.provider ?? chosen.provider);
+  const siteProvider = normalizeAgentProvider(secret.provider);
+  if (secret.provider !== undefined && secret.provider !== null && siteProvider !== provider) {
+    throw Object.assign(new Error("所选会话 provider 与模型站点 provider 不一致"), {
+      code: "worker_direct_provider_mismatch",
+    });
+  }
+  const mcp = dependencies.loadProjectMcp && dependencies.resolveProjectEnvironmentSecrets
+    ? await assembleProjectMcpRuntimeServers({
+        mcpConfiguration: await dependencies.loadProjectMcp(projectId),
+        resolveProjectEnvironmentSecrets: (names) => dependencies.resolveProjectEnvironmentSecrets!({ projectId, names }),
+      })
+    : { servers: [], environment: {} };
   return {
+    provider,
     endpoint: secret.endpoint,
     apiKey: secret.apiKey,
     model: chosen.model,
     reasoningEffort: chosen.reasoningEffort,
+    ...(mcp.servers.length > 0 ? {
+      projectMcpServers: mcp.servers,
+      projectMcpEnvironment: mcp.environment,
+    } : {}),
   };
 }

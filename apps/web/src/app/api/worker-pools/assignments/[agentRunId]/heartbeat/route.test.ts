@@ -10,6 +10,8 @@ vi.mock("@/lib/orchestration/worker-commands", () => ({
 
 import { POST } from "./route";
 
+const PROCESS_EPOCH = "9".repeat(32);
+
 describe("POST /api/worker-pools/assignments/:agentRunId/heartbeat", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -39,6 +41,7 @@ describe("POST /api/worker-pools/assignments/:agentRunId/heartbeat", () => {
         poolId: "a".repeat(32),
         leaseGeneration: 5,
         commandId: "heartbeat_1",
+        processEpoch: PROCESS_EPOCH,
       }),
     }), { params: Promise.resolve({ agentRunId: "agent_run_1" }) });
 
@@ -51,6 +54,7 @@ describe("POST /api/worker-pools/assignments/:agentRunId/heartbeat", () => {
       sessionId: "b".repeat(32),
       poolId: "a".repeat(32),
       leaseGeneration: 5,
+      processEpoch: PROCESS_EPOCH,
     }));
     await expect(response.json()).resolves.toMatchObject({ ok: true });
   });
@@ -67,5 +71,33 @@ describe("POST /api/worker-pools/assignments/:agentRunId/heartbeat", () => {
     expect(response.status).toBe(401);
     expect(authenticateWorkerPoolSession).not.toHaveBeenCalled();
     expect(heartbeatLinuxWorkerAssignmentWithPrisma).not.toHaveBeenCalled();
+  });
+
+  it("rejects a heartbeat without a worker process generation", async () => {
+    const { heartbeatLinuxWorkerAssignmentWithPrisma } = await import("@/lib/orchestration/worker-commands");
+    const response = await POST(new Request("http://localhost/api/worker-pools/assignments/agent_run_1/heartbeat", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-worker-pool-session": "htwps_session" },
+      body: JSON.stringify({ poolId: "a".repeat(32), leaseGeneration: 5, commandId: "heartbeat_1" }),
+    }), { params: Promise.resolve({ agentRunId: "agent_run_1" }) });
+
+    expect(response.status).toBe(400);
+    expect(heartbeatLinuxWorkerAssignmentWithPrisma).not.toHaveBeenCalled();
+  });
+
+  it("reports a replaced process generation as a lease conflict", async () => {
+    const { heartbeatLinuxWorkerAssignmentWithPrisma } = await import("@/lib/orchestration/worker-commands");
+    vi.mocked(heartbeatLinuxWorkerAssignmentWithPrisma).mockRejectedValue(
+      Object.assign(new Error("Stale or expired AgentRun lease"), { code: "stale_lease" }),
+    );
+
+    const response = await POST(new Request("http://localhost/api/worker-pools/assignments/agent_run_1/heartbeat", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-worker-pool-session": "htwps_session" },
+      body: JSON.stringify({ poolId: "a".repeat(32), leaseGeneration: 5, commandId: "heartbeat_1", processEpoch: PROCESS_EPOCH }),
+    }), { params: Promise.resolve({ agentRunId: "agent_run_1" }) });
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ ok: false, errorCode: "stale_lease" });
   });
 });

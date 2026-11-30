@@ -3,7 +3,7 @@
  * and this module is reachable from client components. Importing it from there
  * dragged the database driver into the browser/edge graph and broke the build.
  */
-export const OFFICIAL_SITE_BASE_URL = "https://www.humanthread.cn";
+export const OFFICIAL_SITE_BASE_URL = "http://localhost:3000";
 
 /**
  * Official release catalog. Private deployments do not ship a release catalog

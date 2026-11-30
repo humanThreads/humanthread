@@ -178,6 +178,59 @@ function createFixture() {
 }
 
 describe("legacy loop intervention recovery", () => {
+  it("已选择后继路由的业务失败不得在读取时重新打开人工介入", async () => {
+    const fixture = createFixture();
+    fixture.state.runStatus = "running";
+    const routed = { id: "audit-routed", nodeKey: "audit", activationNo: 2, status: "failed",
+      selectedEdgeId: "suggested-route:write", waitingReason: null, version: 4, inputSnapshot: {},
+      attempts: [{ id: "audit-attempt", attempt: 1, status: "failed", executorType: "local",
+        result: { outcome: "failure", output: { errorCode: "AUDIT_REVISE" } }, agentRun: { status: "failed" } }] };
+    fixture.tx.loopNodeRun.findFirst.mockResolvedValue(routed);
+    fixture.tx.loopNodeRun.findUnique.mockResolvedValue(routed as never);
+    await expect(recoverLegacyLoopIntervention({ loopRunId: "loop_run:legacy", occurredAt, correlationId: "routed" },
+      { db: fixture.db as never })).resolves.toMatchObject({ recovered: false });
+    expect(fixture.tx.workflowInteraction.create).not.toHaveBeenCalled();
+    expect(fixture.tx.loopRun.updateMany).not.toHaveBeenCalled();
+    expect(fixture.tx.loopNodeRun.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("误为已路由失败创建的介入应过期并恢复已经运行的后继，保留Attempt", async () => {
+    const fixture = createFixture();
+    fixture.state.runStatus = "waiting";
+    fixture.state.runStatusReason = "intervention:AUDIT_REVISE";
+    fixture.state.interaction = { id: "intervention-routed", status: "open", version: 1 };
+    const routed = { id: "audit-routed", nodeKey: "audit", activationNo: 2, status: "waiting_intervention",
+      selectedEdgeId: "suggested-route:write", waitingReason: "runtime_intervention:AUDIT_REVISE", version: 4,
+      inputSnapshot: {}, attempts: [] };
+    fixture.tx.loopNodeRun.findFirst.mockReset()
+      .mockResolvedValueOnce(routed).mockResolvedValueOnce(routed)
+      .mockResolvedValueOnce({ id: "write-running", activationNo: 3, status: "running" });
+    await expect(recoverLegacyLoopIntervention({ loopRunId: "loop_run:legacy", occurredAt, correlationId: "repair-routed" },
+      { db: fixture.db as never })).resolves.toMatchObject({ recovered: true, interactionId: null, loopNodeRunId: "write-running" });
+    expect(fixture.state.interaction?.status).toBe("expired");
+    expect(fixture.state.runStatus).toBe("running");
+    expect(fixture.tx.loopNodeRun.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: routed.id, status: "waiting_intervention", version: 4, selectedEdgeId: routed.selectedEdgeId },
+      data: { status: "failed", waitingReason: null, version: { increment: 1 } },
+    });
+    expect(fixture.tx.loopNodeRun.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: { in: ["ready", "running"] } }),
+    }));
+    expect(fixture.tx.loopNodeAttempt.updateMany).not.toHaveBeenCalled();
+    expect(fixture.tx.agentRun.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("技术路径错误的历史介入说明提供恢复步骤，不要求用户填写内部变量", async () => {
+    const fixture = createFixture();
+    fixture.tx.loopNodeAttempt.findFirst.mockResolvedValue({ id: "loop_attempt:legacy:1", attempt: 1, status: "failed", result: { outcome: "failure", output: { errorCode: "stage_artifact_ambiguous", message: "Stage required artifact template is unresolved or ambiguous: ${CHAPTER_CONFIRMATION_PATH}" }, artifactRefs: [], effectReceipts: [] } });
+    await recoverLegacyLoopIntervention({ loopRunId: "loop_run:legacy", occurredAt, correlationId: "test", actor: { type: "system", id: "legacy-loop-recovery" } }, { db: fixture.db as never });
+    const body = fixture.tx.workflowInteractionMessage.create.mock.calls[0]?.[0].data.body;
+    expect(body).toContain("文件路径");
+    expect(body).toContain("无需重新提交确认");
+    expect(body).toContain("修复后从当前节点继续");
+    expect(body).not.toContain("${");
+    expect(fixture.state.interaction?.policySnapshot).toMatchObject({ category: "deterministic_execution" });
+  });
   it("moves a paused orphaned retry into one runtime intervention transaction", async () => {
     const fixture = createFixture();
 
@@ -222,6 +275,18 @@ describe("legacy loop intervention recovery", () => {
     expect(fixture.tx.workflowInteractionMessage.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ body: expect.stringContaining("lease_expired") }),
     }));
+  });
+
+  it("新activation运行时不得为旧失败创建新的人工介入", async () => {
+    const fixture = createFixture(); fixture.state.runStatus = "running";
+    fixture.tx.loopNodeRun.findFirst.mockResolvedValueOnce({
+      id: "old-failed", nodeKey: "develop", activationNo: 8, status: "failed", waitingReason: null,
+      version: 4, inputSnapshot: {}, attempts: [{ id: "old-attempt", attempt: 3, status: "failed", executorType: "local", result: { outcome: "failure", output: { errorCode: "provider_start_timeout" } }, agentRun: { status: "failed" } }],
+    }).mockResolvedValueOnce({ id: "new-running", activationNo: 9, status: "running" });
+    const result = await recoverLegacyLoopIntervention({ loopRunId: "loop_run:legacy", occurredAt, correlationId: "test", actor: { type: "system", id: "legacy-loop-recovery" } }, { db: fixture.db as never });
+    expect(result.recovered).toBe(false); expect(fixture.state.runStatus).toBe("running");
+    expect(fixture.tx.workflowInteraction.create).not.toHaveBeenCalled();
+    expect(fixture.tx.loopNodeRun.updateMany).not.toHaveBeenCalled();
   });
 
   it("returns the existing intervention for concurrent or repeated reads", async () => {

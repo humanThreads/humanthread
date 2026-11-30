@@ -78,4 +78,49 @@ describe("resumeDueLoopWaits", () => {
 
     expect(completeWaitingNode).not.toHaveBeenCalled();
   });
+
+  it("re-arms due plugin waits through their dedicated recovery operation", async () => {
+    const resumePluginWait = vi.fn().mockResolvedValue({ resumed: true, duplicate: false });
+    const completeWaitingNode = vi.fn();
+
+    await expect(resumeDueLoopWaits({ now, limit: 10 }, {
+      loadWaiting: vi.fn().mockResolvedValue([{
+        loopRunId: "loop_run_plugin",
+        nodeRunId: "node_run_plugin",
+        nodeRunVersion: 7,
+        attemptId: "attempt_plugin",
+        attemptNo: 2,
+        attemptVersion: 4,
+        inputSnapshot: {},
+        checkpoint: {
+          waitingReason: "plugin_wait",
+          wakeAt: "2026-07-30T06:59:00.000Z",
+          reason: "human_review_required",
+          resumeTokenEncrypted: "encrypted-ticket",
+          resumeTokenHash: "a".repeat(64),
+        },
+      }]),
+      completeWaitingNode,
+      resumePluginWait,
+    })).resolves.toEqual({
+      scanned: 1,
+      due: 1,
+      resumed: 1,
+      contended: 0,
+      invalid: 0,
+    });
+
+    expect(completeWaitingNode).not.toHaveBeenCalled();
+    expect(resumePluginWait).toHaveBeenCalledWith({
+      loopRunId: "loop_run_plugin",
+      nodeRunId: "node_run_plugin",
+      nodeRunVersion: 7,
+      attemptId: "attempt_plugin",
+      attemptNo: 2,
+      attemptVersion: 4,
+      commandId: "loop_plugin_wait:c257cf78bd1fce7fb149d321e58f9b351a8d45ed80929c33ca8a0ec2953dc67e",
+      occurredAt: now,
+      correlationId: "loop:loop_run_plugin",
+    });
+  });
 });

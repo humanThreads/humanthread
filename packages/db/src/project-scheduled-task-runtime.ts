@@ -9,9 +9,11 @@ import {
   resolveScheduledPublishedRunGraphSnapshot,
   type LoopExecutionTarget,
 } from "@humanthread/orchestration-core";
-import type {
-  ScheduledTaskRunStatus,
-  ScheduledTaskTriggerSource,
+import {
+  isAgentProvider,
+  type AgentProvider,
+  type ScheduledTaskRunStatus,
+  type ScheduledTaskTriggerSource,
 } from "@humanthread/shared";
 import { assertCanWriteProject } from "./access-control";
 import { snapshotBindingGrants } from "./automation-grants";
@@ -109,7 +111,7 @@ export interface ScheduledTaskExecutionTargetReadinessInput {
     workerPoolId: string | null;
   } | null;
   target: ScheduledTaskExecutionTargetSnapshot;
-  profile?: { id: string; name: string; provider: string; status: string } | null;
+  profile?: { id: string; name: string; provider: AgentProvider; status: string } | null;
   localWorkers?: Array<{
     status: string;
     lastHeartbeatAt: Date | null;
@@ -471,7 +473,7 @@ export function resolveScheduledTaskExecutionTargetReadiness(
   if (input.target.type === "local_agent") {
     const profile = input.profile;
     if (!profile || profile.id !== input.target.id || profile.status !== "active"
-      || (profile.provider !== "codex" && profile.provider !== "claude")) {
+      || !isAgentProvider(profile.provider)) {
       throw scheduledTaskFailure("Selected Local Agent is unavailable", "execution_target_invalid");
     }
     const cutoff = now.getTime() - 60_000;
@@ -588,7 +590,7 @@ function parseExecutionTargetSnapshot(value: unknown): ScheduledTaskExecutionTar
   const id = requiredText(value.id, "Execution target id", 96);
   const displayName = requiredText(value.displayName, "Execution target displayName", 191);
   if (value.type === "local_agent") {
-    if (value.provider !== "codex" && value.provider !== "claude") {
+    if (!isAgentProvider(value.provider)) {
       throw validationError("Execution target provider is invalid");
     }
     return { type: "local_agent", id, displayName, provider: value.provider };
@@ -863,7 +865,7 @@ async function resolveExecutionTargetWithPrisma(
       select: { id: true, name: true, provider: true, status: true },
     });
     const provider = profile?.provider;
-    const workers = profile && (provider === "codex" || provider === "claude")
+    const workers = profile && isAgentProvider(provider)
       ? await prisma.agentWorker.findMany({
         where: {
           spaceId,
@@ -880,7 +882,7 @@ async function resolveExecutionTargetWithPrisma(
     return resolveScheduledTaskExecutionTargetReadiness({
       project: { ...project, spaceId },
       target,
-      profile,
+      profile: profile && isAgentProvider(profile.provider) ? { ...profile, provider: profile.provider } : null,
       localWorkers: workers.map((worker) => ({
         status: worker.status,
         lastHeartbeatAt: worker.lastHeartbeatAt,

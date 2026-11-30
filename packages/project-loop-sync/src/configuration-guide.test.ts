@@ -87,4 +87,27 @@ describe("renderConfigurationGuide", () => {
     expect(guide).not.toContain("DORMANT_SECRET_SHOULD_NOT_APPEAR");
     expect(guide).not.toContain("OPENAI_API_KEY");
   });
+
+  it("accepts Worker-owned actions without requiring user-configured Agent Stage Packages", () => {
+    const current = manifest();
+    const graph = current.publishedLoops[0]!.publishedVersions[0]!.graph;
+    graph.nodes.splice(1, 0, {
+      key: "sync_worker_git",
+      nodeId: "sync_worker_git",
+      label: "同步 Worker Git 规则",
+      type: "platform_action",
+      executionTarget: "worker",
+      offlinePolicy: "online_required",
+      responsibility: "在 Agent 启动前同步规则。",
+      allowedRouteTargets: ["develop"],
+    });
+    graph.edges = [
+      { id: "to_sync", source: "start", target: "sync_worker_git", kind: "normal", outcome: "success" },
+      { id: "sync_to_work", source: "sync_worker_git", target: "work", kind: "normal", outcome: "success" },
+      { id: "from_work", source: "work", target: "end", kind: "normal", outcome: "success" },
+    ];
+    const guide = renderConfigurationGuide({ manifest: current, lock: lock() });
+    expect(guide).not.toContain("sync_worker_git");
+    expect(guide).toContain("develop");
+  });
 });

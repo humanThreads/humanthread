@@ -26,13 +26,13 @@ describe("workbench account authentication", () => {
     });
     const findFirst = vi.fn().mockResolvedValue({
       id: "user_owner",
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
       status: "active",
       passwordHash,
     });
 
     const user = await authenticateWorkbenchUser({
-      email: "  alice@example.com ",
+      email: "  CAOTY@LuckyDCMS.com ",
       password: " correct-password ",
       db: {
         user: {
@@ -43,7 +43,7 @@ describe("workbench account authentication", () => {
 
     expect(findFirst).toHaveBeenCalledWith({
       where: {
-        email: "alice@example.com",
+        email: "caoty@luckydcms.com",
       },
       select: {
         id: true,
@@ -54,7 +54,7 @@ describe("workbench account authentication", () => {
     });
     expect(user).toEqual({
       id: "user_owner",
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
     });
   });
 
@@ -66,13 +66,13 @@ describe("workbench account authentication", () => {
 
     await expect(
       authenticateWorkbenchUser({
-        email: "alice@example.com",
+        email: "caoty@luckydcms.com",
         password: "wrong-password",
         db: {
           user: {
             findFirst: vi.fn().mockResolvedValue({
               id: "user_owner",
-              email: "alice@example.com",
+              email: "caoty@luckydcms.com",
               status: "active",
               passwordHash,
             }),

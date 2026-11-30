@@ -5,7 +5,7 @@ vi.mock("../../../../lib/agent/agent-login-binding", () => ({
   loginAndRegisterAgentDevice: vi.fn().mockResolvedValue({
     teamId: "team_1",
     userId: "user_owner",
-    deviceId: "device-agent-macbook",
+    deviceId: "device-caoty-macbook",
     status: "pending",
     deviceToken: "device_token_123",
   }),
@@ -44,11 +44,11 @@ describe("POST /api/agent/login", () => {
           origin: "tauri://localhost",
         },
         body: JSON.stringify({
-          email: "alice@example.com",
+          email: "caoty@luckydcms.com",
           password: "correct-password",
           bindingCode: "signed-binding-code",
-          deviceId: "device-agent-macbook",
-          deviceName: "agent-macbook",
+          deviceId: "device-caoty-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
         }),
       }),
@@ -67,17 +67,17 @@ describe("POST /api/agent/login", () => {
       ok: true,
       teamId: "team_1",
       userId: "user_owner",
-      deviceId: "device-agent-macbook",
+      deviceId: "device-caoty-macbook",
       status: "pending",
       deviceToken: "device_token_123",
     });
     expect(response.headers.get("access-control-allow-origin")).toBe("tauri://localhost");
     expect(vi.mocked(loginAndRegisterAgentDevice)).toHaveBeenCalledWith({
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
       password: "correct-password",
       bindingCode: "signed-binding-code",
-      deviceId: "device-agent-macbook",
-      deviceName: "agent-macbook",
+      deviceId: "device-caoty-macbook",
+      deviceName: "caoty-macbook",
       platform: "macos",
       currentDeviceToken: "device_token_old",
     });
@@ -92,8 +92,8 @@ describe("POST /api/agent/login", () => {
           origin: "tauri://localhost",
         },
         body: JSON.stringify({
-          email: "alice@example.com",
-          deviceName: "agent-macbook",
+          email: "caoty@luckydcms.com",
+          deviceName: "caoty-macbook",
         }),
       }),
     );
@@ -125,9 +125,9 @@ describe("POST /api/agent/login", () => {
           origin: "tauri://localhost",
         },
         body: JSON.stringify({
-          email: "alice@example.com",
-          deviceId: "device-agent-macbook",
-          deviceName: "agent-macbook",
+          email: "caoty@luckydcms.com",
+          deviceId: "device-caoty-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
         }),
       }),

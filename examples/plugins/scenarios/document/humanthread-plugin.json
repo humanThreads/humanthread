@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "packageId": "io.humanthread.document",
+  "version": "0.1.0",
+  "displayName": "文档处理",
+  "description": "解析 PDF 文本、调用 OCR 执行器识别图片、生成 Word 与 Excel 文件。全部在进程内完成，文档内容不出网。",
+  "license": {
+    "spdx": "Apache-2.0",
+    "redistributable": true,
+    "licenseFile": "LICENSE"
+  },
+  "publisher": {
+    "id": "humanthread",
+    "displayName": "HumanThread"
+  },
+  "compatibleHumanThreadVersions": {
+    "min": "0.1.7"
+  },
+  "runtime": {
+    "kind": "remote_connector",
+    "protocolVersion": 1,
+    "entry": "dist/index.js"
+  },
+  "nodes": [
+    {
+      "nodeType": "io.humanthread.document.pdf.extract@1",
+      "displayName": "解析 PDF",
+      "description": "逐页提取 PDF 文本，返回页数与截断标记，不返回原始字节。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/document-pdf-extract.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:ab8ec71bb1cc2c72de224d2b82d23932c8cb4f1061839db194a0f48eda723416"
+      },
+      "outputSchema": {
+        "path": "schemas/document-pdf-extract.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:83aa613aed61f18dfca2ce3c6f7314970d85e0e2929825e43fd386f84d300ff5"
+      },
+      "configSchema": {
+        "path": "schemas/document-pdf-extract.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/document-pdf-extract.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "network.allowlisted"
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 45000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    },
+    {
+      "nodeType": "io.humanthread.document.ocr.image@1",
+      "displayName": "OCR 识别",
+      "description": "调用部署侧注入的 OCR 执行器识别图片文本。未配置执行器时明确返回 executor_not_configured。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/document-ocr-image.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:90440d727d47516fa867669159649ee8c1a7d36c594d2490f3a401a73c1a6f57"
+      },
+      "outputSchema": {
+        "path": "schemas/document-ocr-image.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:45bc299dd3c6ec566a02d45538d329c3249ec8d61d498deed6fdad52c62c7104"
+      },
+      "configSchema": {
+        "path": "schemas/document-ocr-image.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/document-ocr-image.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "network.allowlisted"
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 45000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    },
+    {
+      "nodeType": "io.humanthread.document.docx.generate@1",
+      "displayName": "生成 Word",
+      "description": "按标题与分段生成 docx，返回 base64 内容与字节长度。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/document-docx-generate.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:33bc24bb891142334e13a5e66f67dd5f1d8acb15bf495eb24a3a12cc17fccb44"
+      },
+      "outputSchema": {
+        "path": "schemas/document-docx-generate.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:6879377c0e1c27b6ce5cca1e2d66a6f2cde9e23ec70fc35e665f62420d2def42"
+      },
+      "configSchema": {
+        "path": "schemas/document-docx-generate.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/document-docx-generate.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "network.allowlisted"
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 30000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    },
+    {
+      "nodeType": "io.humanthread.document.xlsx.generate@1",
+      "displayName": "生成 Excel",
+      "description": "按列定义与数据行生成 xlsx，只写入声明过的列。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/document-xlsx-generate.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:4ab680260b4d39cc6e3075de364d32bba9b2a0854a45ac42add7e10926509a27"
+      },
+      "outputSchema": {
+        "path": "schemas/document-xlsx-generate.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:9330e07c6fe74d94fb53f35c616a2f70a0bba2149406fa509f0a647f54486cfc"
+      },
+      "configSchema": {
+        "path": "schemas/document-xlsx-generate.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/document-xlsx-generate.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "network.allowlisted"
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 30000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    }
+  ],
+  "integrity": {
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

@@ -19,11 +19,48 @@ describe("PATCH /api/projects/[projectId]", () => {
     expect(updateWorkbenchProjectEnvironmentConfiguration).toHaveBeenCalledWith({ userId: "user_session", projectId: "project_1", expectedVersion: 3, configuration: { schemaVersion: 1, entries: [] } });
   });
 
-  it("保存项目选择的 Worker 镜像目录版本", async () => {
-    vi.mocked(updateWorkbenchProjectWorkerImageVersion).mockResolvedValue({ projectId: "project_1", version: 4, workerImageVersionId: "c".repeat(32) });
+  it("retires project-specific Worker image selection", async () => {
     const response = await PATCH(new Request("http://localhost/api/projects/project_1", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ expectedVersion: 3, workerImageVersionId: "c".repeat(32) }) }), { params: Promise.resolve({ projectId: "project_1" }) });
-    expect(response.status).toBe(200);
-    expect(updateWorkbenchProjectWorkerImageVersion).toHaveBeenCalledWith({ userId: "user_session", projectId: "project_1", expectedVersion: 3, workerImageVersionId: "c".repeat(32) });
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toMatchObject({
+      ok: false,
+      code: "legacy_worker_path_retired",
+      repairRoute: "/companies",
+    });
+    expect(updateWorkbenchProjectWorkerImageVersion).not.toHaveBeenCalled();
+  });
+
+  it("retires legacy project Worker deployment configuration writes", async () => {
+    const response = await PATCH(new Request("http://localhost/api/projects/project_1", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        expectedVersion: 3,
+        workerDeploymentConfiguration: { runtime: "docker" },
+      }),
+    }), { params: Promise.resolve({ projectId: "project_1" }) });
+
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toMatchObject({
+      ok: false,
+      code: "legacy_worker_path_retired",
+      repairRoute: "/companies",
+    });
+  });
+
+  it("retires legacy project Worker Pool selection writes", async () => {
+    const response = await PATCH(new Request("http://localhost/api/projects/project_1", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedVersion: 3, workerPoolId: "a".repeat(32) }),
+    }), { params: Promise.resolve({ projectId: "project_1" }) });
+
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toMatchObject({
+      ok: false,
+      code: "legacy_worker_path_retired",
+      repairRoute: "/companies",
+    });
   });
 
   it("updates a short code with the signed session actor", async () => {

@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 1,
+  "packageId": "io.humanthread.gitlab",
+  "version": "0.1.0",
+  "displayName": "GitLab 研发协作",
+  "description": "查询项目与分支、读取 CI 流水线状态，并在显式确认后触发流水线。凭据为 GitLab 访问令牌，端点由公司策略下发。",
+  "license": {
+    "spdx": "Apache-2.0",
+    "redistributable": true,
+    "licenseFile": "LICENSE"
+  },
+  "publisher": {
+    "id": "humanthread",
+    "displayName": "HumanThread"
+  },
+  "compatibleHumanThreadVersions": {
+    "min": "0.1.7"
+  },
+  "runtime": {
+    "kind": "remote_connector",
+    "protocolVersion": 1,
+    "entry": "dist/index.js"
+  },
+  "nodes": [
+    {
+      "nodeType": "io.humanthread.gitlab.project.list@1",
+      "displayName": "查询项目",
+      "description": "按关键字搜索可访问的 GitLab 项目，返回路径与默认分支。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/gitlab-project-list.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:27adf3042b1c72cbe9c81367e434e505c45512bae59fd1c65ecebb4697421774"
+      },
+      "outputSchema": {
+        "path": "schemas/gitlab-project-list.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c742487a0aa833f71a5dfe7eade4e9b4de92c64c57295392b0fc961268a622fe"
+      },
+      "configSchema": {
+        "path": "schemas/gitlab-project-list.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/gitlab-project-list.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "credential.use",
+        "network.allowlisted"
+      ],
+      "credentialScopes": [
+        {
+          "name": "GITLAB_TOKEN",
+          "purpose": "git"
+        }
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 20000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    },
+    {
+      "nodeType": "io.humanthread.gitlab.branch.list@1",
+      "displayName": "查询分支",
+      "description": "列出指定项目的分支与最新提交，用于确认分支是否已推送。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/gitlab-branch-list.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:942bce56478369e5bbfcf6f59bf88469ac1f872d9ada10dfd25b686bdfbc796b"
+      },
+      "outputSchema": {
+        "path": "schemas/gitlab-branch-list.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:31625cfa4115dd67b6f14ae3ac3d7eee69ba0cf44174e7ca4f644c210f69e524"
+      },
+      "configSchema": {
+        "path": "schemas/gitlab-branch-list.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/gitlab-branch-list.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "credential.use",
+        "network.allowlisted"
+      ],
+      "credentialScopes": [
+        {
+          "name": "GITLAB_TOKEN",
+          "purpose": "git"
+        }
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 20000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    },
+    {
+      "nodeType": "io.humanthread.gitlab.pipeline.status@1",
+      "displayName": "查询流水线状态",
+      "description": "读取项目最近若干条流水线的状态、引用、SHA 与页面地址，不返回构建日志。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/gitlab-pipeline-status.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:026459ed0fd35d94b59ab8662b2e39245a2609a5f183736445f1dacfa0942810"
+      },
+      "outputSchema": {
+        "path": "schemas/gitlab-pipeline-status.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:e65ab4be30752c689f93387e75abf09e5fb65b46f7d969f004d6f0f6520b2e7a"
+      },
+      "configSchema": {
+        "path": "schemas/gitlab-pipeline-status.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/gitlab-pipeline-status.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "credential.use",
+        "network.allowlisted"
+      ],
+      "credentialScopes": [
+        {
+          "name": "GITLAB_TOKEN",
+          "purpose": "git"
+        }
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 20000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    },
+    {
+      "nodeType": "io.humanthread.gitlab.pipeline.trigger@1",
+      "displayName": "触发流水线",
+      "description": "对指定引用触发一条流水线。这是唯一的写操作，必须显式传 confirm=true。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/gitlab-pipeline-trigger.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:f1d2176b31964d5ebc1d535f7ec470fa3328db3b19fe1ea23265bc79b285d892"
+      },
+      "outputSchema": {
+        "path": "schemas/gitlab-pipeline-trigger.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:46feba382ea69e88200c96d821de20a74877205f79443d4cd155c91582645f98"
+      },
+      "configSchema": {
+        "path": "schemas/gitlab-pipeline-trigger.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/gitlab-pipeline-trigger.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "credential.use",
+        "network.allowlisted"
+      ],
+      "credentialScopes": [
+        {
+          "name": "GITLAB_TOKEN",
+          "purpose": "git"
+        }
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 30000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    }
+  ],
+  "credentialScopes": [
+    {
+      "name": "GITLAB_TOKEN",
+      "purpose": "git"
+    }
+  ],
+  "integrity": {
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

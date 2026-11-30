@@ -1,3 +1,4 @@
+import { withDatabaseRoute } from "@humanthread/db";
 import { NextResponse } from "next/server";
 import {
   getWorkbenchDocument,
@@ -39,21 +40,23 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ documentId: string }> },
 ) {
-  const { documentId } = await context.params;
+  return withDatabaseRoute("GET /api/documents/[documentId]", async () => {
+    const { documentId } = await context.params;
 
-  try {
-    const document = await getWorkbenchDocument({
-      documentId,
-      userId: (await resolveWorkbenchApiActor(request)).userId,
-    });
+    try {
+      const document = await getWorkbenchDocument({
+        documentId,
+        userId: (await resolveWorkbenchApiActor(request)).userId,
+      });
 
-    return NextResponse.json({
-      ok: true,
-      document,
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
+      return NextResponse.json({
+        ok: true,
+        document,
+      });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
 }
 
 export async function PUT(

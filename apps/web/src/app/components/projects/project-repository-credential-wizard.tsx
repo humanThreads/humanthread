@@ -49,7 +49,7 @@ type LoadedState = {
   credentials: RepositoryCredential[];
 };
 
-const inputClass = "rounded-md border border-[#d0d7de] bg-white px-3 py-2 text-sm font-normal text-[#24292f] outline-none focus:border-[#0969da] focus:ring-2 focus:ring-[#0969da]/15";
+const inputClass = "rounded-md border border-[#ccd5e1] bg-white px-3 py-2 text-sm font-normal text-[#17233a] outline-none focus:border-[#0969da] focus:ring-2 focus:ring-[#0969da]/15";
 
 function repositoryView(value: unknown): RepositoryView {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("项目仓库配置无效");
@@ -100,7 +100,7 @@ function verificationTone(result: RepositoryVerificationResult): string {
 
 function failureMessage(code: RepositoryVerificationResult["failureCode"]): string {
   switch (code) {
-    case "private_host_not_allowed": return "私仓地址未加入站点出站白名单。";
+    case "private_host_not_allowed": return "私仓地址不在站点允许的出站范围（保存不受影响，可跳过平台校验）。";
     case "repository_not_found": return "仓库不存在或当前凭证无权访问。";
     case "credential_rejected": return "Git 凭证无效或已过期。";
     case "permission_denied": return "Git 凭证权限不足。";
@@ -118,12 +118,14 @@ export function ProjectRepositoryCredentialWizard({
   canEdit,
   initialRepositoryUrl,
   initialBranches,
+  gatewayManageHref,
 }: {
   projectId: string;
   version: number;
   canEdit: boolean;
   initialRepositoryUrl?: string;
   initialBranches?: string[];
+  gatewayManageHref?: string | null;
 }) {
   const [loaded, setLoaded] = useState<LoadedState>({
     version,
@@ -143,10 +145,9 @@ export function ProjectRepositoryCredentialWizard({
   const [repositoryUrl, setRepositoryUrl] = useState(initialRepositoryUrl ?? "");
   const [branches, setBranches] = useState(branchesText(initialBranches));
   const [authMode, setAuthMode] = useState<ProjectRepositoryAuthMode>("project_token");
-  const [username, setUsername] = useState("");
-  const [secret, setSecret] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"https" | "ssh" | null>(null);
   const initialBranchesKey = initialBranches?.join("\n") ?? "";
@@ -238,7 +239,7 @@ export function ProjectRepositoryCredentialWizard({
     if (next === "github") setAuthMode("project_token");
   }
 
-  async function saveAndVerify() {
+  async function saveRepository(options: { verify: boolean }) {
     if (!canEdit || pending) return;
     const allowedBranches = [...new Set(branches.split(/[\s,]+/u).map((branch) => branch.trim()).filter(Boolean))];
     if (!repositoryUrl.trim() || allowedBranches.length === 0) {
@@ -247,10 +248,6 @@ export function ProjectRepositoryCredentialWizard({
     }
     if (provider === "private" && !privateBaseUrl.trim()) {
       setError("请填写私仓 HTTPS 根地址。");
-      return;
-    }
-    if (!secret.trim()) {
-      setError("请填写 Git 凭证。");
       return;
     }
     projectRepositoryAuthModeSchema.parse(authMode);
@@ -276,14 +273,19 @@ export function ProjectRepositoryCredentialWizard({
       if (!configurationResponse.ok || !configurationBody.ok) throw new Error(configurationBody.error ?? "项目仓库配置保存失败");
       const savedVersion = configurationBody.result?.version ?? loaded.version + 1;
 
-      const credentialResponse = await fetch(`/api/projects/${encodeURIComponent(projectId)}/repository-credentials`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ authMode, username: username.trim(), secret }),
-      });
-      const credentialBody = await credentialResponse.json() as { ok?: boolean; result?: { credentialNames?: string[] }; error?: string };
-      if (!credentialResponse.ok || !credentialBody.ok) throw new Error(credentialBody.error ?? "项目仓库凭证保存失败");
-
+      setLoaded((current) => ({
+        ...current,
+        version: savedVersion,
+        repositoryUrl: repositoryUrl.trim(),
+        branches: allowedBranches.join("\n"),
+        credentials: current.credentials,
+      }));
+      setWizardOpen(false);
+      setStep(1);
+      if (!options.verify) {
+        setNotice("仓库元数据已保存；Git 用户名和 Token 请在本地执行网关的凭证中心录入，平台不会接收凭证值。");
+        return;
+      }
       const verificationResponse = await fetch(`/api/projects/${encodeURIComponent(projectId)}/repository-verification`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -291,17 +293,7 @@ export function ProjectRepositoryCredentialWizard({
       });
       const verificationBody = await verificationResponse.json() as { ok?: boolean; result?: RepositoryVerificationResult & { version?: number }; error?: string };
       if (!verificationResponse.ok || !verificationBody.ok || !verificationBody.result) throw new Error(verificationBody.error ?? "项目仓库校验入队失败");
-      setLoaded((current) => ({
-        ...current,
-        version: verificationBody.result?.version ?? savedVersion,
-        repositoryUrl: repositoryUrl.trim(),
-        branches: allowedBranches.join("\n"),
-        credentials: (credentialBody.result?.credentialNames ?? []).map((name) => ({ name, status: "configured" })),
-      }));
-      setSecret("");
-      setUsername(username.trim());
-      setWizardOpen(false);
-      setStep(1);
+      setLoaded((current) => ({ ...current, version: verificationBody.result?.version ?? savedVersion }));
       const result = await waitForVerification();
       if (result.status === "failed" || result.status === "executor_not_configured") setError(failureMessage(result.failureCode));
     } catch (cause) {
@@ -348,18 +340,18 @@ export function ProjectRepositoryCredentialWizard({
   }
 
   if (!canEdit) return null;
-  if (loading) return <RepositoryFrame><p className="text-sm text-[#57606a]">正在读取项目仓库配置…</p></RepositoryFrame>;
+  if (loading) return <RepositoryFrame><p className="text-sm text-[#5d6b83]">正在读取项目仓库配置…</p></RepositoryFrame>;
 
   return <RepositoryFrame>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h3 className="text-sm font-semibold text-[#24292f]">项目仓库</h3>
-        <p className="mt-1 text-xs leading-5 text-[#57606a]">项目级 Git 提供方、加密凭证与真实拉取校验；凭证保存后不会回显。</p>
+        <h3 className="text-sm font-semibold text-[#17233a]">项目仓库</h3>
+        <p className="mt-1 text-xs leading-5 text-[#5d6b83]">平台只保存仓库提供方、地址和认证方式；Git 用户名与 Token 由本地执行网关托管。</p>
       </div>
       {configuration ? <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${verificationTone(configuration.verification)}`}>{verificationLabel(configuration.verification)}</span> : <span className="rounded-full border border-[#bf8700] bg-[#fff8c5] px-2.5 py-1 text-xs font-semibold text-[#7d4e00]">未配置</span>}
     </div>
 
-    {configuration ? <div className="mt-4 grid gap-3 rounded-md border border-[#d8dee4] bg-[#f6f8fa] p-3 text-sm sm:grid-cols-2">
+    {configuration ? <div className="mt-4 grid gap-3 rounded-md border border-[#dde4ee] bg-[#f2f5fa] p-3 text-sm sm:grid-cols-2">
       <Summary label="提供方" value={configuration.provider === "github" ? "GitHub" : configuration.provider === "gitlab" ? "GitLab" : "私仓"} />
       <Summary label="认证方式" value={configuration.authMode === "project_token" ? "项目 Token" : "账户密码"} />
       <Summary label="仓库地址" value={loaded.repositoryUrl} mono />
@@ -370,17 +362,18 @@ export function ProjectRepositoryCredentialWizard({
         <WorkbenchButton type="button" size="small" onClick={() => { setWizardOpen(true); setStep(1); }}><RotateCcw size={14} />重新配置</WorkbenchButton>
         <WorkbenchButton type="button" size="small" disabled={pending} onClick={() => void reverify()}><ShieldCheck size={14} />重新校验</WorkbenchButton>
         <WorkbenchButton type="button" size="small" onClick={() => setCopyOpen(true)}><Copy size={14} />复制仓库地址</WorkbenchButton>
-        {links.repositoryListUrl ? <a href={links.repositoryListUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-[#d0d7de] bg-white px-2.5 text-xs font-semibold text-[#24292f] hover:bg-[#f6f8fa]">打开仓库列表<ExternalLink size={13} /></a> : null}
+        {gatewayManageHref ? <a href={gatewayManageHref} target="_blank" rel="noreferrer" className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-[#ccd5e1] bg-white px-2.5 text-xs font-semibold text-[#17233a] hover:bg-[#f2f5fa]"><KeyRound size={13} />在网关录入 Git 凭证<ExternalLink size={13} /></a> : null}
+        {links.repositoryListUrl ? <a href={links.repositoryListUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-[#ccd5e1] bg-white px-2.5 text-xs font-semibold text-[#17233a] hover:bg-[#f2f5fa]">打开仓库列表<ExternalLink size={13} /></a> : null}
       </div>
     </div> : null}
 
-    {wizardOpen ? <div className="mt-4 border-t border-[#d8dee4] pt-4">
+    {wizardOpen ? <div className="mt-4 border-t border-[#dde4ee] pt-4">
       <ol className="mb-4 grid gap-2 sm:grid-cols-4" aria-label="仓库凭证配置步骤">
-        {["选择提供方", "选择仓库", "配置凭证", "保存并校验"].map((label, index) => <li key={label} className={`rounded-md border px-3 py-2 text-xs font-semibold ${step === index + 1 ? "border-[#0969da] bg-[#ddf4ff] text-[#0a3069]" : "border-[#d0d7de] bg-white text-[#57606a]"}`}>{index + 1}. {label}</li>)}
+        {["选择提供方", "选择仓库", "配置凭证", "保存"].map((label, index) => <li key={label} className={`rounded-md border px-3 py-2 text-xs font-semibold ${step === index + 1 ? "border-[#0969da] bg-[#ddf4ff] text-[#0a3069]" : "border-[#ccd5e1] bg-white text-[#5d6b83]"}`}>{index + 1}. {label}</li>)}
       </ol>
 
       {step === 1 ? <div className="grid gap-4">
-        <fieldset><legend className="text-sm font-semibold text-[#24292f]">Git 提供方</legend><div className="mt-2 grid gap-2 sm:grid-cols-3">{([["github", "GitHub"], ["gitlab", "GitLab"], ["private", "私仓"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={provider === value} onClick={() => selectProvider(value)} className={`rounded-md border px-3 py-3 text-left text-sm font-semibold ${provider === value ? "border-[#0969da] bg-[#ddf4ff] text-[#0a3069]" : "border-[#d0d7de] bg-white text-[#24292f]"}`}><GitBranch className="mb-2 size-4" />{label}</button>)}</div></fieldset>
+        <fieldset><legend className="text-sm font-semibold text-[#17233a]">Git 提供方</legend><div className="mt-2 grid gap-2 sm:grid-cols-3">{([["github", "GitHub"], ["gitlab", "GitLab"], ["private", "私仓"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={provider === value} onClick={() => selectProvider(value)} className={`rounded-md border px-3 py-3 text-left text-sm font-semibold ${provider === value ? "border-[#0969da] bg-[#ddf4ff] text-[#0a3069]" : "border-[#ccd5e1] bg-white text-[#17233a]"}`}><GitBranch className="mb-2 size-4" />{label}</button>)}</div></fieldset>
         {provider === "private" ? <div className="grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1 text-xs font-semibold">私仓 HTTPS 根地址<input aria-label="私仓地址" value={privateBaseUrl} onChange={(event) => setPrivateBaseUrl(event.currentTarget.value)} placeholder="https://git.example.com" className={inputClass} /></label>
           <label className="grid gap-1 text-xs font-semibold">私仓 Web 地址（可选）<input aria-label="私仓 Web 地址" value={privateWebUrl} onChange={(event) => setPrivateWebUrl(event.currentTarget.value)} className={inputClass} /></label>
@@ -403,40 +396,41 @@ export function ProjectRepositoryCredentialWizard({
       </div> : null}
 
       {step === 3 ? <div className="grid gap-4">
-        <fieldset><legend className="text-sm font-semibold text-[#24292f]">认证方式</legend><div className="mt-2 flex flex-wrap gap-2">
+        <fieldset><legend className="text-sm font-semibold text-[#17233a]">认证方式</legend><div className="mt-2 flex flex-wrap gap-2">
           <WorkbenchButton type="button" size="small" variant={authMode === "project_token" ? "primary" : "secondary"} onClick={() => setAuthMode("project_token")}>项目 Token</WorkbenchButton>
           <WorkbenchButton type="button" size="small" disabled={accountPasswordDisabled} variant={authMode === "account_password" ? "primary" : "secondary"} onClick={() => setAuthMode("account_password")}>账户密码</WorkbenchButton>
         </div>{accountPasswordDisabled ? <p className="mt-2 text-xs text-[#9a6700]">GitHub 不支持 Git HTTPS 账户密码，请使用 Fine-grained Token。</p> : null}</fieldset>
-        <div className="rounded-md border border-[#d8dee4] bg-[#f6f8fa] p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><div><strong className="text-sm text-[#24292f]">{links.tokenLabel}</strong><p className="mt-1 text-xs text-[#57606a]">最小权限：{links.tokenPermissions.join("；")}</p></div>{links.createTokenUrl ? <a href={links.createTokenUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-[#d0d7de] bg-white px-2.5 text-xs font-semibold text-[#24292f] hover:bg-[#f6f8fa]">创建 Token<ExternalLink size={13} /></a> : null}</div>
+        <div className="rounded-md border border-[#dde4ee] bg-[#f2f5fa] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><div><strong className="text-sm text-[#17233a]">{links.tokenLabel}</strong><p className="mt-1 text-xs text-[#5d6b83]">最小权限：{links.tokenPermissions.join("；")}</p></div>{links.createTokenUrl ? <a href={links.createTokenUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-[#ccd5e1] bg-white px-2.5 text-xs font-semibold text-[#17233a] hover:bg-[#f2f5fa]">创建 Token<ExternalLink size={13} /></a> : null}</div>
         </div>
-        <label className="grid gap-1 text-xs font-semibold">Git 用户名{authMode === "project_token" ? "（可选，留空使用安全默认值）" : ""}<input aria-label="Git 用户名" value={username} onChange={(event) => setUsername(event.currentTarget.value)} autoComplete="username" className={inputClass} /></label>
-        <label className="grid gap-1 text-xs font-semibold">{authMode === "project_token" ? "项目 Token" : "Git 密码"}<input aria-label="Git 凭证" type="password" value={secret} onChange={(event) => setSecret(event.currentTarget.value)} autoComplete="new-password" className={inputClass} /></label>
+        <p className="rounded-md border border-[#dde4ee] bg-[#f2f5fa] p-3 text-xs leading-5 text-[#5d6b83]">认证信息不在这里输入。保存仓库后，在本地执行网关的“凭证中心”录入 <code className="font-mono">HT_GIT_USERNAME</code> 和 <code className="font-mono">HT_GIT_TOKEN</code>；Worker 只会按任务领取。</p>
+        {gatewayManageHref ? <a href={gatewayManageHref} target="_blank" rel="noreferrer" className="inline-flex w-fit items-center gap-1.5 text-sm font-semibold text-[#0969da] hover:underline">打开执行网关录入凭证<ExternalLink size={14} /></a> : <p className="text-xs text-[#9a6700]">请先为项目绑定执行网关，再录入 Git 凭证。</p>}
       </div> : null}
 
-      {step === 4 ? <div className="grid gap-3 rounded-md border border-[#d8dee4] bg-[#f6f8fa] p-3 text-sm">
+      {step === 4 ? <div className="grid gap-3 rounded-md border border-[#dde4ee] bg-[#f2f5fa] p-3 text-sm">
         <Summary label="提供方" value={provider === "github" ? "GitHub" : provider === "gitlab" ? "GitLab" : "私仓"} />
         <Summary label="仓库地址" value={repositoryUrl || "未填写"} mono />
-        <Summary label="认证方式" value={authMode === "project_token" ? "项目 Token" : "账户密码"} />
+        <Summary label="认证方式" value={authMode === "project_token" ? "项目 Token（凭据在本地网关）" : "账户密码（凭据在本地网关）"} />
         <Summary label="允许分支" value={branches.split(/[\s,]+/u).filter(Boolean).join("、") || "未填写"} />
-        <p className="text-xs leading-5 text-[#57606a]">保存后会对已保存凭证执行 <code>git ls-remote --symref</code> 与浅拉取。校验通过前不会显示“已连接”。</p>
+        <p className="text-xs leading-5 text-[#5d6b83]">这里只保存仓库元数据，不接收 Git 用户名或 Token。可选的平台校验在未取得本地网关凭证时不会冒充通过，内网仓库应在项目任务中由 Worker 实际验证。</p>
       </div> : null}
 
       {error ? <p role="alert" className="mt-3 text-sm text-[#cf222e]">{error}</p> : null}
       <div className="mt-4 flex flex-wrap gap-2">
         {step > 1 ? <WorkbenchButton type="button" size="small" onClick={() => setStep(step - 1)} disabled={pending}>上一步</WorkbenchButton> : null}
-        {step < 4 ? <WorkbenchButton type="button" size="small" variant="primary" onClick={() => { setError(null); setStep(step + 1); }} disabled={(step === 1 && provider === "private" && !privateBaseUrl.trim()) || (step === 2 && !repositoryUrl.trim()) || (step === 3 && !secret.trim())}>下一步</WorkbenchButton> : <WorkbenchButton type="button" size="small" variant="primary" onClick={() => void saveAndVerify()} disabled={pending}><KeyRound size={14} />{pending ? "保存并校验中" : "保存并校验"}</WorkbenchButton>}
+        {step < 4 ? <WorkbenchButton type="button" size="small" variant="primary" onClick={() => { setError(null); setStep(step + 1); }} disabled={(step === 1 && provider === "private" && !privateBaseUrl.trim()) || (step === 2 && !repositoryUrl.trim())}>下一步</WorkbenchButton> : <><WorkbenchButton type="button" size="small" variant="primary" onClick={() => void saveRepository({ verify: false })} disabled={pending}><KeyRound size={14} />{pending ? "保存中" : "保存仓库配置"}</WorkbenchButton><WorkbenchButton type="button" size="small" variant="secondary" onClick={() => void saveRepository({ verify: true })} disabled={pending}><ShieldCheck size={14} />{pending ? "处理中" : "保存并请求平台校验"}</WorkbenchButton></>}
         {configuration ? <WorkbenchButton type="button" size="small" onClick={() => setWizardOpen(false)} disabled={pending}>取消</WorkbenchButton> : null}
       </div>
     </div> : null}
 
+    {notice ? <p role="status" className="mt-3 text-sm text-[#1a7f37]">{notice}</p> : null}
     {error && !wizardOpen ? <p role="alert" className="mt-3 text-sm text-[#cf222e]">{error}</p> : null}
 
     <Dialog.Root open={copyOpen} onOpenChange={setCopyOpen}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[#1f2328]/45" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-[60] w-[min(680px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[#d0d7de] bg-white p-5 shadow-xl outline-none">
-          <div className="flex items-start justify-between gap-4"><div><Dialog.Title className="text-base font-semibold text-[#24292f]">复制仓库地址</Dialog.Title><Dialog.Description className="mt-1 text-sm text-[#57606a]">选择 HTTPS 或 SSH 地址。地址不包含用户名、Token 或其他凭证。</Dialog.Description></div><Dialog.Close className="grid h-8 w-8 place-items-center rounded-md text-[#57606a] hover:bg-[#f6f8fa]" aria-label="关闭复制仓库地址"><X size={17} /></Dialog.Close></div>
+        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[#17233a]/45" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-[60] w-[min(680px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[#ccd5e1] bg-white p-5 shadow-xl outline-none">
+          <div className="flex items-start justify-between gap-4"><div><Dialog.Title className="text-base font-semibold text-[#17233a]">复制仓库地址</Dialog.Title><Dialog.Description className="mt-1 text-sm text-[#5d6b83]">选择 HTTPS 或 SSH 地址。地址不包含用户名、Token 或其他凭证。</Dialog.Description></div><Dialog.Close className="grid h-8 w-8 place-items-center rounded-md text-[#5d6b83] hover:bg-[#f2f5fa]" aria-label="关闭复制仓库地址"><X size={17} /></Dialog.Close></div>
           <div className="mt-4 grid gap-3">
             <CopyRow label="HTTPS" value={repositoryUrl} copied={copyStatus === "https"} onCopy={() => void copy(repositoryUrl, "https")} />
             {repositoryUrl && sshUrl ? <CopyRow label="SSH" value={sshUrl} copied={copyStatus === "ssh"} onCopy={() => void copy(sshUrl, "ssh")} /> : null}
@@ -449,13 +443,13 @@ export function ProjectRepositoryCredentialWizard({
 }
 
 function RepositoryFrame({ children }: { children: React.ReactNode }) {
-  return <section className="mt-5 border-t border-[#d8dee4] pt-4">{children}</section>;
+  return <section className="mt-5 border-t border-[#dde4ee] pt-4">{children}</section>;
 }
 
 function Summary({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
-  return <div><div className="text-xs font-semibold text-[#57606a]">{label}</div><div className={`mt-1 break-all text-sm text-[#24292f] ${mono ? "font-mono" : ""}`}>{value}</div></div>;
+  return <div><div className="text-xs font-semibold text-[#5d6b83]">{label}</div><div className={`mt-1 break-all text-sm text-[#17233a] ${mono ? "font-mono" : ""}`}>{value}</div></div>;
 }
 
 function CopyRow({ label, value, copied, onCopy }: { label: string; value: string; copied: boolean; onCopy: () => void }) {
-  return <div className="flex items-center gap-2 rounded-md border border-[#d0d7de] bg-[#f6f8fa] p-2"><span className="w-14 shrink-0 text-xs font-semibold text-[#57606a]">{label}</span><code className="min-w-0 flex-1 break-all text-xs text-[#24292f]">{value}</code><WorkbenchButton type="button" size="small" onClick={onCopy} aria-label={`复制${label}地址`}>{copied ? <Check size={14} /> : <Copy size={14} />}{copied ? "已复制" : "复制"}</WorkbenchButton></div>;
+  return <div className="flex items-center gap-2 rounded-md border border-[#ccd5e1] bg-[#f2f5fa] p-2"><span className="w-14 shrink-0 text-xs font-semibold text-[#5d6b83]">{label}</span><code className="min-w-0 flex-1 break-all text-xs text-[#17233a]">{value}</code><WorkbenchButton type="button" size="small" onClick={onCopy} aria-label={`复制${label}地址`}>{copied ? <Check size={14} /> : <Copy size={14} />}{copied ? "已复制" : "复制"}</WorkbenchButton></div>;
 }

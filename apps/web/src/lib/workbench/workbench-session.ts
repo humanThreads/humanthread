@@ -2,6 +2,7 @@ import {
   getWorkbenchContext,
   type WorkbenchContext,
 } from "./workbench-context";
+export { resolveWorkbenchIdentitySession, type WorkbenchIdentitySession } from "./workbench-identity";
 import { WEB_SESSION_COOKIE } from "./web-session-cookie";
 import { resolveActiveWebSession } from "./web-session-store";
 

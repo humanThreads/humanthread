@@ -14,6 +14,17 @@ vi.mock("../../../lib/workbench/workbench-companies", () => ({
 vi.mock("../../../lib/workbench/workbench-avatar", () => ({ getWorkbenchShellLoginProps: vi.fn().mockReturnValue({}) }));
 vi.mock("../../../lib/orchestration/loop-product-read-model", () => ({
   readLoopDefinitionEditor: vi.fn(),
+  listLoopDefinitionsForUser: vi.fn().mockResolvedValue([{ id: "loop_1" }]),
+}));
+vi.mock("../../../lib/orchestration/loop-run-list", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/orchestration/loop-run-list")>()),
+  readLoopDefinitionDetailFacts: vi.fn().mockResolvedValue({
+    bindings: [],
+    runTotal: 0,
+    runSucceeded: 0,
+    latestPublishedAt: null,
+  }),
+  summarizeLoopRunsForSpaces: vi.fn().mockResolvedValue({ total: 0, running: 0, succeeded: 0, failed: 0, waiting: 0, averageDurationMs: null }),
 }));
 vi.mock("../../components/workbench-shell", () => ({
   WorkbenchShell: ({ children }: { children: ReactNode }) => createElement("main", null, children),
@@ -56,7 +67,7 @@ describe("Loop editor page", () => {
     expect(LOOP_EDITOR_CONTENT_MODE).toBe("workspace");
   });
 
-  it("renders the editor in a full-height workspace root so the graph canvas can render", async () => {
+  it("renders the reviewed detail layout by default and keeps the editor in the full-height workspace", async () => {
     vi.mocked(readLoopDefinitionEditor).mockResolvedValue({
       definition: {
         id: "loop_1",
@@ -71,15 +82,67 @@ describe("Loop editor page", () => {
       },
       draftRevision: 1,
       versions: [],
+      validation: { ok: true, errors: [] },
       subloopOptions: [],
       platformCaps: { maxStages: 64, maxRepeatCount: 20, maxTransitions: 1024 },
       lifecycle: { canArchive: false, canDelete: false, referenceCount: 0, references: {} },
     } as never);
 
     const markup = renderToStaticMarkup(await LoopEditorPage({ params: Promise.resolve({ loopDefinitionId: "loop_1" }) }));
+    expect(markup).toContain('class="dashboard-view-panel dashboard-loop-definitions"');
+    expect(markup).toContain("dashboard-loop-definition__tabs");
+    expect(markup).toContain('class="dashboard-loop-facts"');
+    expect(markup).toContain('class="dashboard-loop-block"');
+    expect(markup).toContain('class="dashboard-loop-graph__frame"');
+    expect(markup).toContain('data-loop-graph-node="start"');
+    expect(markup).toContain('data-loop-edge="start-end"');
+    expect(markup).toContain(">节点<");
+    expect(markup).toContain(">版本<");
+    expect(markup).toContain(">绑定<");
+    expect(markup).not.toContain(`class="${LOOP_EDITOR_WORKSPACE_CLASS}"`);
 
-    expect(markup).toContain(`class="${LOOP_EDITOR_WORKSPACE_CLASS}"`);
-    expect(markup).toMatch(/<div class="[^"]*h-full[^"]*min-h-0[^"]*">.*data-loop-editor.*data-loop-lifecycle/s);
+    const editorMarkup = renderToStaticMarkup(await LoopEditorPage({
+      params: Promise.resolve({ loopDefinitionId: "loop_1" }),
+      searchParams: Promise.resolve({ mode: "edit" }),
+    }));
+    expect(editorMarkup).toContain(`class="${LOOP_EDITOR_WORKSPACE_CLASS}"`);
+    expect(editorMarkup).toMatch(/<div class="[^"]*h-full[^"]*min-h-0[^"]*">.*data-loop-editor.*data-loop-lifecycle/s);
+  });
+
+  it("renders the reviewed version and binding blocks", async () => {
+    vi.mocked(readLoopDefinitionEditor).mockResolvedValue({
+      definition: {
+        id: "loop_1",
+        spaceId: "space_1",
+        name: "Delivery loop",
+        description: null,
+        scope: "project",
+        origin: "space",
+        readOnly: false,
+        status: "published",
+        draftGraph: validGraph,
+        latestPublishedVersion: { id: "version_1", versionNumber: 2, graph: validGraph },
+      },
+      draftRevision: 3,
+      versions: [{ id: "version_1", versionNumber: 2, status: "active", checksum: "abc123456789" }],
+      validation: { ok: true, errors: [] },
+      subloopOptions: [],
+      platformCaps: { maxStages: 64, maxRepeatCount: 20, maxTransitions: 1024 },
+      lifecycle: { canArchive: false, canDelete: false, referenceCount: 0, references: {} },
+    } as never);
+
+    const versionsMarkup = renderToStaticMarkup(await LoopEditorPage({
+      params: Promise.resolve({ loopDefinitionId: "loop_1" }),
+      searchParams: Promise.resolve({ tab: "versions" }),
+    }));
+    expect(versionsMarkup).toContain('class="dashboard-loop-version-list"');
+    expect(versionsMarkup).toContain("v2");
+
+    const bindingsMarkup = renderToStaticMarkup(await LoopEditorPage({
+      params: Promise.resolve({ loopDefinitionId: "loop_1" }),
+      searchParams: Promise.resolve({ tab: "bindings" }),
+    }));
+    expect(bindingsMarkup).toContain("该 Loop 尚未绑定项目");
   });
 
   it("keeps the editor title stable", () => {

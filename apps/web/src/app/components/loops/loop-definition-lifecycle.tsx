@@ -57,10 +57,10 @@ export function LoopDefinitionLifecycle({
   }
 
   return (
-    <section aria-label="Loop 生命周期" className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t border-[#d0d7de] bg-white px-4 py-3 sm:px-5">
+    <section aria-label="Loop 生命周期" className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t border-[#ccd5e1] bg-white px-4 py-3 sm:px-5">
       <div className="min-w-0">
-        <p className="text-xs font-semibold text-[#24292f]">定义生命周期</p>
-        <p className="mt-0.5 max-w-3xl text-xs leading-5 text-[#57606a]">
+        <p className="text-xs font-semibold text-[#17233a]">定义生命周期</p>
+        <p className="mt-0.5 max-w-3xl text-xs leading-5 text-[#5d6b83]">
           {lifecycle.referenceCount > 0
             ? `当前有 ${lifecycle.referenceCount} 项历史引用；归档会保留运行、绑定和证据。`
             : status === "draft"

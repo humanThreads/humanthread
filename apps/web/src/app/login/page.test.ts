@@ -60,4 +60,30 @@ describe("Login page", () => {
     expect(markup).toContain("登录 HumanThread");
     expect(resolveWorkbenchSession).not.toHaveBeenCalled();
   });
+
+  it("uses the landing glass language instead of a standalone card", async () => {
+    cookieGet.mockReturnValue(undefined);
+
+    const markup = renderToStaticMarkup(await LoginPage({}));
+
+    expect(markup).toContain('class="ht-public-home auth-shell"');
+    expect(markup).toContain('data-material="clear"');
+    expect(markup).toContain("process-backdrop");
+    expect(markup).toContain("/media/thread-process.mp4");
+    expect(markup).toContain("top-shell__inner glass-surface");
+    expect(markup).toContain("auth-card glass-surface");
+    expect(markup).toContain("auth-input");
+    expect(markup).toContain("primary-action auth-submit");
+  });
+
+  it("keeps the account entry points on the landing language", async () => {
+    cookieGet.mockReturnValue(undefined);
+
+    const markup = renderToStaticMarkup(await LoginPage({}));
+
+    expect(markup).toContain('href="/"');
+    expect(markup).toContain('href="/help"');
+    expect(markup).toContain('href="/register?redirectTo=%2Fdashboard"');
+    expect(markup).toContain('name="redirectTo" value="/dashboard"');
+  });
 });

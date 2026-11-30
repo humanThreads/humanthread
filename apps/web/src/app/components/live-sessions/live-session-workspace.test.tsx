@@ -141,6 +141,32 @@ describe("Live session workspace", () => {
     expect(screen.getByText("任务（可选）")).toBeTruthy();
   });
 
+  it("uses the reviewed centered glass modal and three-column form for session creation", async () => {
+    stubFetchForModelOptions(workerSession());
+    render(<LiveSessionWorkspace
+      spaces={spaces}
+      projects={projects}
+      tasks={tasks}
+      devices={devices}
+      sessions={[]}
+      workerPools={[]}
+    />);
+
+    await openCreateDialog();
+    const dialog = screen.getByRole("dialog", { name: "新建在线会话" });
+    const form = dialog.querySelector(".dashboard-live-form");
+    const footer = dialog.querySelector(".dashboard-modal__footer");
+
+    expect(dialog.classList.contains("dashboard-modal__panel")).toBe(true);
+    expect(dialog.closest(".ht-dashboard")).toBeTruthy();
+    expect(document.querySelector(".dashboard-modal__backdrop")).toBeTruthy();
+    expect(form).toBeTruthy();
+    expect(form?.querySelector(".dashboard-live-form__segmented")).toBeTruthy();
+    expect(dialog.querySelectorAll(".dashboard-field").length).toBeGreaterThanOrEqual(7);
+    expect(footer?.querySelector(".dashboard-secondary-button")?.textContent).toContain("取消");
+    expect(footer?.querySelector(".dashboard-primary-button")?.textContent).toContain("创建会话");
+  });
+
   it("explains the missing online device instead of failing silently", async () => {
     render(<LiveSessionWorkspace
       spaces={spaces}
@@ -154,7 +180,7 @@ describe("Live session workspace", () => {
     await openCreateDialog();
     await userEvent.click(screen.getByRole("button", { name: "创建会话" }));
 
-    expect(screen.getByRole("status").textContent).toContain("请选择在线的 Agent 设备");
+    expect(screen.getByRole("alert").textContent).toContain("请选择在线的 Agent 设备");
   });
 
   it("creates a Web Agent session against an online device", async () => {
@@ -268,7 +294,60 @@ describe("Live session workspace", () => {
     await userEvent.selectOptions(screen.getByLabelText("项目"), "project_1");
 
     expect(screen.queryByText("选择项目后解析")).toBeNull();
-    expect(screen.getByLabelText("项目 Worker Pool").textContent).toContain("ht-agnet · 在线");
+    expect(screen.getByLabelText("项目 Worker Pool").textContent).toContain("ht-agnet");
+    expect(screen.getByLabelText("项目 Worker Pool").textContent).toContain("在线");
+  });
+
+  it("keeps the Worker target and model routing in aligned form sections", async () => {
+    stubFetchForModelOptions(workerSession());
+    render(<LiveSessionWorkspace
+      spaces={spaces}
+      projects={projects}
+      tasks={tasks}
+      devices={devices}
+      sessions={[]}
+      workerPools={[{ projectId: "project_1", poolId: "b".repeat(32), displayName: "ht-agnet", online: true }]}
+    />);
+
+    await openCreateDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Worker" }));
+    await userEvent.selectOptions(screen.getByLabelText("空间"), "space_company");
+    await userEvent.selectOptions(screen.getByLabelText("项目"), "project_1");
+
+    const target = document.querySelector(".dashboard-live-form__target");
+    const modelGrid = document.querySelector(".dashboard-live-form__model-grid");
+    expect(target).toBeTruthy();
+    expect(target?.getAttribute("aria-label")).toBe("项目 Worker Pool");
+    expect(target?.querySelector(".dashboard-live__readonly-state")?.textContent).toBe("在线");
+    expect(modelGrid?.querySelectorAll(".dashboard-field").length).toBe(3);
+  });
+
+  it("uses one server-default notice instead of disabled model controls when routing is unavailable", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        result: { sites: [], default: null, defaultSource: null, unavailableReason: "options_unavailable" },
+      }),
+    })));
+    render(<LiveSessionWorkspace
+      spaces={spaces}
+      projects={projects}
+      tasks={tasks}
+      devices={devices}
+      sessions={[]}
+      workerPools={[{ projectId: "project_1", poolId: "b".repeat(32), displayName: "ht-agnet", online: true }]}
+    />);
+
+    await openCreateDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Worker" }));
+    await userEvent.selectOptions(screen.getByLabelText("空间"), "space_company");
+    await userEvent.selectOptions(screen.getByLabelText("项目"), "project_1");
+
+    await screen.findByText(/模型路由将使用服务端默认/u);
+    expect(screen.queryByLabelText("模型站点")).toBeNull();
+    expect(screen.queryByLabelText("模型")).toBeNull();
+    expect(document.querySelector(".dashboard-live-form__model-grid")).toBeNull();
   });
 
   it("explains why Worker cannot be created for an unbound project", async () => {
@@ -287,7 +366,7 @@ describe("Live session workspace", () => {
     await userEvent.selectOptions(screen.getByLabelText("项目"), "project_1");
     await userEvent.click(screen.getByRole("button", { name: "创建会话" }));
 
-    expect(screen.getByRole("status").textContent).toContain("未绑定 Worker Pool");
+    expect(screen.getByRole("alert").textContent).toContain("未绑定 Worker Pool");
   });
 
   it("explains local cache deletion without exposing absolute paths on Web", async () => {
@@ -301,9 +380,8 @@ describe("Live session workspace", () => {
     />);
 
     await openCreateDialog();
-    await userEvent.hover(screen.getByRole("button", { name: "本地会话缓存说明" }));
 
-    expect(screen.getByText("本地缓存删除后，刷新页面不会恢复这部分内容；服务端只做实时转发，不保留会话正文。")).toBeTruthy();
+    expect(screen.getByText(/本地会话缓存删除后刷新不会恢复/u)).toBeTruthy();
     expect(screen.queryByText(/\/Users\//u)).toBeNull();
   });
 });
@@ -315,8 +393,8 @@ function modelOptionsBody() {
     ok: true,
     result: {
       sites: [
-        { id: modelSiteId, name: "mc", models: [{ name: "gpt-5.6-terra", label: "GPT-5.6 Terra" }] },
-        { id: "d".repeat(32), name: "empty-site", models: [] },
+        { id: modelSiteId, name: "mc", provider: "codex", models: [{ name: "gpt-5.6-terra", label: "GPT-5.6 Terra" }] },
+        { id: "d".repeat(32), name: "empty-site", provider: "claude", models: [] },
       ],
       default: { siteId: modelSiteId, model: "gpt-5.6-terra", reasoningEffort: "high" },
       defaultSource: "project-binding",
@@ -377,7 +455,7 @@ async function selectWorkerProject() {
   await userEvent.selectOptions(screen.getByLabelText("空间"), "space_company");
   await screen.findByRole("option", { name: /humanthread/ });
   await userEvent.selectOptions(screen.getByLabelText("项目"), "project_1");
-  await screen.findByLabelText("模型站点");
+  await screen.findByLabelText("项目 Worker Pool");
 }
 
 describe("Live session model selector", () => {
@@ -401,7 +479,7 @@ describe("Live session model selector", () => {
 
     const create = calls.find((call) => call.body);
     expect(create?.body).toMatchObject({
-      modelSelection: { siteId: modelSiteId, model: "gpt-5.6-terra", reasoningEffort: "high" },
+      modelSelection: { provider: "codex", siteId: modelSiteId, model: "gpt-5.6-terra", reasoningEffort: "high" },
     });
   });
 

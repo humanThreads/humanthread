@@ -97,7 +97,7 @@
   - `pnpm --filter @humanthread/local-agent typecheck`
   - `pnpm --filter @humanthread/local-agent test`
 - 再执行端到端回归：
-  - `HUMANTHREAD_DEVICE_ID=device_mac_1 HUMANTHREAD_DEVICE_NAME=agent-macbook HUMANTHREAD_API_TOKEN=token_123 HUMANTHREAD_PLATFORM=macos pnpm --filter @humanthread/local-agent verify:e2e`
+  - `HUMANTHREAD_DEVICE_ID=device_mac_1 HUMANTHREAD_DEVICE_NAME=caoty-macbook HUMANTHREAD_API_TOKEN=token_123 HUMANTHREAD_PLATFORM=macos pnpm --filter @humanthread/local-agent verify:e2e`
 - `verify:e2e` 适合在以下场景作为标准入口：
   - 调整本地 Agent 事件回传逻辑后
   - 调整工作台 `/api/agent/current-task` 或 `/api/agent/events` 后
@@ -148,7 +148,7 @@
   - 结果：`24` 个测试文件通过，`67` 个测试通过
 - `pnpm --filter @humanthread/local-agent typecheck`
   - 结果：通过
-- `HUMANTHREAD_DEVICE_ID=device_mac_1 HUMANTHREAD_DEVICE_NAME=agent-macbook HUMANTHREAD_API_TOKEN=token_123 HUMANTHREAD_PLATFORM=macos pnpm --filter @humanthread/local-agent verify:e2e`
+- `HUMANTHREAD_DEVICE_ID=device_mac_1 HUMANTHREAD_DEVICE_NAME=caoty-macbook HUMANTHREAD_API_TOKEN=token_123 HUMANTHREAD_PLATFORM=macos pnpm --filter @humanthread/local-agent verify:e2e`
   - 结果：通过
   - 关键事实：
     - `smoke.deviceStatus=authorized`

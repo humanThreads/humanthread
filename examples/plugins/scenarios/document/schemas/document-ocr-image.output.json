@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "status"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "completed",
+        "executor_not_configured"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "confidence": {
+      "type": "number"
+    },
+    "language": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

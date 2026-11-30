@@ -14,6 +14,7 @@ function dependencies() {
   return {
     createAssignment: vi.fn().mockResolvedValue({ status: "assigned" }),
     createApproval: vi.fn().mockResolvedValue({ id: "approval_1" }),
+    routeHumanGate: vi.fn().mockResolvedValue({ status: "routed", targetNodeRunId: "node_run_write_2" }),
     updateNode: vi.fn().mockResolvedValue({ count: 1 }),
     updateRun: vi.fn().mockResolvedValue({ count: 1 }),
   };
@@ -90,6 +91,33 @@ describe("dispatchReadyNode", () => {
     expect(deps.createApproval).not.toHaveBeenCalled();
   });
 
+  it("dispatches a Worker-owned platform action without a runtime-safety approval", async () => {
+    const deps = dependencies();
+
+    await expect(dispatchReadyNode({
+      loopRunId: "loop_run_1",
+      projectId: "project_1",
+      nodeRunId: "node_run_sync_1",
+      nodeRunVersion: 1,
+      node: {
+        key: "sync_worker_git",
+        label: "同步 Worker Git 规则",
+        type: "platform_action",
+        executionTarget: "worker",
+        action: "worker.git.sync",
+      },
+      policyDecision: {
+        outcome: "require_approval",
+        reasonCode: "assignment_policy_not_evaluated",
+        matchedGrantId: null,
+      },
+      now,
+    }, deps)).resolves.toEqual({ status: "assigned" });
+
+    expect(deps.createAssignment).toHaveBeenCalledOnce();
+    expect(deps.createApproval).not.toHaveBeenCalled();
+  });
+
   it("always opens a business approval for a declared Human Gate", async () => {
     const deps = dependencies();
 
@@ -147,6 +175,110 @@ describe("dispatchReadyNode", () => {
 
     const approvalPayload = deps.createApproval.mock.calls.at(-1)?.[0] as { requestPayload: Record<string, unknown> };
     expect(approvalPayload.requestPayload).not.toHaveProperty("reviewArtifacts");
+  });
+
+  it("keeps a Human Gate manual when auto adoption is disabled", async () => {
+    const deps = dependencies();
+
+    await dispatchReadyNode({
+      loopRunId: "loop_run_1",
+      projectId: "project_1",
+      nodeRunId: "node_run_review_1",
+      nodeRunVersion: 1,
+      node: { key: "review", label: "Review", type: "human_gate", executionTarget: "platform", prompt: "Review" },
+      humanGateRoutes: { pass: ["pass"], rework: ["rework"], reject: ["reject"] },
+      autoAdoptRecommendation: false,
+      policyDecision: { outcome: "allow", reasonCode: "low_risk_platform_action", matchedGrantId: null },
+      now,
+    }, deps);
+
+    expect(deps.createAssignment).not.toHaveBeenCalled();
+    expect(deps.createApproval).toHaveBeenCalledOnce();
+  });
+
+  it("auto adopts exactly one recommended Human Gate route when enabled", async () => {
+    const deps = dependencies();
+
+    await expect(dispatchReadyNode({
+      loopRunId: "loop_run_1",
+      projectId: "project_1",
+      nodeRunId: "node_run_review_1",
+      nodeRunVersion: 1,
+      node: { key: "review", label: "Review", type: "human_gate", executionTarget: "platform", prompt: "Review" },
+      humanGateRoutes: { pass: ["pass"], rework: ["rework"], reject: ["reject"] },
+      autoAdoptRecommendation: true,
+      recommendation: {
+        selectedEdgeId: "rework",
+        outcome: "rework",
+        reasonCode: "quality_below_threshold",
+        summary: "Return to writing with the audit feedback",
+      },
+      policyDecision: { outcome: "allow", reasonCode: "low_risk_platform_action", matchedGrantId: null },
+      now,
+    }, deps)).resolves.toMatchObject({ status: "routed", selectedEdgeId: "rework" });
+
+    expect(deps.createApproval).not.toHaveBeenCalled();
+    expect(deps.createAssignment).not.toHaveBeenCalled();
+    expect(deps.routeHumanGate).toHaveBeenCalledWith(expect.objectContaining({
+      outcome: "rework",
+      selectedEdgeId: "rework",
+    }));
+  });
+
+  it("replays one deterministic route command for a repeated auto adoption", async () => {
+    const deps = dependencies();
+    const input = {
+      loopRunId: "loop_run_1",
+      projectId: "project_1",
+      nodeRunId: "node_run_review_1",
+      nodeRunVersion: 1,
+      node: { key: "review", label: "Review", type: "human_gate" as const, executionTarget: "platform" as const, prompt: "Review" },
+      humanGateRoutes: { pass: ["pass"], rework: ["rework"], reject: ["reject"] },
+      autoAdoptRecommendation: true,
+      recommendation: {
+        selectedEdgeId: "rework",
+        outcome: "rework" as const,
+        reasonCode: "quality_below_threshold",
+        summary: "Return to writing with the audit feedback",
+      },
+      policyDecision: { outcome: "allow" as const, reasonCode: "low_risk_platform_action", matchedGrantId: null },
+      now,
+    };
+
+    await dispatchReadyNode(input, deps);
+    await dispatchReadyNode(input, deps);
+
+    expect(deps.routeHumanGate).toHaveBeenCalledTimes(2);
+    const [first, second] = deps.routeHumanGate.mock.calls;
+    expect(first?.[0]?.commandId).toBe(second?.[0]?.commandId);
+  });
+
+  it("keeps a Human Gate manual when the recommendation is missing or ambiguous", async () => {
+    for (const recommendation of [
+      undefined,
+      // Recommends an edge outside the declared routes for that outcome.
+      {
+        selectedEdgeId: "review-unknown",
+        reasonCode: "quality_below_threshold",
+        summary: "Unknown route",
+        outcome: "rework" as const,
+      },
+    ]) {
+      const deps = dependencies();
+      await dispatchReadyNode({
+        loopRunId: "loop_run_1",
+        projectId: "project_1",
+        nodeRunId: "node_run_review_1",
+        nodeRunVersion: 1,
+        node: { key: "review", label: "Review", type: "human_gate", executionTarget: "platform", prompt: "Review" },
+        humanGateRoutes: { pass: ["pass"], rework: ["rework"], reject: ["reject"] },
+        autoAdoptRecommendation: true,
+        ...(recommendation === undefined ? {} : { recommendation }),
+        policyDecision: { outcome: "allow", reasonCode: "low_risk_platform_action", matchedGrantId: null },
+        now,
+      }, deps);
+      expect(deps.createApproval).toHaveBeenCalledOnce();
+    }
   });
 
   it("rolls back the approval wait when the LoopRun changed", async () => {

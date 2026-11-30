@@ -136,6 +136,41 @@ describe("loop graph contracts", () => {
     },
   );
 
+  it("requires explicit Worker resource requirements to be declared on the published node", () => {
+    const node = loopNodeDefinitionSchema.parse({
+      key: "render",
+      label: "Render",
+      type: "agent_action",
+      executionTarget: "local",
+      promptTemplate: "Render the approved scene",
+      workerRequirements: {
+        cpu: 4,
+        memoryMb: 8_192,
+        diskMb: 51_200,
+        assetKinds: ["video", "image"],
+        secretScopes: ["project"],
+        networkTargets: [{ host: "media.internal.example", port: 443, protocol: "https" }],
+      },
+    });
+
+    expect(node.type === "agent_action" ? node.workerRequirements : undefined).toEqual({
+      cpu: 4,
+      memoryMb: 8_192,
+      diskMb: 51_200,
+      assetKinds: ["image", "video"],
+      secretScopes: ["project"],
+      networkTargets: [{ host: "media.internal.example", port: 443, protocol: "https" }],
+    });
+    expect(loopNodeDefinitionSchema.safeParse({
+      key: "render",
+      label: "Render",
+      type: "agent_action",
+      executionTarget: "local",
+      promptTemplate: "Render",
+      workerRequirements: { assetKinds: ["database"], secretScopes: ["other"] },
+    }).success).toBe(false);
+  });
+
   it.each(["", "HIGH", "minimal", "unknown"])("rejects effort %s", (reasoningEffort) => {
     expect(loopNodeDefinitionSchema.safeParse({
       key: "work",
@@ -154,6 +189,30 @@ describe("loop graph contracts", () => {
       type: "human_gate",
       executionTarget: "platform",
       reasoningEffort: "high",
+    }).success).toBe(false);
+  });
+
+  it("accepts a platform-provided Git sync action executed by the Worker", () => {
+    expect(loopNodeDefinitionSchema.parse({
+      key: "sync_worker_git",
+      label: "同步 Worker Git 规则",
+      type: "platform_action",
+      executionTarget: "worker",
+      action: "worker.git.sync",
+    })).toMatchObject({
+      type: "platform_action",
+      executionTarget: "worker",
+      action: "worker.git.sync",
+    });
+  });
+
+  it("does not allow an ordinary platform action to masquerade as Worker execution", () => {
+    expect(loopNodeDefinitionSchema.safeParse({
+      key: "write_document",
+      label: "写入项目文档",
+      type: "platform_action",
+      executionTarget: "worker",
+      action: "project_document.write",
     }).success).toBe(false);
   });
 
@@ -233,7 +292,7 @@ describe("loop graph contracts", () => {
     expect(route.targetNodeId).toBe("node_code_dev_a");
   });
 
-  it("accepts v2 node responsibilities only when every route target is in the graph", () => {
+  it("treats authored route targets as a snapshot allow-list, not an edge allow-list", () => {
     const graph = {
       schemaVersion: 2 as const,
       limits: { maxStages: 4, maxRepeatCount: 2 },
@@ -258,6 +317,16 @@ describe("loop graph contracts", () => {
           responsibility: "Run the required tests and classify failures.",
           allowedRouteTargets: ["develop"],
         },
+        {
+          key: "audit",
+          nodeId: "audit",
+          label: "Audit",
+          type: "agent_action" as const,
+          executionTarget: "local" as const,
+          offlinePolicy: "local_capable" as const,
+          responsibility: "Audit the produced chapter against the authoritative report.",
+          allowedRouteTargets: ["test"],
+        },
       ],
       edges: [
         { id: "develop-test", source: "develop", target: "test", kind: "normal" as const, outcome: "success" as const },
@@ -269,10 +338,20 @@ describe("loop graph contracts", () => {
       responsibility: "Implement the approved requirement and produce code evidence.",
       allowedRouteTargets: ["test"],
     });
+    // The line between nodes is the default forward path. A stage may still be
+    // sent back to any node that exists in the frozen graph.
     expect(platformLoopGraphV2Schema.safeParse({
       ...graph,
       nodes: graph.nodes.map((node) => node.key === "test"
-        ? { ...node, allowedRouteTargets: ["code_dev_b"] }
+        ? { ...node, allowedRouteTargets: ["develop", "audit"] }
+        : node),
+    }).success).toBe(true);
+    // A target outside the graph is still rejected: the Router may not invent
+    // nodes during a Run.
+    expect(platformLoopGraphV2Schema.safeParse({
+      ...graph,
+      nodes: graph.nodes.map((node) => node.key === "test"
+        ? { ...node, allowedRouteTargets: ["missing_node"] }
         : node),
     }).success).toBe(false);
   });
@@ -822,7 +901,7 @@ describe("loop runtime contracts", () => {
       ...assignment(),
       liveSession: {
         sessionId: "f".repeat(32),
-        relayUrl: "ws://localhost:3000/live-session/execution",
+        relayUrl: "wss://internal.example.com/live-session/execution",
         authorization: "lst1.payload.signature",
         initialCols: 120,
         initialRows: 36,
@@ -960,6 +1039,19 @@ describe("loop runtime contracts", () => {
     expect(loopNodeRunStatusSchema.parse("waiting_configuration")).toBe("waiting_configuration");
     expect(loopConfigurationWaitingReasonSchema.parse("repository_credential_unverified"))
       .toBe("repository_credential_unverified");
+    expect(loopConfigurationWaitingReasonSchema.parse("plugin_scan_pending"))
+      .toBe("plugin_scan_pending");
+    expect(loopConfigurationWaitingReasonSchema.parse("worker_pool_not_allowed"))
+      .toBe("worker_pool_not_allowed");
+    expect(loopConfigurationWaitingReasonSchema.parse("resource_policy_invalid"))
+      .toBe("resource_policy_invalid");
+    expect(loopConfigurationWaitingReasonSchema.safeParse("worker_pool_guess").success).toBe(false);
+  });
+
+  it("accepts the normal TUI page-interaction waiting state as a distinct node status", () => {
+    expect(loopNodeRunStatusSchema.parse("waiting_tui_interaction")).toBe("waiting_tui_interaction");
+    expect(loopNodeRunStatusSchema.parse("waiting_input")).toBe("waiting_input");
+    expect(loopNodeRunStatusSchema.safeParse("waiting_tui_interactions").success).toBe(false);
   });
 
   it("accepts child-loop waiting without requiring it from legacy payloads", () => {

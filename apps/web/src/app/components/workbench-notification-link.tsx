@@ -1,58 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
 import { BellIcon } from "./workbench-icons";
+import { useWorkbenchNotificationCount } from "./use-workbench-notification-count";
 
 export function WorkbenchNotificationLink({
   initialUnreadCount = 0,
 }: {
   initialUnreadCount?: number;
 }) {
-  const [loadedUnreadCount, setLoadedUnreadCount] = useState<number | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadSummary() {
-      try {
-        const response = await fetch("/api/notifications/summary", {
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const payload = (await response.json()) as {
-          ok: boolean;
-          summary?: {
-            unreadCount: number;
-          };
-        };
-
-        if (!cancelled && payload.ok && payload.summary) {
-          setLoadedUnreadCount(payload.summary.unreadCount);
-        }
-      } catch {
-        // Ignore summary refresh failures and keep the last known badge count.
-      }
-    }
-
-    void loadSummary();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [initialUnreadCount]);
-
-  const unreadCount = loadedUnreadCount ?? initialUnreadCount;
+  const unreadCount = useWorkbenchNotificationCount(initialUnreadCount);
 
   return (
     <Link
       href="/notifications"
-      className="relative grid h-7 w-7 place-items-center rounded-full transition hover:bg-[#f6f8fa]"
+      className="relative grid h-7 w-7 place-items-center rounded-full transition hover:bg-[#f2f5fa]"
       aria-label="站内信"
     >
       <BellIcon active={false} />

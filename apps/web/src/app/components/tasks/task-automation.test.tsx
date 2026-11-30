@@ -18,6 +18,31 @@ beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); push.mockReset(); refresh.mockReset(); });
 
 describe("TaskAutomation", () => {
+  it("submits the managed gateway target without converting it to a Local Agent", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        ok: true,
+        options: [{ type: "execution_gateway", id: "c".repeat(32), displayName: "执行网关 · 内网", ready: true, reason: null }],
+        defaultTarget: { type: "execution_gateway", id: "c".repeat(32), displayName: "执行网关 · 内网", ready: true, reason: null },
+      }), { status: 200, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        ok: true,
+        result: { id: "loop_run_gateway", engineKind: "graph_v1" },
+      }), { status: 201, headers: { "content-type": "application/json" } }));
+    render(<TaskAutomation taskId="task_1" version={3} canDispatch agentProfiles={[]} agentRun={null} loopRun={null} onVersionChange={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "展开自动化详情" }));
+    await user.click(screen.getByRole("button", { name: "启动任务 Loop" }));
+    await user.click(screen.getByRole("button", { name: "启动任务 Loop" }));
+
+    const request = vi.mocked(fetch).mock.calls[1]?.[1];
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      command: "start",
+      executionTarget: { type: "execution_gateway" },
+    });
+  });
+
   it("keeps technical execution detail collapsed behind a user summary", async () => {
     const user = userEvent.setup();
     render(<TaskAutomation taskId="task_1" version={3} canDispatch agentProfiles={[{ id: "agent_1", name: "Codex", provider: "openai", status: "active" }]} agentRun={{ id: "run_1", status: "running", createdAt: new Date(), agentProfile: { id: "agent_1", name: "Codex", provider: "openai" } }} loopRun={{ id: "loop_1", status: "paused", currentIteration: 2, stopReason: null, version: 1 }} onVersionChange={vi.fn()} />);

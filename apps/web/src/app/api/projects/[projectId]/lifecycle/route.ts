@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { archiveProject, completeProject } from "@/lib/orchestration/project-commands";
+import { archiveProject, cancelProject, completeProject, pauseProject, resumeProject } from "@/lib/orchestration/project-commands";
 import { resolveWorkbenchApiActor } from "@/lib/workbench/workbench-api-session";
 
 const commandId = z.string().trim().min(1).max(128);
@@ -16,6 +16,23 @@ const lifecycleSchema = z.discriminatedUnion("command", [
     // reason, and that reason is recorded on the project.completed event.
     force: z.boolean().optional(),
     reason: z.string().trim().max(2_000).optional(),
+  }).strict(),
+  // 开始/暂停/恢复/取消同样属于「管理员更改项目状态」：以前只有完成与归档
+  // 能在界面上改，其它状态只能靠平台侧命令，管理员实际上改不动。
+  z.object({
+    command: z.literal("pause"),
+    commandId,
+    expectedVersion,
+  }).strict(),
+  z.object({
+    command: z.literal("resume"),
+    commandId,
+    expectedVersion,
+  }).strict(),
+  z.object({
+    command: z.literal("cancel"),
+    commandId,
+    expectedVersion,
   }).strict(),
   z.object({
     command: z.literal("archive"),
@@ -54,17 +71,23 @@ export async function POST(
     const result = body.command === "complete"
       ? await completeProject({
           ...base,
-          ...(body.force === undefined ? {} : { force: body.force }),
-          ...(body.reason === undefined ? {} : { reason: body.reason }),
+          ...("force" in body && body.force !== undefined ? { force: body.force } : {}),
+          ...("reason" in body && body.reason !== undefined ? { reason: body.reason } : {}),
         })
-      : await archiveProject(base);
+      : body.command === "pause"
+        ? await pauseProject(base)
+        : body.command === "resume"
+          ? await resumeProject(base)
+          : body.command === "cancel"
+            ? await cancelProject(base)
+            : await archiveProject(base);
     return NextResponse.json({ ok: true, result });
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
     const message = error instanceof Error ? error.message : "Project lifecycle change failed";
     const status = code === "not_found"
       ? 404
-      : code === "version_conflict"
+      : code === "version_conflict" || code === "worker_instances_alive"
         ? 409
         : /access denied|authorization_denied/iu.test(message)
           ? 403

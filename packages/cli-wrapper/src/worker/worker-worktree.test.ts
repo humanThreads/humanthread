@@ -1,15 +1,784 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createWorkerWorktreeManager } from "./worker-worktree";
+import { createWorkerWorktreeManager, syncWorkerGit } from "./worker-worktree";
+
+const execFileAsync = promisify(execFile);
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const result = await execFileAsync("git", [
+    "-c", "user.name=HumanThread Test",
+    "-c", "user.email=worker@example.com",
+    ...args,
+  ], { cwd });
+  return result.stdout.trim();
+}
 
 function stableWorktreePath(url: string, branch: string): string {
   const taskKey = createHash("sha256").update(url).update("\u0000").update(branch).digest("hex");
   return `/state/worktrees/task-${taskKey}`;
 }
 
+function restrictiveGitEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return {
+    ...environment,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    HOME: "/nonexistent-humanthread-home",
+  };
+}
+
 describe("Linux Worker worktree manager", () => {
+  it("fast-forwards a stale task branch to the complete source instead of creating rule-only divergence", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ht-rule-fast-forward-"));
+    try {
+      const remote = join(root, "remote.git"); const seed = join(root, "seed"); const worktree = join(root, "worktree");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "old rules\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      await git(seed, "branch", "task/JT100033"); await git(seed, "push", "origin", "task/JT100033");
+      await writeFile(join(seed, "AGENTS.md"), "new rules\n");
+      await writeFile(join(seed, "tool.mjs"), "export const protocol = 2;\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "complete protocol fix");
+      await git(seed, "push", "origin", "main");
+      await git(root, "clone", remote, worktree); await git(worktree, "checkout", "task/JT100033");
+      await writeFile(join(worktree, "draft.txt"), "prior chapter draft\n");
+
+      const result = await syncWorkerGit({ worktree, cache: remote, remoteUrl: remote, branch: "main", environment: { PATH: process.env.PATH } });
+
+      expect(result.headCommit).toBe(result.sourceCommit);
+      expect(await git(worktree, "branch", "--show-current")).toBe("task/JT100033");
+      expect(await readFile(join(worktree, "tool.mjs"), "utf8")).toBe("export const protocol = 2;\n");
+      expect(await readFile(join(worktree, "draft.txt"), "utf8")).toBe("prior chapter draft\n");
+      expect(await git(worktree, "log", "--format=%s", "-1")).toBe("complete protocol fix");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("blocks a source fast-forward that would overwrite a draft without committing a partial rule update", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ht-rule-ff-conflict-"));
+    try {
+      const remote = join(root, "remote.git"); const seed = join(root, "seed"); const worktree = join(root, "worktree");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "old rules\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      await git(seed, "branch", "task/JT100033"); await git(seed, "push", "origin", "task/JT100033");
+      await writeFile(join(seed, "AGENTS.md"), "new rules\n");
+      await writeFile(join(seed, "draft.txt"), "upstream file\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "update"); await git(seed, "push", "origin", "main");
+      await git(root, "clone", remote, worktree); await git(worktree, "checkout", "task/JT100033");
+      const before = await git(worktree, "rev-parse", "HEAD");
+      await writeFile(join(worktree, "draft.txt"), "private draft\n");
+
+      await expect(syncWorkerGit({ worktree, cache: remote, remoteUrl: remote, branch: "main", environment: { PATH: process.env.PATH } }))
+        .rejects.toMatchObject({ code: "git_sync_conflict" });
+      expect(await git(worktree, "rev-parse", "HEAD")).toBe(before);
+      expect(await readFile(join(worktree, "draft.txt"), "utf8")).toBe("private draft\n");
+      expect(await readFile(join(worktree, "AGENTS.md"), "utf8")).toBe("old rules\n");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("prepares the canonical task branch from the refreshed main branch before Worker Git sync reports success", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ht-task-branch-bootstrap-"));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "platform rules v1\n");
+      await git(seed, "add", ".");
+      await git(seed, "commit", "-m", "base rules");
+      await git(seed, "remote", "add", "origin", remote);
+      await git(seed, "push", "origin", "main");
+      await writeFile(join(seed, "new.txt"), "latest main\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "latest main");
+      await git(seed, "push", "origin", "main");
+
+      const manager = createWorkerWorktreeManager({ stateDirectory: join(root, "state"), environment: { PATH: process.env.PATH } });
+      const preparation = await manager.prepare({
+        agentRunId: "run_1",
+        repository: { url: `file://${remote}`, branch: "task/JT100033", branchPolicy: { allowedBranches: ["task/*"] } },
+        workspaceKey: "loop_run_1",
+        taskGit: { taskId: "task_1", shortId: "JT100033", baseBranch: "main" },
+      });
+      const sync = await preparation.syncGit?.({ branch: "main" });
+
+      expect(sync).toMatchObject({ branch: "main", sourceCommit: expect.stringMatching(/^[a-f0-9]{40}$/u) });
+      expect(await git(preparation.cwd, "branch", "--show-current")).toBe("task/JT100033");
+      expect(await git(preparation.cwd, "rev-parse", "HEAD")).toBe(await git(preparation.cwd, "rev-parse", "origin/main"));
+      expect(await git(preparation.cwd, "branch", "--show-current")).not.toBe("2026-JT100033");
+      expect(await git(preparation.cwd, "rev-parse", "main")).toBe(await git(preparation.cwd, "rev-parse", "origin/main"));
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("reuses synchronized cached main even when it is checked out in another worktree", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ht-main-checked-")));
+    try {
+      const remote = join(root, "remote.git"); const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "README.md"), "source"); await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      const state = join(root, "state");
+      const manager = createWorkerWorktreeManager({ stateDirectory: state, environment: { PATH: process.env.PATH } });
+      const input = { repository: { url: `file://${remote}`, branch: "task/JT100033", branchPolicy: { allowedBranches: ["task/*"] } },
+        workspaceKey: "run_1", taskGit: { taskId: "task_1", shortId: "JT100033", baseBranch: "main" as const } };
+      const first = await manager.prepare({ ...input, agentRunId: "first" });
+      const cache = join(state, "repositories", `${createHash("sha256").update(input.repository.url).digest("hex")}.git`);
+      const mainTree = join(root, "main-tree"); await git(root, "--git-dir", cache, "worktree", "add", mainTree, "main");
+      const second = await manager.prepare({ ...input, agentRunId: "second" });
+      expect(second.cwd).toBe(first.cwd);
+      expect(await git(mainTree, "branch", "--show-current")).toBe("main");
+      await writeFile(join(seed, "next.txt"), "next"); await git(seed, "add", "."); await git(seed, "commit", "-m", "update"); await git(seed, "push", "origin", "main");
+      await expect(manager.prepare({ ...input, agentRunId: "third" })).rejects.toMatchObject({ code: "task_git_main_checked_out" });
+      expect(await git(mainTree, "rev-parse", "HEAD")).toBe(await git(first.cwd, "rev-parse", "main"));
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("reuses the same task workspace across stages before the task branch exists remotely", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ht-task-stage-reuse-")));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "README.md"), "main source\n");
+      await git(seed, "add", ".");
+      await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote);
+      await git(seed, "push", "origin", "main");
+      const manager = createWorkerWorktreeManager({ stateDirectory: join(root, "state"), environment: { PATH: process.env.PATH } });
+      const input = {
+        repository: { url: `file://${remote}`, branch: "task/JT100033", branchPolicy: { allowedBranches: ["task/*"] } },
+        workspaceKey: "loop_run_1",
+        taskGit: { taskId: "task_1", shortId: "JT100033", baseBranch: "main" },
+      };
+      const stageOne = await manager.prepare({ agentRunId: "stage_1", ...input });
+      await writeFile(join(stageOne.cwd, "committed.md"), "committed stage output\n");
+      await git(stageOne.cwd, "add", "."); await git(stageOne.cwd, "commit", "-m", "stage output");
+      await writeFile(join(stageOne.cwd, "planning.md"), "stage one output\n");
+      await writeFile(join(seed, "next-main.md"), "parallel update\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "parallel main update");
+      await git(seed, "push", "origin", "main");
+
+      const stageTwo = await manager.prepare({ agentRunId: "stage_2", ...input });
+
+      expect(stageTwo.cwd).toBe(stageOne.cwd);
+      expect(await readFile(join(stageTwo.cwd, "planning.md"), "utf8")).toBe("stage one output\n");
+      expect(await git(stageTwo.cwd, "branch", "--show-current")).toBe("task/JT100033");
+      expect(await readFile(join(stageTwo.cwd, "committed.md"), "utf8")).toBe("committed stage output\n");
+      expect(await git(stageTwo.cwd, "rev-parse", "main")).toBe(await git(seed, "rev-parse", "main"));
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it.each(["missing", "behind"])("resumes remote task commits with %s local branch", async (localState) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ht-task-stage-pushed-")));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "README.md"), "main source\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      await git(seed, "checkout", "-b", "task/JT100033");
+      await writeFile(join(seed, "remote-chapter.md"), "remote task progress");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "remote progress");
+      await git(seed, "push", "origin", "task/JT100033");
+      const manager = createWorkerWorktreeManager({ stateDirectory: join(root, "state"), environment: { PATH: process.env.PATH } });
+      const input = {
+        repository: { url: `file://${remote}`, branch: "task/JT100033", branchPolicy: { allowedBranches: ["task/*"] } },
+        workspaceKey: "loop_run_1",
+        taskGit: { taskId: "task_1", shortId: "JT100033", baseBranch: "main" },
+      };
+      // Simulate an existing cache without a local task branch.
+      const warmup = await manager.prepare({ agentRunId: "warmup", repository: { ...input.repository, branch: "main", branchPolicy: { allowedBranches: ["main"] } } });
+      if (localState === "missing") await git(warmup.cwd, "branch", "-D", "task/JT100033");
+      else await git(warmup.cwd, "branch", "-f", "task/JT100033", "main");
+      const stageOne = await manager.prepare({ agentRunId: "stage_1", ...input });
+      await writeFile(join(stageOne.cwd, "planning.md"), "stage one output\n");
+
+      const stageTwo = await manager.prepare({ agentRunId: "stage_2", ...input });
+
+      expect(stageTwo.cwd).toBe(stageOne.cwd);
+      expect(await readFile(join(stageTwo.cwd, "planning.md"), "utf8")).toBe("stage one output\n");
+      expect(await readFile(join(stageTwo.cwd, "remote-chapter.md"), "utf8")).toBe("remote task progress");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("preserves a prior Run branch instead of resetting its local commits", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ht-task-branch-resume-")));
+    try {
+      const remote = join(root, "remote.git"); const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "README.md"), "base");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      const manager = createWorkerWorktreeManager({ stateDirectory: join(root, "state"), environment: { PATH: process.env.PATH } });
+      const input = { repository: { url: `file://${remote}`, branch: "task/JT100033", branchPolicy: { allowedBranches: ["task/*"] } }, taskGit: { taskId: "task_1", shortId: "JT100033", baseBranch: "main" } };
+      const first = await manager.prepare({ agentRunId: "first", workspaceKey: "run_a", ...input });
+      await writeFile(join(first.cwd, "chapter.md"), "unpublished chapter");
+      await git(first.cwd, "add", "."); await git(first.cwd, "commit", "-m", "chapter");
+      const commit = await git(first.cwd, "rev-parse", "HEAD");
+      // A new Run may use the same task branch only after the previous checkout
+      // is released; the local branch itself remains authoritative progress.
+      await git(first.cwd, "checkout", "--detach");
+      const next = await manager.prepare({ agentRunId: "next", workspaceKey: "run_b", ...input });
+      expect(await git(next.cwd, "rev-parse", "HEAD")).toBe(commit);
+      expect(await readFile(join(next.cwd, "chapter.md"), "utf8")).toBe("unpublished chapter");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("starts a new Run without an occupied task branch or leaked prior drafts", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ht-task-run-restart-")));
+    try {
+      const remote = join(root, "remote.git"); const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "README.md"), "base");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      const manager = createWorkerWorktreeManager({ stateDirectory: join(root, "state"), environment: { PATH: process.env.PATH } });
+      const input = { repository: { url: `file://${remote}`, branch: "task/JT100033", branchPolicy: { allowedBranches: ["task/*"] } }, taskGit: { taskId: "task_1", shortId: "JT100033", baseBranch: "main" } };
+      const first = await manager.prepare({ agentRunId: "first", workspaceKey: "run_a", ...input });
+      await writeFile(join(first.cwd, "chapter.md"), "committed progress");
+      await git(first.cwd, "add", "."); await git(first.cwd, "commit", "-m", "chapter");
+      await writeFile(join(first.cwd, "draft.md"), "private prior run");
+      const next = await manager.prepare({ agentRunId: "next", workspaceKey: "run_b", ...input });
+      expect(await git(next.cwd, "branch", "--show-current")).toBe("task/JT100033");
+      expect(await readFile(join(next.cwd, "chapter.md"), "utf8")).toBe("committed progress");
+      await expect(readFile(join(next.cwd, "draft.md"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it.each(["ahead", "behind", "diverged"])("新Run在不同卷owner下正确处理本地任务分支%s关系", async (relation) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ht-task-new-owner-")));
+    try {
+      const remote = join(root, "remote.git"); const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "README.md"), "base");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      const stateDirectory = join(root, "state");
+      const input = { repository: { url: `file://${remote}`, branch: "task/JT100033", branchPolicy: { allowedBranches: ["task/*"] } }, taskGit: { taskId: "task_1", shortId: "JT100033", baseBranch: "main" } };
+      const first = await createWorkerWorktreeManager({ stateDirectory, environment: { PATH: process.env.PATH } }).prepare({ agentRunId: "first", workspaceKey: "run_a", ...input });
+      await git(first.cwd, "push", "origin", "HEAD:task/JT100033");
+      if (relation !== "behind") {
+        await writeFile(join(first.cwd, "chapter.md"), "local planning checkpoint");
+        await git(first.cwd, "add", "."); await git(first.cwd, "commit", "-m", "local planning");
+      }
+      const previousHead = await git(first.cwd, "rev-parse", "HEAD");
+      if (relation !== "ahead") {
+        await git(seed, "checkout", "-b", "task/JT100033");
+        await writeFile(join(seed, "remote-chapter.md"), "remote planning checkpoint");
+        await git(seed, "add", "."); await git(seed, "commit", "-m", "remote planning");
+        await git(seed, "push", "origin", "task/JT100033");
+      }
+      await writeFile(join(first.cwd, "draft.md"), "keep prior run draft");
+      const manager = createWorkerWorktreeManager({
+        stateDirectory, environment: { PATH: process.env.PATH, GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" },
+        runGit: async (args, options) => { await execFileAsync("git", args, { env: { ...options?.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" } }); },
+      });
+      const preparation = manager.prepare({ agentRunId: "next", workspaceKey: "run_b", ...input });
+      if (relation === "diverged") {
+        await expect(preparation).rejects.toMatchObject({ code: "task_git_branch_diverged" });
+        expect(await git(first.cwd, "rev-parse", "task/JT100033")).toBe(previousHead);
+      } else {
+        const next = await preparation;
+        expect(await git(next.cwd, "branch", "--show-current")).toBe("task/JT100033");
+        expect(await git(next.cwd, "rev-parse", "HEAD")).toBe(relation === "ahead" ? previousHead : await git(seed, "rev-parse", "HEAD"));
+        expect(await readFile(join(next.cwd, relation === "ahead" ? "chapter.md" : "remote-chapter.md"), "utf8")).toContain("checkpoint");
+        await expect(readFile(join(next.cwd, "draft.md"))).rejects.toMatchObject({ code: "ENOENT" });
+        await writeFile(join(next.cwd, "next-stage-draft.md"), "uncommitted stage output");
+        const laterStage = await manager.prepare({ agentRunId: "later_stage", workspaceKey: "run_b", ...input });
+        expect(laterStage.cwd).toBe(next.cwd);
+        expect(await readFile(join(laterStage.cwd, "next-stage-draft.md"), "utf8")).toBe("uncommitted stage output");
+        expect(await git(laterStage.cwd, "branch", "--show-current")).toBe("task/JT100033");
+      }
+      expect(await readFile(join(first.cwd, "draft.md"), "utf8")).toBe("keep prior run draft");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("resumes a task after its dirty checkout is preserved with a different volume owner", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ht-task-preserved-owner-")));
+    try {
+      const remote = join(root, "remote.git"); const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "README.md"), "base");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      const manager = createWorkerWorktreeManager({
+        stateDirectory: join(root, "state"), environment: { PATH: process.env.PATH },
+        runGit: async (args, options) => {
+          // Exercise Git's real ownership check without requiring chown/root.
+          const differentOwner = args.includes("--detach") ? { GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" } : {};
+          await execFileAsync("git", args, { env: { ...options?.env, ...differentOwner } });
+        },
+      });
+      const input = { repository: { url: `file://${remote}`, branch: "task/JT100033", branchPolicy: { allowedBranches: ["task/*"] } }, taskGit: { taskId: "task_1", shortId: "JT100033", baseBranch: "main" } };
+      const first = await manager.prepare({ agentRunId: "first", workspaceKey: "run_a", ...input });
+      await writeFile(join(first.cwd, "draft.md"), "preserve this draft");
+      // Missing reuse metadata triggers the production quarantine path.
+      await rm(`${first.cwd}.metadata.json`);
+      const next = await manager.prepare({ agentRunId: "retry", workspaceKey: "run_a", ...input });
+      expect(await git(next.cwd, "branch", "--show-current")).toBe("task/JT100033");
+      const entries = (await git(next.cwd, "worktree", "list", "--porcelain")).split("\n\n");
+      const preserved = entries.flatMap(entry => entry.split("\n")).find(line => line.startsWith(`worktree ${first.cwd}-preserved-`))?.slice(9);
+      expect(preserved).toBeDefined();
+      expect(await readFile(join(preserved!, "draft.md"), "utf8")).toBe("preserve this draft");
+      await expect(readFile(join(next.cwd, "draft.md"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("quarantines dirty files when a retained checkout lost its bare-cache registration", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ht-task-orphan-checkout-")));
+    try {
+      const remote = join(root, "remote.git"); const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "README.md"), "base");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      const manager = createWorkerWorktreeManager({ stateDirectory: join(root, "state"), runtime: "kubernetes", environment: { PATH: process.env.PATH } });
+      const input = {
+        repository: { url: `file://${remote}`, branch: "task/JT100033", branchPolicy: { allowedBranches: ["task/*"] } },
+        workspaceKey: "loop_run_1",
+        taskGit: { taskId: "task_1", shortId: "JT100033", baseBranch: "main" },
+      };
+      const first = await manager.prepare({ agentRunId: "first", ...input });
+      await writeFile(join(first.cwd, "planning.md"), "keep this planning output");
+      await first.cleanup?.();
+      await rm(`${first.cwd}.metadata.json`);
+      const registrationDirectory = await git(first.cwd, "rev-parse", "--absolute-git-dir");
+      const cache = registrationDirectory.split("/worktrees/")[0]!;
+      const standalone = join(root, "standalone");
+      await git(root, "clone", "--no-hardlinks", "--branch", input.repository.branch, cache, standalone);
+      await rm(join(first.cwd, ".git"));
+      await rename(join(standalone, ".git"), join(first.cwd, ".git"));
+      await rm(registrationDirectory, { recursive: true, force: true });
+      expect(await git(root, "--git-dir", cache, "worktree", "list", "--porcelain")).not.toContain(first.cwd);
+
+      const retry = await manager.prepare({ agentRunId: "retry", ...input });
+
+      expect(retry.cwd).toBe(first.cwd);
+      expect(await git(retry.cwd, "branch", "--show-current")).toBe("task/JT100033");
+      const directories = await readdir(join(root, "state", "tasks"));
+      const preservedName = directories.find((name) => name.startsWith(`${first.cwd.split("/").at(-1)}-preserved-`));
+      expect(preservedName).toBeDefined();
+      expect(await readFile(join(root, "state", "tasks", preservedName!, "planning.md"), "utf8")).toBe("keep this planning output");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("rejects task branch preparation when authoritative shortId is missing", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ht-task-branch-no-short-id-"));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "README.md"), "base\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      const manager = createWorkerWorktreeManager({ stateDirectory: join(root, "state"), environment: { PATH: process.env.PATH } });
+
+      await expect(manager.prepare({
+        agentRunId: "run_1",
+        repository: { url: `file://${remote}`, branch: "task/undefined", branchPolicy: { allowedBranches: ["task/*"] } },
+        taskGit: { taskId: "task_1", shortId: "", baseBranch: "main" },
+      })).rejects.toMatchObject({ code: "task_git_identity_invalid" });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it.each(["missing", "same_run", "new_run"])("isolates cached output with %s ownership after a remote push", async (ownership) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ht-cache-owner-")));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "code.txt"), "current source\n");
+      await git(seed, "add", ".");
+      await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote);
+      await git(seed, "push", "origin", "main");
+      const manager = createWorkerWorktreeManager({ stateDirectory: join(root, "state"), environment: { PATH: process.env.PATH } });
+      const repository = { url: `file://${remote}`, branch: "main", branchPolicy: { allowedBranches: ["main"] } };
+      const first = await manager.prepare({ agentRunId: "first", repository, ...(ownership === "missing" ? {} : { workspaceKey: "run_a" }) });
+      await writeFile(join(first.cwd, "committed.txt"), "earlier stage\n");
+      await git(first.cwd, "add", ".");
+      await git(first.cwd, "commit", "-m", "earlier stage");
+      if (ownership === "missing") await git(first.cwd, "reset", "--hard", "HEAD~1");
+      if (ownership === "same_run") await git(first.cwd, "push", "origin", "HEAD:main");
+      await writeFile(join(first.cwd, "draft.txt"), "private prior output\n");
+      const next = await manager.prepare({ agentRunId: "next", repository, workspaceKey: ownership === "same_run" ? "run_a" : "run_b" });
+      expect(await readFile(join(next.cwd, "code.txt"), "utf8")).toBe("current source\n");
+      if (ownership === "same_run") {
+        expect(await readFile(join(next.cwd, "draft.txt"), "utf8")).toBe("private prior output\n");
+      } else {
+        await expect(readFile(join(next.cwd, "draft.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(readFile(join(next.cwd, "committed.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it.each([".humanthread/loops/task/subloops/work/prompts/main.md", ".agents/skills/review/SKILL.md", "apps/web/AGENTS.md", ".agents/skills/中文技能/SKILL.md", ".agents/skills/review/中文参考.md", "apps/中文模块/AGENTS.md", ".agents/skills/review/line\nbreak.md", ".agents/skills/review/tab\tname.md"])("refreshes repository execution resources at %s", async (rulePath) => {
+    const root = await mkdtemp(join(tmpdir(), "ht-rules-refresh-"));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      const worktree = join(root, "worktree");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "global rules\n");
+      await mkdir(join(seed, rulePath, ".."), { recursive: true });
+      await writeFile(join(seed, rulePath), "old instructions\n");
+      await git(seed, "add", ".");
+      await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote);
+      await git(seed, "push", "origin", "main");
+      await git(seed, "branch", "task");
+      await git(seed, "push", "origin", "task");
+      await writeFile(join(seed, rulePath), "current instructions\n");
+      await git(seed, "commit", "-am", "refresh instructions");
+      await git(seed, "push", "origin", "main");
+      await git(root, "clone", remote, worktree);
+      await git(worktree, "checkout", "task");
+      await syncWorkerGit({ worktree, cache: remote, remoteUrl: remote, branch: "main", environment: { PATH: process.env.PATH } });
+      expect(await readFile(join(worktree, rulePath), "utf8")).toBe("current instructions\n");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("preserves binary resources and executable modes while refreshing rules", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ht-rule-binary-"));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      const worktree = join(root, "worktree");
+      const resource = ".humanthread/loops/task/resources/data.bin";
+      const executable = ".agents/skills/run/check.sh";
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "rules\n");
+      await git(seed, "add", ".");
+      await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote);
+      await git(seed, "push", "origin", "main");
+      await git(seed, "branch", "task");
+      await git(seed, "push", "origin", "task");
+      await mkdir(join(seed, resource, ".."), { recursive: true });
+      await mkdir(join(seed, executable, ".."), { recursive: true });
+      const bytes = Buffer.from([0, 255, 254, 128, 10]);
+      await writeFile(join(seed, resource), bytes);
+      await writeFile(join(seed, executable), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      await git(seed, "add", ".");
+      await git(seed, "commit", "-m", "resources");
+      await git(seed, "push", "origin", "main");
+      await git(root, "clone", remote, worktree);
+      await git(worktree, "checkout", "task");
+      await syncWorkerGit({ worktree, cache: remote, remoteUrl: remote, branch: "main", environment: { PATH: process.env.PATH } });
+      expect(await readFile(join(worktree, resource))).toEqual(bytes);
+      expect(await git(worktree, "ls-files", "--stage", executable)).toMatch(/^100755 /u);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("does not include unrelated staged task output in the rule synchronization commit", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ht-rule-staging-"));
+    try {
+      const remote = join(root, "remote.git"); const seed = join(root, "seed"); const worktree = join(root, "worktree");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "old\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      await git(seed, "branch", "task"); await git(seed, "push", "origin", "task");
+      await writeFile(join(seed, "AGENTS.md"), "current\n"); await git(seed, "commit", "-am", "rules"); await git(seed, "push", "origin", "main");
+      await git(root, "clone", remote, worktree); await git(worktree, "checkout", "task");
+      await writeFile(join(worktree, "pending.txt"), "unfinished task\n"); await git(worktree, "add", "pending.txt");
+      await syncWorkerGit({ worktree, cache: remote, remoteUrl: remote, branch: "main", environment: { PATH: process.env.PATH } });
+      expect(await git(worktree, "diff", "--cached", "--name-only")).toBe("pending.txt");
+      expect(await git(worktree, "show", "--format=", "--name-only", "HEAD")).toBe("AGENTS.md");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("rolls back changed and new rules when the sync commit fails", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ht-rule-rollback-"));
+    try {
+      const remote = join(root, "remote.git"); const seed = join(root, "seed"); const worktree = join(root, "worktree");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "old\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote); await git(seed, "push", "origin", "main");
+      await git(seed, "branch", "task"); await git(seed, "push", "origin", "task");
+      await git(seed, "checkout", "task");
+      await writeFile(join(seed, "task.txt"), "task work\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "task work"); await git(seed, "push", "origin", "task");
+      await git(seed, "checkout", "main");
+      await writeFile(join(seed, "AGENTS.md"), "current\n");
+      await mkdir(join(seed, ".agents/skills/new"), { recursive: true });
+      await writeFile(join(seed, ".agents/skills/new/SKILL.md"), "new skill\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "rules"); await git(seed, "push", "origin", "main");
+      await git(root, "clone", remote, worktree); await git(worktree, "checkout", "task");
+      await writeFile(join(worktree, "pending.txt"), "unfinished\n"); await git(worktree, "add", "pending.txt");
+      await expect(syncWorkerGit({ worktree, cache: remote, remoteUrl: remote, branch: "main", environment: { PATH: process.env.PATH }, executeGit: async (args, env) => {
+        if (args.includes("commit")) throw new Error("injected commit failure");
+        await execFileAsync("git", args, { env });
+      } })).rejects.toMatchObject({ code: "git_sync_conflict" });
+      expect(await readFile(join(worktree, "AGENTS.md"), "utf8")).toBe("old\n");
+      await expect(readFile(join(worktree, ".agents/skills/new/SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await git(worktree, "diff", "--cached", "--name-only")).toBe("pending.txt");
+      expect(await git(worktree, "status", "--porcelain", "--", "AGENTS.md", ".agents")).toBe("");
+      await syncWorkerGit({ worktree, cache: remote, remoteUrl: remote, branch: "main", environment: { PATH: process.env.PATH } });
+      expect(await readFile(join(worktree, "AGENTS.md"), "utf8")).toBe("current\n");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("gives concurrent Runs on the same branch separate worktree paths", async () => {
+    const manager = createWorkerWorktreeManager({ stateDirectory: "/state", exists: async () => false, mkdir: async () => undefined, runGit: async () => undefined, captureGit: async () => "" });
+    const repository = { url: "https://git.example.com/acme/project.git", branch: "main", branchPolicy: { allowedBranches: ["main"] } };
+    const first = await manager.prepare({ agentRunId: "first", repository, workspaceKey: "run_a" });
+    const second = await manager.prepare({ agentRunId: "second", repository, workspaceKey: "run_b" });
+    const retry = await manager.prepare({ agentRunId: "retry", repository, workspaceKey: "run_a" });
+    expect(second.cwd).not.toBe(first.cwd);
+    expect(retry.cwd).toBe(first.cwd);
+  });
+
+  it("applies the current source branch rules to an existing task worktree", async () => {
+    const root = await mkdtemp(join(tmpdir(), "humanthread-git-sync-"));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      const worktree = join(root, "worktree");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "rule v1\n");
+      await git(seed, "add", "AGENTS.md");
+      await git(seed, "commit", "-m", "rules v1");
+      await git(seed, "remote", "add", "origin", remote);
+      await git(seed, "push", "origin", "main");
+      await git(seed, "checkout", "-b", "task/JT100033");
+      await git(seed, "push", "origin", "task/JT100033");
+      await git(seed, "checkout", "main");
+      await writeFile(join(seed, "AGENTS.md"), "rule v2\n");
+      await writeFile(join(seed, "CLAUDE.md"), "claude rule v2\n");
+      await git(seed, "add", "AGENTS.md", "CLAUDE.md");
+      await git(seed, "commit", "-m", "rules v2");
+      await git(seed, "push", "origin", "main");
+      await git(root, "clone", remote, worktree);
+      await git(worktree, "checkout", "task/JT100033");
+
+      const result = await syncWorkerGit({
+        worktree,
+        cache: remote,
+        remoteUrl: remote,
+        branch: "main",
+        environment: {},
+      });
+
+      expect(await readFile(join(worktree, "AGENTS.md"), "utf8")).toBe("rule v2\n");
+      expect(result.sourceCommit).toMatch(/^[a-f0-9]{40,64}$/u);
+      expect(result.headCommit).toBe(await git(worktree, "rev-parse", "HEAD"));
+      expect(await git(worktree, "status", "--porcelain")).toBe("");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("applies only the source branch rule changes when the task branch lacks unrelated source commits", async () => {
+    const root = await mkdtemp(join(tmpdir(), "humanthread-git-sync-focused-"));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      const worktree = join(root, "worktree");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "rule v1\n");
+      await writeFile(join(seed, "shared.ts"), "export const version = 1;\n");
+      await git(seed, "add", "AGENTS.md", "shared.ts");
+      await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote);
+      await git(seed, "push", "origin", "main");
+      await git(seed, "checkout", "-b", "task/JT100033");
+      await writeFile(join(seed, "task.ts"), "export const task = true;\n");
+      await git(seed, "add", "task.ts");
+      await git(seed, "commit", "-m", "task work");
+      await git(seed, "push", "origin", "task/JT100033");
+      await git(seed, "checkout", "main");
+      await writeFile(join(seed, "AGENTS.md"), "rule v2\n");
+      await git(seed, "commit", "-am", "rules v2");
+      await writeFile(join(seed, "unrelated.ts"), "export const unrelated = true;\n");
+      await git(seed, "add", "unrelated.ts");
+      await git(seed, "commit", "-m", "unrelated source work");
+      await git(seed, "push", "origin", "main");
+      await git(root, "clone", remote, worktree);
+      await git(worktree, "checkout", "task/JT100033");
+
+      await syncWorkerGit({
+        worktree,
+        cache: remote,
+        remoteUrl: remote,
+        branch: "main",
+        environment: {},
+      });
+
+      expect(await readFile(join(worktree, "AGENTS.md"), "utf8")).toBe("rule v2\n");
+      await expect(readFile(join(worktree, "unrelated.ts"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(join(worktree, "task.ts"), "utf8")).toBe("export const task = true;\n");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed and preserves the task checkout when a platform rule is modified locally", async () => {
+    const root = await mkdtemp(join(tmpdir(), "humanthread-git-sync-conflict-"));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      const worktree = join(root, "worktree");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "base\n");
+      await git(seed, "add", "AGENTS.md");
+      await git(seed, "commit", "-m", "base");
+      await git(seed, "remote", "add", "origin", remote);
+      await git(seed, "push", "origin", "main");
+      await git(seed, "checkout", "-b", "task/JT100033");
+      await writeFile(join(seed, "AGENTS.md"), "task rule\n");
+      await git(seed, "commit", "-am", "task rule");
+      await git(seed, "push", "origin", "task/JT100033");
+      await git(seed, "checkout", "main");
+      await writeFile(join(seed, "AGENTS.md"), "platform rule\n");
+      await git(seed, "commit", "-am", "platform rule");
+      await git(seed, "push", "origin", "main");
+      await git(root, "clone", remote, worktree);
+      await git(worktree, "checkout", "task/JT100033");
+      await writeFile(join(worktree, "AGENTS.md"), "uncommitted task rule\n");
+
+      await expect(syncWorkerGit({
+        worktree,
+        cache: remote,
+        remoteUrl: remote,
+        branch: "main",
+        environment: {},
+      })).rejects.toMatchObject({ code: "git_sync_conflict" });
+
+      expect(await readFile(join(worktree, "AGENTS.md"), "utf8")).toBe("uncommitted task rule\n");
+      expect(await git(worktree, "status", "--porcelain")).toBe("M AGENTS.md");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves the exact source bytes of synchronized platform rules", async () => {
+    const root = await mkdtemp(join(tmpdir(), "humanthread-git-sync-bytes-"));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      const worktree = join(root, "worktree");
+      const sourceRule = "\nrule v2\n\n";
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "rule v1\n");
+      await git(seed, "add", "AGENTS.md");
+      await git(seed, "commit", "-m", "rules v1");
+      await git(seed, "remote", "add", "origin", remote);
+      await git(seed, "push", "origin", "main");
+      await git(seed, "checkout", "-b", "task/JT100033");
+      await git(seed, "push", "origin", "task/JT100033");
+      await git(seed, "checkout", "main");
+      await writeFile(join(seed, "AGENTS.md"), sourceRule);
+      await git(seed, "commit", "-am", "rules v2");
+      await git(seed, "push", "origin", "main");
+      await git(root, "clone", remote, worktree);
+      await git(worktree, "checkout", "task/JT100033");
+
+      await syncWorkerGit({
+        worktree,
+        cache: remote,
+        remoteUrl: remote,
+        branch: "main",
+        environment: {},
+      });
+
+      expect(await readFile(join(worktree, "AGENTS.md"), "utf8")).toBe(sourceRule);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("verifies synchronized rules by blob identity rather than path alone", async () => {
+    const root = await mkdtemp(join(tmpdir(), "humanthread-git-sync-blob-identity-"));
+    const worktree = join(root, "worktree");
+    try {
+      const sourceCommit = "a".repeat(40);
+      const taskCommit = "b".repeat(40);
+      const executeGit = vi.fn().mockResolvedValue(undefined);
+      const captureGit = vi.fn(async (args: string[]) => {
+        if (args.includes("rev-parse") && args.includes("refs/remotes/origin/main")) return sourceCommit;
+        if (args.includes("rev-parse") && args.includes("HEAD")) return taskCommit;
+        if (args.includes("status")) return "";
+        if (args.includes("ls-tree") && args.includes("--name-only")) return "AGENTS.md";
+        if (args.includes("ls-tree") && args.includes(sourceCommit)) return `100644 blob ${"1".repeat(40)}\tAGENTS.md`;
+        if (args.includes("ls-tree") && args.includes("HEAD")) return `100644 blob ${"2".repeat(40)}\tAGENTS.md`;
+        if (args.includes("show")) return "rule";
+        if (args.includes("diff") && args.includes("--cached")) return "AGENTS.md";
+        return "";
+      });
+
+      await expect(syncWorkerGit({
+        worktree,
+        cache: "/state/repositories/project.git",
+        branch: "main",
+        environment: {},
+        executeGit,
+        captureGit,
+        readGitFile: vi.fn().mockResolvedValue("rule"),
+      })).rejects.toMatchObject({ code: "git_sync_not_applied" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("retries transient transport failures while synchronizing rules", async () => {
+    const sourceCommit = "a".repeat(40);
+    let fetchAttempts = 0;
+    const executeGit = vi.fn(async (args: string[]) => {
+      if (!args.includes("fetch")) return;
+      fetchAttempts += 1;
+      if (fetchAttempts === 1) {
+        throw new Error("fatal: unable to access repository: GnuTLS recv error (-110)");
+      }
+    });
+    const captureGit = vi.fn(async (args: string[]) => {
+      if (args.includes("refs/remotes/origin/main")) return sourceCommit;
+      return sourceCommit;
+    });
+
+    await syncWorkerGit({
+      worktree: "/state/worktrees/task",
+      cache: "/state/repositories/project.git",
+      branch: "main",
+      environment: {},
+      executeGit,
+      captureGit,
+      sleep: vi.fn().mockResolvedValue(undefined),
+    });
+
+    expect(fetchAttempts).toBe(2);
+  });
+
   it("reports distinguishable git.fetch and worktree.prepare boundaries", async () => {
     const phases: Array<{ phase: string; status: string; action?: string; code?: string | null }> = [];
     const manager = createWorkerWorktreeManager({
@@ -179,19 +948,139 @@ describe("Linux Worker worktree manager", () => {
     expect(cwd).toMatchObject({ cwd: stableWorktreePath("https://git.example.com/acme/project.git", "task/2026-HUMANTHR1"), gitEnvironment: { GIT_CONFIG_GLOBAL: "/state/gitconfig", GIT_TERMINAL_PROMPT: "0" } });
     expect(cwd.inspectDelivery).toEqual(expect.any(Function));
     const promptEnvironment = { env: { GIT_CONFIG_GLOBAL: "/state/gitconfig", GIT_TERMINAL_PROMPT: "0" } };
-    expect(runGit).toHaveBeenNthCalledWith(1, ["clone", "--bare", "--", "https://git.example.com/acme/project.git", expect.stringMatching(/^\/state\/repositories\/[a-f0-9]{64}\.git$/u)], promptEnvironment);
+    expect(runGit).toHaveBeenNthCalledWith(2, ["clone", "--bare", "--", "https://git.example.com/acme/project.git", expect.stringMatching(/^\/state\/repositories\/[a-f0-9]{64}\.git$/u)], promptEnvironment);
     const cachePath = expect.stringMatching(/^\/state\/repositories\/[a-f0-9]{64}\.git$/u);
-    expect(runGit).toHaveBeenNthCalledWith(2, ["config", "--global", "--add", "safe.directory", cachePath], promptEnvironment);
-    expect(runGit).toHaveBeenNthCalledWith(3, ["--git-dir", cachePath, "config", "remote.origin.mirror", "false"], promptEnvironment);
-    expect(runGit).toHaveBeenNthCalledWith(4, ["--git-dir", cachePath, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], promptEnvironment);
-    expect(runGit).toHaveBeenNthCalledWith(5, ["--git-dir", cachePath, "worktree", "prune", "--expire=now"], promptEnvironment);
-    expect(runGit).toHaveBeenNthCalledWith(6, [
+    expect(runGit).toHaveBeenNthCalledWith(3, ["config", "--global", "--add", "safe.directory", cachePath], promptEnvironment);
+    expect(runGit).toHaveBeenNthCalledWith(4, ["--git-dir", cachePath, "config", "remote.origin.mirror", "false"], promptEnvironment);
+    expect(runGit).toHaveBeenNthCalledWith(5, ["--git-dir", cachePath, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], promptEnvironment);
+    expect(runGit).toHaveBeenNthCalledWith(6, ["--git-dir", cachePath, "worktree", "prune", "--expire=now"], promptEnvironment);
+    expect(runGit).toHaveBeenNthCalledWith(7, [
       "-C", cachePath,
       "fetch", "--prune", "--no-tags", "--refmap=", "origin",
       "+refs/heads/task/2026-HUMANTHR1:refs/remotes/origin/task/2026-HUMANTHR1",
     ], promptEnvironment);
-    expect(runGit).toHaveBeenNthCalledWith(7, ["--git-dir", cachePath, "worktree", "add", "--force", "--detach", stableWorktreePath("https://git.example.com/acme/project.git", "task/2026-HUMANTHR1"), "origin/task/2026-HUMANTHR1"], promptEnvironment);
-    expect(runGit).toHaveBeenNthCalledWith(8, ["config", "--global", "--add", "safe.directory", stableWorktreePath("https://git.example.com/acme/project.git", "task/2026-HUMANTHR1")], promptEnvironment);
+    expect(runGit).toHaveBeenNthCalledWith(8, ["--git-dir", cachePath, "worktree", "add", "--force", "--detach", stableWorktreePath("https://git.example.com/acme/project.git", "task/2026-HUMANTHR1"), "origin/task/2026-HUMANTHR1"], promptEnvironment);
+    expect(runGit).toHaveBeenNthCalledWith(9, ["config", "--global", "--add", "safe.directory", stableWorktreePath("https://git.example.com/acme/project.git", "task/2026-HUMANTHR1")], promptEnvironment);
+  });
+
+  it("passes the project Git credentials to the first platform rule synchronization", async () => {
+    const root = await mkdtemp(join(tmpdir(), "humanthread-git-sync-credentials-"));
+    const runGit = vi.fn(async (args: string[]) => {
+      if (args.includes("merge-base")) throw new Error("task and source diverged");
+    });
+    const readGitFile = vi.fn().mockResolvedValue("rule");
+    const captureGit = vi.fn().mockImplementation(async (args: string[]) => {
+      if (args.includes("rev-parse") && args.includes("refs/remotes/origin/main")) return "a".repeat(40);
+      if (args.includes("rev-parse") && args.includes("HEAD")) return "b".repeat(40);
+      if (args.includes("ls-tree") && args.includes("--name-only")) return "AGENTS.md";
+      if (args.includes("ls-tree")) return `100644 blob ${"c".repeat(40)}\tAGENTS.md`;
+      if (args.includes("diff") && args.includes("--cached")) return "";
+      return "";
+    });
+    const manager = createWorkerWorktreeManager({
+      stateDirectory: join(root, "state"),
+      exists: vi.fn().mockResolvedValue(false),
+      mkdir: vi.fn().mockResolvedValue(undefined),
+      runGit,
+      captureGit,
+      readGitFile,
+      readPrivateFile: vi.fn().mockRejectedValue(new Error("not found")),
+      removePath: vi.fn().mockResolvedValue(undefined),
+      writePrivateFile: vi.fn().mockResolvedValue(undefined),
+      environment: { PATH: process.env.PATH ?? "/usr/bin" },
+    });
+
+    const prepared = await manager.prepare({
+      agentRunId: "agent_run_sync_credentials",
+      repository: {
+        url: "https://git.example.com/acme/project.git",
+        branch: "task/2026-HUMANTHR1",
+        sync: { version: 1, remote: "origin", policy: "merge_source", branch: "main" },
+        branchPolicy: { allowedBranches: ["task/*", "main"] },
+      },
+      environment: { HT_GIT_USERNAME: "worker", HT_GIT_SECRET: "secret" },
+    });
+
+    try {
+      await mkdir(prepared.cwd, { recursive: true });
+      await mkdir(join(prepared.cwd, ".git"), { recursive: true });
+      await prepared.syncGit?.({ branch: "main" });
+
+      expect(runGit).toHaveBeenCalledWith(
+        expect.arrayContaining(["fetch"]),
+        { env: expect.objectContaining({ HT_GIT_USERNAME: "worker", HT_GIT_SECRET: "secret" }) },
+      );
+      expect(runGit).toHaveBeenCalledWith(
+        expect.arrayContaining(["restore", "--source", "a".repeat(40)]),
+        { env: expect.objectContaining({ HT_GIT_USERNAME: "worker", HT_GIT_SECRET: "secret" }) },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the automatic commit identity for rule synchronization through manager-injected Git execution", async () => {
+    const root = await mkdtemp(join(tmpdir(), "humanthread-git-sync-identity-"));
+    try {
+      const remote = join(root, "remote.git");
+      const seed = join(root, "seed");
+      await git(root, "init", "--bare", "--initial-branch=main", remote);
+      await git(root, "init", "--initial-branch=main", seed);
+      await writeFile(join(seed, "AGENTS.md"), "rule v1\n");
+      await git(seed, "add", "AGENTS.md");
+      await git(seed, "commit", "-m", "rules v1");
+      await git(seed, "remote", "add", "origin", remote);
+      await git(seed, "push", "origin", "main");
+      await git(seed, "checkout", "-b", "task/JT100033");
+      await writeFile(join(seed, "task.txt"), "task work\n");
+      await git(seed, "add", "."); await git(seed, "commit", "-m", "task work");
+      await git(seed, "push", "origin", "task/JT100033");
+      await git(seed, "checkout", "main");
+      await writeFile(join(seed, "AGENTS.md"), "rule v2\n");
+      await git(seed, "commit", "-am", "rules v2");
+      await git(seed, "push", "origin", "main");
+
+      const runGit = vi.fn(async (args: string[], options?: { env: NodeJS.ProcessEnv }) => {
+        const executableArgs = args.map((argument) => (
+          argument === "https://git.example.com/acme/project.git" ? remote : argument
+        ));
+        if (args[0] === "clone") {
+          await execFileAsync("git", executableArgs, { env: options?.env ?? process.env });
+          await execFileAsync(
+            "git",
+            ["--git-dir", args.at(-1) ?? "", "remote", "set-url", "origin", remote],
+            { env: options?.env ?? process.env },
+          );
+          return;
+        }
+        await execFileAsync("git", executableArgs, { env: options?.env ?? process.env });
+      });
+      const manager = createWorkerWorktreeManager({
+        stateDirectory: join(root, "state"),
+        runGit,
+        captureGit: async (args, env) => (
+          await execFileAsync("git", args, { env: restrictiveGitEnvironment(env) })
+        ).stdout.trim(),
+        environment: { PATH: process.env.PATH },
+      });
+
+      const prepared = await manager.prepare({
+        agentRunId: "agent_run_sync_identity",
+        repository: {
+          url: "https://git.example.com/acme/project.git",
+          branch: "task/JT100033",
+          sync: { version: 1, remote: "origin", policy: "merge_source", branch: "main" },
+          branchPolicy: { allowedBranches: ["task/*", "main"] },
+        },
+      });
+      await prepared.syncGit?.({ branch: "main" });
+
+      expect(await readFile(join(prepared.cwd, "AGENTS.md"), "utf8")).toBe("rule v2\n");
+      expect(await git(prepared.cwd, "log", "-1", "--format=%an <%ae>")).toBe("HumanThread Worker <worker@humanthread.local>");
+      expect(await git(prepared.cwd, "status", "--porcelain")).toBe("");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("pushes the final detached Worker HEAD before inspecting Git delivery", async () => {
@@ -739,6 +1628,54 @@ describe("Linux Worker worktree manager", () => {
     );
   });
 
+  it("不同Run复用同任务分支时竞争同一把分支锁", async () => {
+    const acquire = vi.fn().mockResolvedValue(vi.fn().mockResolvedValue(undefined));
+    const manager = createWorkerWorktreeManager({ stateDirectory: "/state", runtime: "kubernetes", exists: vi.fn().mockResolvedValue(false), mkdir: vi.fn(), runGit: vi.fn(), acquireTaskLock: acquire });
+    const repository = { url: "https://git.example.com/acme/project.git", branch: "task/test", branchPolicy: { allowedBranches: ["task/*"] } };
+    const first = await manager.prepare({ agentRunId: "a", workspaceKey: "run_a", repository }); await first.cleanup?.();
+    const second = await manager.prepare({ agentRunId: "b", workspaceKey: "run_b", repository }); await second.cleanup?.();
+    expect(acquire.mock.calls[0]![0]).toBe(acquire.mock.calls[1]![0]);
+  });
+
+  it("取得任务锁失败时不读取或清理工作树", async () => {
+    const runGit = vi.fn();
+    const manager = createWorkerWorktreeManager({ stateDirectory: "/state", runtime: "kubernetes",
+      exists: vi.fn().mockResolvedValue(true), mkdir: vi.fn(), runGit,
+      acquireTaskLock: vi.fn().mockRejectedValue(Object.assign(new Error("occupied"), { code: "task_workspace_locked" })),
+      sleep: async () => undefined,
+    });
+    await expect(manager.prepare({ agentRunId: "new", repository: { url: "https://git.example.com/acme/project.git", branch: "task/test", branchPolicy: { allowedBranches: ["task/*"] } } }))
+      .rejects.toMatchObject({ code: "task_workspace_locked" });
+    expect(runGit).not.toHaveBeenCalled();
+  });
+
+  it("准备期间撤销后停止后续Git操作并释放锁", async () => {
+    let revoked = false;
+    const cleanup = vi.fn().mockResolvedValue(undefined);
+    const runGit = vi.fn(async () => { revoked = true; });
+    const manager = createWorkerWorktreeManager({ stateDirectory: "/state", runtime: "kubernetes",
+      exists: vi.fn().mockResolvedValue(false), mkdir: vi.fn(), writePrivateFile: vi.fn(), runGit,
+      acquireTaskLock: vi.fn().mockResolvedValue(cleanup),
+    });
+    await expect(manager.prepare({ agentRunId: "old", repository: { url: "https://git.example.com/acme/project.git", branch: "task/test", branchPolicy: { allowedBranches: ["task/*"] } },
+      assertActive: () => { if (revoked) throw Object.assign(new Error("revoked"), { code: "stale_lease" }); },
+    })).rejects.toMatchObject({ code: "stale_lease" });
+    expect(runGit).toHaveBeenCalledOnce();
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it("准备时等待已撤销执行释放锁后继续", async () => {
+    const release = vi.fn().mockResolvedValue(undefined);
+    const acquire = vi.fn().mockRejectedValueOnce(Object.assign(new Error("old owner stopping"), { code: "task_workspace_locked" })).mockResolvedValue(release);
+    const manager = createWorkerWorktreeManager({ stateDirectory: "/state", runtime: "kubernetes",
+      exists: vi.fn().mockResolvedValue(false), mkdir: vi.fn(), runGit: vi.fn(), acquireTaskLock: acquire,
+      sleep: async () => undefined,
+    });
+    const prepared = await manager.prepare({ agentRunId: "new", repository: { url: "https://git.example.com/acme/project.git", branch: "task/test", branchPolicy: { allowedBranches: ["task/*"] } } });
+    expect(acquire).toHaveBeenCalledTimes(2);
+    await prepared.cleanup?.(); expect(release).toHaveBeenCalledOnce();
+  });
+
   it("在 Kubernetes 共享存储模式下为任务工作树取得排他锁并在清理时释放", async () => {
     const runGit = vi.fn().mockResolvedValue(undefined);
     const release = vi.fn().mockResolvedValue(undefined);
@@ -758,7 +1695,7 @@ describe("Linux Worker worktree manager", () => {
       repository: { url: "https://git.example.com/acme/project.git", branch: "task/2026-HUMANTHR1", branchPolicy: { allowedBranches: ["task/*"] } },
     });
 
-    expect(acquire).toHaveBeenCalledWith(expect.stringMatching(/^\/var\/lib\/humanthread\/tasks\/task-[a-f0-9]{64}\/\.humanthread\.lock$/u), "agent_run_k8s");
+    expect(acquire).toHaveBeenCalledWith(expect.stringMatching(/^\/var\/lib\/humanthread\/tasks\/task-[a-f0-9]{64}\.humanthread\.lock$/u), "agent_run_k8s");
     await prepared.cleanup?.();
     expect(release).toHaveBeenCalledOnce();
   });

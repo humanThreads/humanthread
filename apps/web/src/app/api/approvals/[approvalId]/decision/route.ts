@@ -13,8 +13,9 @@ export async function POST(request: Request, context: { params: Promise<{ approv
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (body.decision !== "approved" && !reason) return NextResponse.json({ ok: false, error: "Approval feedback reason is required" }, { status: 400 });
     const selectedEdgeId = typeof body.selectedEdgeId === "string" ? body.selectedEdgeId.trim() : undefined;
+    const targetNodeId = typeof body.targetNodeId === "string" ? body.targetNodeId.trim() : undefined;
     const actor = await resolveWorkbenchApiActor(request);
-    const result = await decideApproval({ approvalId, actorUserId: actor.userId, decision: body.decision, reason, ...(selectedEdgeId === undefined ? {} : { selectedEdgeId }), now: new Date() }, { load: (id) => prisma.approvalRequest.findUnique({ where: { id }, select: { id: true, projectId: true, type: true, status: true, requestPayload: true, expiresAt: true } }), authorize: ({ userId, projectId }) => assertCanWriteProject({ userId, projectId }), updateMany: (args) => prisma.approvalRequest.updateMany(args as Prisma.ApprovalRequestUpdateManyArgs), decideLoopApproval: (decision) => applyLoopApprovalDecision(decision) });
+    const result = await decideApproval({ approvalId, actorUserId: actor.userId, decision: body.decision, reason, ...(selectedEdgeId === undefined ? {} : { selectedEdgeId }), ...(targetNodeId === undefined ? {} : { targetNodeId }), now: new Date() }, { load: (id) => prisma.approvalRequest.findUnique({ where: { id }, select: { id: true, projectId: true, type: true, status: true, requestPayload: true, expiresAt: true } }), authorize: ({ userId, projectId }) => assertCanWriteProject({ userId, projectId }), updateMany: (args) => prisma.approvalRequest.updateMany(args as Prisma.ApprovalRequestUpdateManyArgs), decideLoopApproval: (decision) => applyLoopApprovalDecision(decision) });
     return NextResponse.json({ ok: true, result });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Approval failed";

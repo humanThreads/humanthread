@@ -250,21 +250,72 @@ describe("agent orchestration persistence", () => {
     }));
   });
 
+  it.each(["pause", "cancel"] as const)("fences a page-waiting Linux lease on %s so a restarted task can claim its scope", async (reason) => {
+    const now = new Date("2026-10-22T00:06:00.000Z");
+    const lease = { id: "old_page_run", workerId: null, leaseGeneration: 3, status: "waiting_tui_interaction", leaseExpiresAt: new Date(now.getTime() + 60_000) };
+    const recovery = vi.fn().mockResolvedValue({});
+    const result = await invalidateLoopRunAgentLeases({
+      tx: {
+        agentRun: {
+          findMany: async ({ where }) => where.status.in.includes(lease.status) ? [lease] : [],
+          updateMany: async ({ where, data }) => {
+            if (where.leaseGeneration !== lease.leaseGeneration || !where.status.in.includes(lease.status)) return { count: 0 };
+            Object.assign(lease, data);
+            return { count: 1 };
+          },
+        },
+        agentWorker: { updateMany: vi.fn() },
+        outboxMessage: { upsert: recovery },
+      },
+      loopRunId: "cancelled_loop",
+      reason,
+      now,
+    });
+    expect(result).toEqual({ invalidated: 1, releasedCapacity: 0 });
+    expect(lease.status).toBe(reason === "pause" ? "orphaned" : "cancelled");
+    expect(lease.leaseGeneration).toBe(4);
+    expect(lease.leaseExpiresAt).toEqual(now);
+    expect(recovery).toHaveBeenCalledTimes(reason === "pause" ? 1 : 0);
+  });
+
+  it("cancels queued execution so resuming the Run cannot resurrect old work", async () => {
+    const now = new Date("2026-10-23T01:00:00Z");
+    const lease = { id: "queued_old", workerId: null, leaseGeneration: 0, status: "queued" };
+    const result = await invalidateLoopRunAgentLeases({
+      tx: {
+        agentRun: {
+          findMany: async ({ where }) => where.status.in.includes(lease.status) ? [lease] : [],
+          updateMany: async ({ where, data }) => {
+            if (!where.status.in.includes(lease.status)) return { count: 0 };
+            Object.assign(lease, data); return { count: 1 };
+          },
+        },
+        agentWorker: { updateMany: vi.fn() }, outboxMessage: { upsert: vi.fn() },
+      } as never,
+      loopRunId: "run_1", reason: "cancel", now,
+    });
+    expect(result.invalidated).toBe(1);
+    expect(lease).toMatchObject({ status: "cancelled", leaseGeneration: 1, leaseExpiresAt: now });
+  });
+
   it("invalidates active leases and releases each affected Worker capacity", async () => {
     const agentRunUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
     const workerUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const outboxMessage = { upsert: vi.fn().mockResolvedValue({}) };
+    const txOutboxUpserts = outboxMessage.upsert.mock.calls;
     const now = new Date("2026-07-21T00:00:00.000Z");
 
     await expect(invalidateLoopRunAgentLeases({
       tx: {
         agentRun: {
           findMany: vi.fn().mockResolvedValue([
-            { id: "run_1", workerId: "worker_1", leaseGeneration: 2 },
-            { id: "run_2", workerId: "worker_1", leaseGeneration: 4 },
+            { id: "run_1", workerId: "worker_1", leaseGeneration: 2, loopRunId: "loop_1" },
+            { id: "run_2", workerId: "worker_1", leaseGeneration: 4, loopRunId: "loop_1" },
           ]),
           updateMany: agentRunUpdateMany,
         },
         agentWorker: { updateMany: workerUpdateMany },
+        outboxMessage,
       },
       loopRunId: "loop_1",
       reason: "pause",
@@ -276,7 +327,7 @@ describe("agent orchestration persistence", () => {
         id: "run_1",
         loopRunId: "loop_1",
         leaseGeneration: 2,
-        status: { in: ["claimed", "starting", "running", "waiting_approval"] },
+        status: { in: ["queued", "claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
       },
       data: expect.objectContaining({
         status: "orphaned",
@@ -289,6 +340,7 @@ describe("agent orchestration persistence", () => {
       where: { id: "worker_1", activeRunCount: { gte: 2 } },
       data: { activeRunCount: { decrement: 2 }, version: { increment: 1 } },
     });
+    expect(txOutboxUpserts.length).toBe(2);
   });
 
   it("deactivates one device Worker and invalidates all of its active leases", async () => {
@@ -304,7 +356,7 @@ describe("agent orchestration persistence", () => {
     })).resolves.toEqual({ invalidated: 2 });
 
     expect(agentRunUpdateMany).toHaveBeenCalledWith({
-      where: { workerId: "local-worker:device_1", status: { in: ["claimed", "starting", "running", "waiting_approval"] } },
+      where: { workerId: "local-worker:device_1", status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] } },
       data: expect.objectContaining({ status: "orphaned", leaseExpiresAt: now, exitReason: "worker_disabled" }),
     });
     expect(workerUpdateMany).toHaveBeenCalledWith({

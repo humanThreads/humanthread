@@ -25,6 +25,17 @@ describe("prisma runtime client configuration", () => {
     expect(liveSessionSchema).not.toMatch(/contentMarkdown|terminalOutput|replayPayload|transcript|messageBody/u);
   });
 
+  it("adds LiveSession provider as a nullable non-destructive schema field", () => {
+    const schema = readFileSync(
+      new URL("../../../prisma/schema.prisma", import.meta.url),
+      "utf8",
+    );
+    const liveSessionSchema = schema.match(/model LiveSession \{[\s\S]*?\n\}/u)?.[0] ?? "";
+
+    expect(liveSessionSchema).toMatch(/provider\s+String\?\s+@db\.VarChar\(32\)/u);
+    expect(liveSessionSchema).not.toMatch(/provider\s+String\s+@default\(/u);
+  });
+
   it("indexes the stable Agent Run history pagination order", () => {
     const schema = readFileSync(
       new URL("../../../prisma/schema.prisma", import.meta.url),
@@ -39,6 +50,12 @@ describe("prisma runtime client configuration", () => {
     const schema = readFileSync(new URL("../../../prisma/schema.prisma", import.meta.url), "utf8");
     const workerSchema = schema.match(/model AgentWorker \{[\s\S]*?\n\}/u)?.[0] ?? "";
     expect(workerSchema).toMatch(/agentVersion\s+String\?\s+@db\.VarChar\(64\)/u);
+  });
+
+  it("persists exact plugin archive object metadata", () => {
+    const schema = readFileSync(new URL("../../../prisma/schema.prisma", import.meta.url), "utf8");
+    const pluginPackageSchema = schema.match(/model PluginPackageVersion \{[\s\S]*?\n\}/u)?.[0] ?? "";
+    expect(pluginPackageSchema).toMatch(/pluginArchive\s+Json\?/u);
   });
 
   it("persists Worker model sites and explicit Project Loop execution bindings", () => {
@@ -60,6 +77,7 @@ describe("prisma runtime client configuration", () => {
     expect(projectSchema).toMatch(/workerImageDigest\s+String\?\s+@db\.Char\(71\)/u);
     expect(projectSchema).toMatch(/workerImageVersionId\s+String\?\s+@db\.Char\(32\)/u);
     expect(projectSchema).toMatch(/workerDeploymentConfiguration\s+Json\?/u);
+    expect(projectSchema).toMatch(/resourcePolicy\s+Json\?/u);
     expect(imageSourceSchema).toMatch(/id\s+String\s+@id\s+@db\.Char\(32\)/u);
     expect(imageSourceSchema).toMatch(/repository\s+String\s+@db\.VarChar\(767\)/u);
     expect(imageVersionSchema).toMatch(/digest\s+String\s+@unique\s+@db\.Char\(71\)/u);
@@ -68,6 +86,7 @@ describe("prisma runtime client configuration", () => {
     expect(validationSchema).toMatch(/@@index\(\[workerPoolId, workerPoolSessionId, status, expiresAt\], map: "WVC_pool_session_status_expires_idx"\)/u);
     expect(sessionSchema).toMatch(/runtime\s+String\s+@default\("docker"\)\s+@db\.VarChar\(32\)/u);
     expect(sessionSchema).toMatch(/taskGroupName\s+String\?\s+@db\.VarChar\(191\)/u);
+    expect(sessionSchema).toMatch(/networkPolicies\s+Json\?/u);
     expect(bindingSchema).toMatch(/workerStageConfigurations\s+Json\?/u);
   });
 
@@ -337,8 +356,10 @@ describe("prisma runtime client configuration", () => {
     ]));
     expect(interactionModel?.fields.find((field) => field.name === "messageSequence")).toMatchObject({ type: "Int" });
     expect(schema).toMatch(/messageSequence\s+Int\s+@default\(0\)/u);
+    // 页面交互按 Attempt 分链接，非页面交互用哨兵值占位：唯一性仍然按
+    // 「节点激活次数 + 交互类型」成立，只是一条激活可以有多条页面交互。
     expect(schema).toMatch(
-      /model WorkflowInteraction[\s\S]*@@unique\(\[loopNodeRunId, activationNo, kind\]\)/u,
+      /model WorkflowInteraction[\s\S]*@@unique\(\[loopNodeRunId, activationNo, attemptKey, kind\]\)/u,
     );
     expect(schema).toMatch(
       /model WorkflowInteraction[\s\S]*@@index\(\[loopRunId, status, createdAt\]\)/u,
@@ -394,7 +415,7 @@ describe("prisma runtime client configuration", () => {
     });
   });
 
-  it("adds explicit conservative MariaDB pool defaults", () => {
+  it("defaults the MariaDB pool to the approved 100 connection budget", () => {
     const configured = new URL(
       createMariaDbConnectionString(
         "mysql://user:password@127.0.0.1:3306/humanthread",
@@ -403,7 +424,7 @@ describe("prisma runtime client configuration", () => {
 
     expect(Object.fromEntries(configured.searchParams)).toMatchObject({
       allowPublicKeyRetrieval: "true",
-      connectionLimit: "10",
+      connectionLimit: "100",
       minimumIdle: "1",
       connectTimeout: "3000",
       acquireTimeout: "10000",

@@ -5,7 +5,9 @@ import {
 } from "./development-mode-seed-data.mjs";
 import {
   applyLatestPlatformLoopGraphUpdates,
+  applyPendingPlatformLoopPublications,
   planLatestPlatformLoopGraphUpdates,
+  planPendingPlatformLoopPublications,
 } from "./update-latest-platform-loop-graphs.mjs";
 
 const currentLoops = PLATFORM_LOOP_DEFINITIONS.filter((loop) => loop.latest !== false);
@@ -34,6 +36,42 @@ function reverseObjectKeys(value) {
 }
 
 describe("latest platform Loop graph updater", () => {
+  it("plans known predecessor versions for a controlled publication", () => {
+    const definitions = [
+      { id: "loop_definition_gelsang_project_v1", latestPublishedVersionId: "loop_version_gelsang_project_v3" },
+      { id: "loop_definition_branch_task_v2", latestPublishedVersionId: "loop_version_branch_task_v4" },
+      { id: "loop_definition_branch_release_v2", latestPublishedVersionId: "loop_version_branch_release_v2" },
+    ];
+
+    const plan = planPendingPlatformLoopPublications({ definitions });
+
+    expect(plan).toEqual({
+      errors: [],
+      publications: [
+        {
+          loop: expect.objectContaining({ versionId: "loop_version_gelsang_project_v4", previousLatestVersionIds: expect.arrayContaining(["loop_version_gelsang_project_v3"]) }),
+          previousVersionId: "loop_version_gelsang_project_v3",
+        },
+        {
+          loop: expect.objectContaining({ versionId: "loop_version_branch_task_v5", previousLatestVersionIds: expect.arrayContaining(["loop_version_branch_task_v4"]) }),
+          previousVersionId: "loop_version_branch_task_v4",
+        },
+      ],
+    });
+  });
+
+  it("rejects publication from an unknown predecessor before writing", async () => {
+    const plan = planPendingPlatformLoopPublications({
+      definitions: [{ id: "loop_definition_gelsang_project_v1", latestPublishedVersionId: "custom_version" }],
+    });
+    const tx = { loopVersion: { findUnique: vi.fn(), create: vi.fn() }, loopDefinition: { updateMany: vi.fn() } };
+
+    expect(plan.errors).not.toEqual([]);
+    await expect(applyPendingPlatformLoopPublications(tx, plan)).rejects.toThrow(/Cannot publish pending platform Loops/u);
+    expect(tx.loopVersion.create).not.toHaveBeenCalled();
+    expect(tx.loopDefinition.updateMany).not.toHaveBeenCalled();
+  });
+
   it("plans updates for the three current schema-v1 rows", () => {
     const definitions = currentDefinitionRows().map((definition) => ({
       ...definition,
@@ -54,8 +92,8 @@ describe("latest platform Loop graph updater", () => {
       loopVersionId: update.loopVersionId,
       graphSchemaVersion: update.versionData.graphSchemaVersion,
     }))).toEqual([
-      { loopDefinitionId: "loop_definition_gelsang_project_v1", loopVersionId: "loop_version_gelsang_project_v3", graphSchemaVersion: 2 },
-      { loopDefinitionId: "loop_definition_branch_task_v2", loopVersionId: "loop_version_branch_task_v4", graphSchemaVersion: 2 },
+      { loopDefinitionId: "loop_definition_gelsang_project_v1", loopVersionId: "loop_version_gelsang_project_v4", graphSchemaVersion: 2 },
+      { loopDefinitionId: "loop_definition_branch_task_v2", loopVersionId: "loop_version_branch_task_v5", graphSchemaVersion: 2 },
       { loopDefinitionId: "loop_definition_branch_release_v2", loopVersionId: "loop_version_branch_release_v2", graphSchemaVersion: 2 },
     ]);
   });
@@ -96,7 +134,7 @@ describe("latest platform Loop graph updater", () => {
     expect(tx.loopVersion.updateMany).toHaveBeenCalledTimes(3);
     expect(tx.loopVersion.updateMany).toHaveBeenNthCalledWith(1, {
       where: {
-        id: "loop_version_gelsang_project_v3",
+        id: "loop_version_gelsang_project_v4",
         loopDefinitionId: "loop_definition_gelsang_project_v1",
       },
       data: expect.objectContaining({ graphSchemaVersion: 2 }),
@@ -105,7 +143,7 @@ describe("latest platform Loop graph updater", () => {
     expect(tx.loopDefinition.updateMany).toHaveBeenNthCalledWith(1, {
       where: {
         id: "loop_definition_gelsang_project_v1",
-        latestPublishedVersionId: "loop_version_gelsang_project_v3",
+        latestPublishedVersionId: "loop_version_gelsang_project_v4",
       },
       data: expect.objectContaining({ draftGraph: expect.objectContaining({ schemaVersion: 2 }) }),
     });

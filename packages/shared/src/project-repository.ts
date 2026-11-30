@@ -55,6 +55,19 @@ export const repositoryVerificationJobSchema = z.object({
   expectedDefaultBranch: z.string().trim().min(1).max(191).optional(),
 }).strict();
 
+/**
+ * Whether a stored repository configuration is usable for a run.
+ *
+ * The platform may be unable to reach a private repository (an internal GitLab
+ * behind a firewall is the normal case), so an unverified configuration is not
+ * an error: the Worker performs the real clone and reports its own failure. Only
+ * a configuration that cannot be parsed at all is a hard stop.
+ */
+export function repositoryConfigurationAllowsRun(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  return projectRepositoryConfigurationSchema.safeParse(value).success;
+}
+
 export type ProjectRepositoryProvider = z.infer<typeof projectRepositoryProviderSchema>;
 export type ProjectRepositoryCreationMode = z.infer<typeof projectRepositoryCreationModeSchema>;
 export type ProjectRepositoryAuthMode = z.infer<typeof projectRepositoryAuthModeSchema>;

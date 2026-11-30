@@ -5,6 +5,21 @@ import {
 } from "./workbench-notification-summary";
 
 describe("workbench notification summary", () => {
+  it("请求内共用完整文档源并保持通知页既有五条口径，下一请求不复用", async () => {
+    const loadDocuments = vi.fn().mockResolvedValue(Array.from({ length: 12 }, (_, index) => ({ id: `doc_${index}`, projectId: "project_1", projectName: "项目", title: "文档", path: `${index}.md`, version: 1, updatedAt: new Date("2026-05-25T03:00:00.000Z") })));
+    for (const userId of ["user_1", "user_2"]) {
+      let documentsPromise: Promise<Awaited<ReturnType<typeof loadDocuments>>> | undefined;
+      const documentsLoader = () => documentsPromise ??= loadDocuments({ userId });
+      const [, result] = await Promise.all([documentsLoader(), getWorkbenchNotificationSummary({
+        teamId: "team_1", userId, now: new Date("2026-05-25T10:00:00.000Z"),
+        dependencies: { getWorkbenchOverview: vi.fn().mockResolvedValue({ currentTask: null, timeline: { workflow: null, events: [] } }), listAccessibleProjectDocuments: documentsLoader, listAccessibleLoopNotificationIntents: vi.fn().mockResolvedValue([]), getReadNotificationIds: vi.fn().mockResolvedValue(new Set()) },
+      })]);
+      expect(result).toEqual({ unreadCount: 5, todayCount: 5 });
+    }
+    expect(loadDocuments).toHaveBeenCalledTimes(2);
+    expect(loadDocuments).toHaveBeenNthCalledWith(1, { userId: "user_1" });
+    expect(loadDocuments).toHaveBeenNthCalledWith(2, { userId: "user_2" });
+  });
   it("aggregates unread and today counts for the selected space", async () => {
     const result = await getWorkbenchNotificationSummary({
       teamId: "team_1",
@@ -42,8 +57,8 @@ describe("workbench notification summary", () => {
             toolSession: null,
             assignee: {
               id: "user_owner",
-              name: "Alice",
-              email: "alice@example.com",
+              name: "Caoty",
+              email: "caoty@example.com",
               status: "active",
               lastSeenAt: null,
             },

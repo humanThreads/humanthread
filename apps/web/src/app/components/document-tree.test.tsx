@@ -43,8 +43,12 @@ describe("DocumentTree", () => {
     expect(markup).toContain("回收站");
     expect(markup).toContain("Home");
     expect(markup).toContain("Home的更多操作");
-    expect(markup).toContain("overflow-y-auto overscroll-contain");
-    expect(markup).toContain("relative flex h-full min-h-0 w-full flex-1 flex-col");
+    expect(markup).toContain("dashboard-doc-sidebar__head");
+    expect(markup).toContain("dashboard-doc-tree");
+    expect(markup).toContain("dashboard-doc-project-group__head");
+    expect(markup).toContain("dashboard-doc-item");
+    expect(markup).toContain("dashboard-doc-sidebar__foot");
+    expect(markup).toContain("dashboard-doc-trash");
     expect(markup).toContain("展开回收站");
     expect(markup).not.toContain("window.prompt");
   });
@@ -58,8 +62,9 @@ describe("DocumentTree", () => {
         projectSwitcher={<DocumentProjectSwitcher projects={[{ id: "project_1", name: "项目一" }]} selectedProjectId="project_1" companyDocumentsHref="/documents" />}
       />,
     );
-    expect(markup.indexOf("文档目录")).toBeLessThan(markup.indexOf("当前项目"));
-    expect(markup).toContain('id="document-project-select"');
+    expect(markup).toContain("dashboard-doc-scope__button");
+    expect(markup).toContain("项目范围");
+    expect(markup).toContain("项目一");
   });
 
   it("hides mutation controls for read-only groups", () => {
@@ -99,7 +104,9 @@ describe("DocumentTree", () => {
         trash={[]}
       />,
     );
-    expect(markup).toContain('role="treeitem" aria-expanded="false"');
+    expect(markup).toContain('role="treeitem"');
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).toContain("dashboard-doc-folder__head");
   });
 
   it("does not use browser-native prompt or confirm interactions", () => {

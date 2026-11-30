@@ -12,6 +12,7 @@ import {
   type WorkerPoolInstanceStatus,
   type WorkerPoolRegistration,
   type WorkerPoolStatus,
+  type PluginWorkerCapability,
 } from "@humanthread/shared";
 
 import { derivedPersistenceId } from "./bounded-id";
@@ -56,11 +57,14 @@ type WorkerPoolSessionRow = {
   id: string;
   workerPoolId: string;
   instanceId: string;
+  processEpoch: string | null;
   runtime: string;
   taskGroupName: string | null;
   tokenHash: string;
   status: string;
   capabilities: unknown;
+  resources: unknown;
+  networkPolicies: unknown;
   requestedConcurrency: number;
   expiresAt: Date;
   lastSeenAt: Date | null;
@@ -70,6 +74,9 @@ type WorkerPoolSessionRow = {
 };
 
 interface WorkerPoolTx {
+  agentRun: {
+    count(args: unknown): Promise<number>;
+  };
   workerPool: {
     findUnique(args: unknown): Promise<WorkerPoolRow | null>;
     findFirst(args: unknown): Promise<WorkerPoolRow | null>;
@@ -385,13 +392,25 @@ export async function createWorkerPoolSession(input: {
   runtime?: "docker" | "kubernetes";
   taskGroupName?: string;
   capabilities: Record<string, unknown>;
+  resources?: WorkerPoolRegistration["resources"];
+  networkPolicies?: WorkerPoolRegistration["networkPolicies"];
+  pluginCapabilities?: readonly PluginWorkerCapability[];
   requestedConcurrency: number;
+  processEpoch: string;
+  codexProfile?: string;
+  codexVersion?: string;
   now: Date;
   expiresAt: Date;
 }, dependencies: WorkerPoolDependencies = DEFAULT_DEPENDENCIES): Promise<{
   sessionId: string;
   sessionToken: string;
   expiresAt: Date;
+  /**
+   * Generation recorded by the previous registration of this instance, or null
+   * on the first one. A caller that sees a different value knows the Worker
+   * process was replaced and has to converge the old generation's work.
+   */
+  previousProcessEpoch: string | null;
 }> {
   const poolId = requiredPoolId(input.poolId);
   const auditActorUserId = input.auditActorUserId === undefined && input.ownerUserId === undefined
@@ -403,7 +422,13 @@ export async function createWorkerPoolSession(input: {
     runtime: input.runtime ?? "docker",
     ...(input.taskGroupName === undefined ? {} : { taskGroupName: input.taskGroupName }),
     capabilities: input.capabilities,
+    ...(input.resources === undefined ? {} : { resources: input.resources }),
+    ...(input.networkPolicies === undefined ? {} : { networkPolicies: input.networkPolicies }),
+    ...(input.pluginCapabilities === undefined ? {} : { pluginCapabilities: input.pluginCapabilities }),
     requestedConcurrency: input.requestedConcurrency,
+    processEpoch: requiredProcessEpoch(input.processEpoch),
+    ...(input.codexProfile === undefined ? {} : { codexProfile: input.codexProfile }),
+    ...(input.codexVersion === undefined ? {} : { codexVersion: input.codexVersion }),
   }) satisfies WorkerPoolRegistration;
   const now = validDate(input.now, "now");
   const expiresAt = validDate(input.expiresAt, "expiresAt");
@@ -426,9 +451,19 @@ export async function createWorkerPoolSession(input: {
     const sessionData = {
       tokenHash,
       status: "active",
+      processEpoch: registration.processEpoch,
+      codexProfile: registration.codexProfile ?? null,
+      codexVersion: registration.codexVersion ?? null,
       runtime: registration.runtime,
       taskGroupName,
-      capabilities: registration.capabilities,
+      capabilities: {
+        ...registration.capabilities,
+        ...(registration.pluginCapabilities.length > 0
+          ? { pluginCapabilities: registration.pluginCapabilities }
+          : {}),
+      },
+      resources: registration.resources ?? null,
+      networkPolicies: registration.networkPolicies,
       requestedConcurrency: registration.requestedConcurrency,
       expiresAt,
       lastSeenAt: now,
@@ -467,7 +502,12 @@ export async function createWorkerPoolSession(input: {
         now,
       }, dependencies);
     }
-    return { sessionId, sessionToken, expiresAt };
+    return {
+      sessionId,
+      sessionToken,
+      expiresAt,
+      previousProcessEpoch: existing?.processEpoch ?? null,
+    };
   });
 }
 
@@ -482,9 +522,18 @@ export async function authenticateWorkerPoolSession(input: {
   ownerUserId: string | null;
   companyId: string | null;
   instanceId: string;
+  /**
+   * Process generation recorded by the current registration. Callers stamp it
+   * onto the work they claim so a later reconnect can be matched to the same
+   * process even after the lease expired.
+   */
+  processEpoch: string | null;
   runtime: "docker" | "kubernetes";
   taskGroupName: string | null;
   capabilities: Record<string, unknown>;
+  resources: WorkerPoolRegistration["resources"] | null;
+  networkPolicies: WorkerPoolRegistration["networkPolicies"];
+  health: "idle" | "running" | "degraded";
   requestedConcurrency: number;
   maxConcurrentRuns: number;
   configuration: Record<string, unknown>;
@@ -525,6 +574,14 @@ export async function authenticateWorkerPoolSession(input: {
     }
   });
   const capabilities = workerPoolRegistrationSchema.shape.capabilities.parse(session.capabilities);
+  const activeRuns = await dependencies.db.$transaction((tx) => tx.agentRun.count({
+    where: {
+      linuxWorkerPoolSessionId: session.id,
+      status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
+      leaseExpiresAt: { gt: now },
+    },
+  }));
+  const health = activeRuns > 0 ? "running" : "idle";
   return {
     sessionId: session.id,
     workerPoolId: pool.id,
@@ -532,9 +589,15 @@ export async function authenticateWorkerPoolSession(input: {
     ownerUserId: pool.ownerUserId,
     companyId: pool.companyId,
     instanceId: session.instanceId,
+    processEpoch: session.processEpoch,
     runtime: session.runtime === "kubernetes" ? "kubernetes" : "docker",
     taskGroupName: session.taskGroupName,
     capabilities,
+    resources: session.resources === null
+      ? undefined
+      : workerPoolRegistrationSchema.shape.resources.parse(session.resources),
+    networkPolicies: workerPoolRegistrationSchema.shape.networkPolicies.parse(session.networkPolicies ?? []),
+    health,
     requestedConcurrency: session.requestedConcurrency,
     maxConcurrentRuns: pool.maxConcurrentRuns,
     configuration: workerPoolRegistrationSchema.shape.capabilities.parse(pool.configuration),
@@ -708,6 +771,19 @@ function requiredPoolId(value: string): string {
 function requiredToken(value: string): string {
   const normalized = value.trim();
   if (!normalized) throw workerPoolError("worker_pool_unauthorized", "Worker pool token is invalid");
+  return normalized;
+}
+
+/**
+ * The process generation is a 32-character lowercase hex digest minted once per
+ * Worker process. It is not a credential: it only lets the platform tell a
+ * reconnect apart from a restarted process.
+ */
+function requiredProcessEpoch(value: string): string {
+  const normalized = value.trim();
+  if (!/^[a-f0-9]{32}$/u.test(normalized)) {
+    throw workerPoolError("worker_pool_unauthorized", "Worker process generation is invalid");
+  }
   return normalized;
 }
 

@@ -5,8 +5,10 @@ import {
   derivedPersistenceId,
   listWorkerModelSites,
   prisma,
+  resolveProjectEnvironmentSecrets,
   resolveWorkerModelSiteSecret,
 } from "../../../../../packages/db/src/index";
+import { normalizeAgentProvider } from "../../../../../packages/shared/src/index";
 import { resolveWorkerProjectScope } from "../orchestration/worker-resource-scope";
 
 import {
@@ -17,8 +19,9 @@ import {
   type WorkerProjectTargetRecord,
 } from "./live-session-control";
 import { createLiveSessionTicket } from "./live-session-ticket";
+import { LIVE_SESSION_TTL_MS } from "./live-session-ttl";
 import { startLiveSessionLoopRun } from "./live-session-loop-run";
-import { triggerTaskLoop } from "../orchestration/loop-trigger-commands";
+import { startTaskLoop } from "../orchestration/loop-trigger-commands";
 import { resolveDirectWorkerRuntime } from "./direct-worker-runtime";
 import {
   derivedLoopLiveSessionId,
@@ -27,7 +30,7 @@ import {
   type LoopLiveSessionRecord,
 } from "./loop-live-session";
 
-const LIVE_SESSION_TTL_MS = 30 * 60 * 1_000;
+
 
 /**
  * Desktop-reported sites are untrusted JSON at read time, so the shape is
@@ -81,6 +84,7 @@ function toRecord(row: {
   projectId: string | null;
   taskId: string | null;
   modelSiteId: string | null;
+  provider: string | null;
   model: string | null;
   reasoningEffort: string | null;
   executionPolicy: string;
@@ -136,7 +140,12 @@ function toRecord(row: {
     },
     // The three columns are written together, so any missing part means "no selection".
     modelSelection: row.modelSiteId && row.model && row.reasoningEffort
-      ? { siteId: row.modelSiteId, model: row.model, reasoningEffort: row.reasoningEffort }
+      ? {
+          provider: normalizeAgentProvider(row.provider),
+          siteId: row.modelSiteId,
+          model: row.model,
+          reasoningEffort: row.reasoningEffort,
+        }
       : null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -239,12 +248,17 @@ function defaultDependencies(): LiveSessionControlDependencies {
         orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
         select: { workerStageConfigurations: true },
       }),
+      loadProjectMcp: (id) => prisma.project.findUnique({
+        where: { id },
+        select: { mcpConfiguration: true },
+      }).then((project) => project?.mcpConfiguration ?? null),
+      resolveProjectEnvironmentSecrets: (runtimeInput) => resolveProjectEnvironmentSecrets(runtimeInput),
       resolveModelSiteSecret: (runtimeInput) => resolveWorkerModelSiteSecret(runtimeInput),
     }, selection ?? null),
     listModelSites: async ({ userId, projectId }) => {
       const scope = await resolveWorkerProjectScope({ userId, projectId });
       const sites = await listWorkerModelSites({ actorUserId: userId, scope });
-      return sites.map((site) => ({ id: site.id, name: site.name, models: site.models }));
+      return sites.map((site) => ({ id: site.id, name: site.name, provider: site.provider, models: site.models }));
     },
     // Model choices are Worker-resource audits; reuse the existing table rather
     // than inventing a second audit surface. WorkerPoolAudit has required
@@ -280,7 +294,7 @@ function defaultDependencies(): LiveSessionControlDependencies {
           target: input.target,
         }, {
           triggerTaskLoop: async (command) => {
-            const result = await triggerTaskLoop(command);
+            const result = await startTaskLoop(command);
             return { id: result.id };
           },
           findLocalAgentProfile: async ({ projectId }) => {
@@ -341,6 +355,7 @@ function defaultDependencies(): LiveSessionControlDependencies {
           projectId: record.projectId,
           taskId: record.taskId,
           modelSiteId: record.modelSelection?.siteId ?? null,
+          provider: record.modelSelection?.provider ?? null,
           model: record.modelSelection?.model ?? null,
           reasoningEffort: record.modelSelection?.reasoningEffort ?? null,
           executionPolicy: record.executionPolicy,

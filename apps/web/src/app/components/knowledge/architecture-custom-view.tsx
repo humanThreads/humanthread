@@ -66,9 +66,9 @@ export function ArchitectureCustomView({
   if (status === "fallback") return <>{fallback}</>;
 
   return (
-    <div className="relative min-h-[620px] overflow-hidden rounded-lg border border-[#d0d7de] bg-white">
+    <div className="relative min-h-[620px] overflow-hidden rounded-lg border border-[#ccd5e1] bg-white">
       {status === "loading" ? (
-        <div className="absolute inset-x-0 top-0 z-10 border-b border-[#d8dee4] bg-[#f6f8fa] px-3 py-2 text-xs text-[#57606a]">正在加载架构视图…</div>
+        <div className="absolute inset-x-0 top-0 z-10 border-b border-[#dde4ee] bg-[#f2f5fa] px-3 py-2 text-xs text-[#5d6b83]">正在加载架构视图…</div>
       ) : null}
       <iframe
         ref={iframeRef}

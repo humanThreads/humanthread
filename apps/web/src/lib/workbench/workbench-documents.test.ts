@@ -19,6 +19,50 @@ import {
 } from "./workbench-documents";
 
 describe("workbench document helpers", () => {
+  it("文档树一次批量解析项目写权限，不逐项目鉴权且缺失权限不赋权", async () => {
+    const projects = Array.from({ length: 100 }, (_, index) => ({ id: `p_${index}`, name: `项目${index}` }));
+    const listWritableProjectAccess = vi.fn().mockResolvedValue(new Map([
+      ["p_0", { projectId: "p_0", role: "owner" }],
+      ["p_1", { projectId: "p_1", role: "contributor" }],
+    ]));
+    const assertCanWriteProject = vi.fn();
+    const result = await listWorkbenchDocumentTree({ userId: "user_1", spaceId: "space_1",
+      dependencies: {
+        assertCanReadSpace: vi.fn().mockResolvedValue({ role: "member" }),
+        listReadableDocumentIds: vi.fn().mockResolvedValue(new Set()),
+        listWritableProjectAccess, assertCanWriteProject,
+      },
+      db: {
+        project: { findMany: vi.fn().mockResolvedValue(projects) },
+        documentDirectory: { findMany: vi.fn().mockResolvedValue([]) },
+        document: { findMany: vi.fn().mockResolvedValue([]) },
+      },
+    });
+    expect(listWritableProjectAccess).toHaveBeenCalledTimes(1);
+    expect(listWritableProjectAccess).toHaveBeenCalledWith({ userId: "user_1", projectIds: projects.map((project) => project.id) });
+    expect(assertCanWriteProject).not.toHaveBeenCalled();
+    expect(result.groups.slice(1, 4)).toEqual([
+      expect.objectContaining({ projectId: "p_0", canWrite: true, canManage: true }),
+      expect.objectContaining({ projectId: "p_1", canWrite: true, canManage: false }),
+      expect.objectContaining({ projectId: "p_2", canWrite: false, canManage: false }),
+    ]);
+  });
+
+  it("批量权限故障不会生成默认可写的文档树", async () => {
+    await expect(listWorkbenchDocumentTree({ userId: "user_1", spaceId: "space_1",
+      dependencies: {
+        assertCanReadSpace: vi.fn().mockResolvedValue({ role: "admin" }),
+        listReadableDocumentIds: vi.fn().mockResolvedValue(new Set()),
+        listWritableProjectAccess: vi.fn().mockRejectedValue(new Error("权限查询失败")),
+      },
+      db: {
+        project: { findMany: vi.fn().mockResolvedValue([{ id: "p_1", name: "项目" }]) },
+        documentDirectory: { findMany: vi.fn().mockResolvedValue([]) },
+        document: { findMany: vi.fn().mockResolvedValue([]) },
+      },
+    })).rejects.toThrow("权限查询失败");
+  });
+
   it("filters the document tree to one selected project", async () => {
     const findProjects = vi.fn().mockResolvedValue([{ id: "project_1", name: "Platform" }]);
     const result = await listWorkbenchDocumentTree({
@@ -28,6 +72,7 @@ describe("workbench document helpers", () => {
       dependencies: {
         assertCanReadSpace: vi.fn().mockResolvedValue({ role: "member" }),
         assertCanReadProject: vi.fn().mockResolvedValue({ role: "viewer" }),
+        listWritableProjectAccess: vi.fn().mockResolvedValue(new Map()),
       },
       db: {
         project: { findMany: findProjects },
@@ -42,7 +87,7 @@ describe("workbench document helpers", () => {
   it("groups the current space tree into root and accessible project containers", async () => {
     const assertCanReadSpace = vi.fn().mockResolvedValue({ role: "member" });
     const assertCanWriteProject = vi.fn().mockRejectedValue(new Error("Project write access denied"));
-    const assertCanReadDocument = vi.fn().mockResolvedValue({ role: "member" });
+    const listReadableDocumentIds = vi.fn().mockResolvedValue(new Set(["doc_root", "doc_project", "doc_trash"]));
     const findProjects = vi.fn().mockResolvedValue([{ id: "project_1", name: "Platform" }]);
     const findDirectories = vi.fn().mockResolvedValue([
       { id: "dir_root", parentId: null, projectId: null, containerKey: "space:space_1", name: "Policies", path: "Policies", sortOrder: 0 },
@@ -57,7 +102,9 @@ describe("workbench document helpers", () => {
     const result = await listWorkbenchDocumentTree({
       userId: "user_1",
       spaceId: "space_1",
-      dependencies: { assertCanReadSpace, assertCanWriteProject, assertCanReadDocument },
+      dependencies: { assertCanReadSpace, assertCanWriteProject, listReadableDocumentIds,
+        listWritableProjectAccess: vi.fn().mockResolvedValue(new Map()),
+      },
       db: {
         project: { findMany: findProjects },
         documentDirectory: { findMany: findDirectories },
@@ -78,15 +125,13 @@ describe("workbench document helpers", () => {
   });
 
   it("hides documents that fail document-level permission checks", async () => {
-    const assertCanReadDocument = vi.fn()
-      .mockResolvedValueOnce({ role: "member" })
-      .mockRejectedValueOnce(new Error("Document access denied"));
+    const listReadableDocumentIds = vi.fn().mockResolvedValue(new Set(["doc_visible"]));
     const result = await listWorkbenchDocumentTree({
       userId: "user_1",
       spaceId: "space_1",
       dependencies: {
         assertCanReadSpace: vi.fn().mockResolvedValue({ role: "member" }),
-        assertCanReadDocument,
+        listReadableDocumentIds,
       },
       db: {
         project: { findMany: vi.fn().mockResolvedValue([]) },
@@ -110,7 +155,8 @@ describe("workbench document helpers", () => {
         assertCanReadSpace: vi.fn().mockResolvedValue({ role: "member" }),
         assertCanReadProject,
         assertCanWriteProject: vi.fn().mockResolvedValue({ role: "maintainer" }),
-        assertCanReadDocument: vi.fn().mockResolvedValue({ role: "viewer" }),
+        listWritableProjectAccess: vi.fn().mockResolvedValue(new Map([["project_1", { projectId: "project_1", role: "maintainer" }]])),
+        listReadableDocumentIds: vi.fn().mockResolvedValue(new Set(["doc_root", "doc_project"])),
       },
       db: {
         project: {
@@ -149,8 +195,9 @@ describe("workbench document helpers", () => {
       spaceId: "space_1",
       dependencies: {
         assertCanReadSpace: vi.fn().mockResolvedValue({ role: "member" }),
-        assertCanReadDocument: vi.fn().mockResolvedValue({ role: "member" }),
+        listReadableDocumentIds: vi.fn().mockResolvedValue(new Set(["doc_root", "doc_project"])),
         assertCanWriteProject: vi.fn().mockResolvedValue({ role: "maintainer" }),
+        listWritableProjectAccess: vi.fn().mockResolvedValue(new Map([["project_1", { projectId: "project_1", role: "maintainer" }]])),
       },
       db: {
         project: {
@@ -696,5 +743,33 @@ describe("workbench document helpers", () => {
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
       select: expect.objectContaining({ contentMarkdown: true }),
     }));
+  });
+
+  it("omits revision content when the caller only needs the version list", async () => {
+    // A document can carry hundreds of KB of history. The list renders
+    // version/source/time, so the initial payload must not include bodies.
+    const assertCanReadDocument = vi.fn().mockResolvedValue({ role: "viewer" });
+    const findMany = vi.fn().mockResolvedValue([{
+      id: "revision_2",
+      documentId: "doc_1",
+      version: 2,
+      source: "web",
+      createdAt: new Date("2026-07-21T00:00:00.000Z"),
+      createdById: "user_1",
+    }]);
+
+    await expect(listWorkbenchDocumentRevisions({
+      documentId: "doc_1",
+      userId: "user_viewer",
+      includeContent: false,
+      dependencies: { assertCanReadDocument },
+      db: { documentRevision: { findMany } },
+    })).resolves.toEqual([
+      expect.objectContaining({ contentMarkdown: "", contentLoaded: false }),
+    ]);
+
+    const select = (findMany.mock.calls[0]?.[0] as { select: Record<string, unknown> }).select;
+    expect(select.contentMarkdown).toBeUndefined();
+    expect(select.version).toBe(true);
   });
 });

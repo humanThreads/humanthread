@@ -12,7 +12,6 @@ describe("WorkerPoolSettings", () => {
     const user = userEvent.setup();
     const fetch = vi.fn()
       .mockResolvedValueOnce(Response.json({ pools: [{ id: "a".repeat(32), displayName: "disaster-gpu", status: "active", maxConcurrentRuns: 2, configuration: {}, lastSeenAt: null }] }))
-      .mockResolvedValueOnce(Response.json({ ok: true, result: [] }))
       .mockResolvedValueOnce(Response.json({ pool: { id: "b".repeat(32), displayName: "standard", status: "active", maxConcurrentRuns: 1, configuration: {} }, bootstrapToken: "htwp_created" }, { status: 201 }))
       .mockResolvedValueOnce(Response.json({ bootstrapToken: "htwp_revealed" }));
     vi.stubGlobal("fetch", fetch);
@@ -20,7 +19,7 @@ describe("WorkerPoolSettings", () => {
 
     expect(await screen.findByText("disaster-gpu")).toBeTruthy();
     await user.type(screen.getByLabelText("Worker Pool 名称"), "standard");
-    await user.click(screen.getByRole("button", { name: "创建 Worker Pool" }));
+    await user.click(screen.getByRole("button", { name: "创建 Pool" }));
     expect(await screen.findByText("htwp_created")).toBeTruthy();
     expect(screen.queryByText("htwp_revealed")).toBeNull();
 
@@ -31,88 +30,19 @@ describe("WorkerPoolSettings", () => {
     expect(fetch).toHaveBeenLastCalledWith(`/api/worker-pools/${"a".repeat(32)}/token`, expect.objectContaining({ method: "POST" }));
   });
 
-  it("stores a Worker model site key without rendering it after save", async () => {
-    const user = userEvent.setup();
+  it("directs model-site management to the execution gateway without posting credentials", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(Response.json({ pools: [] }))
-      .mockResolvedValueOnce(Response.json({ ok: true, result: [] }))
-      .mockResolvedValueOnce(Response.json({
-        ok: true,
-        result: {
-          id: "b".repeat(32),
-          name: "Delivery Codex",
-          endpoint: "https://codex.example.com/v1",
-          status: "active",
-        },
-      }, { status: 201 }));
+      .mockResolvedValueOnce(Response.json({ ok: true, result: [] }));
     vi.stubGlobal("fetch", fetch);
-    render(<WorkerPoolSettings projectId="project_1" />);
+    render(<WorkerPoolSettings companyId="company_1" projectId="project_1" />);
 
-    await user.type(screen.getByLabelText("模型站点名称"), "Delivery Codex");
-    await user.type(screen.getByLabelText("模型站点 URL"), "https://codex.example.com/v1");
-    await user.type(screen.getByLabelText("模型站点 Key"), "sk-configured-key");
-    await user.type(screen.getByLabelText("模型站点模型清单"), "gpt-5.6-terra=GPT-5.6 Terra");
-    await user.click(screen.getByRole("button", { name: "保存模型站点" }));
-
-    await waitFor(() => expect(fetch).toHaveBeenLastCalledWith("/api/worker-model-sites", expect.objectContaining({ method: "POST" })));
-    expect(fetch.mock.calls.at(-1)?.[1]?.body).toContain("sk-configured-key");
-    expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
-      models: [{ name: "gpt-5.6-terra", label: "GPT-5.6 Terra" }],
-    });
-    expect(screen.queryByText("sk-configured-key")).toBeNull();
-    expect(screen.getByText("Delivery Codex")).toBeTruthy();
-    expect(screen.getByText("https://codex.example.com/v1")).toBeTruthy();
-  });
-
-  it("updates the model catalogue of an existing Worker model site", async () => {
-    const user = userEvent.setup();
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(Response.json({ pools: [] }))
-      .mockResolvedValueOnce(Response.json({ ok: true, result: [{
-        id: "b".repeat(32), name: "Delivery Codex", endpoint: "https://codex.example.com/v1",
-        status: "active", models: [],
-      }] }))
-      .mockResolvedValueOnce(Response.json({ ok: true, result: {
-        id: "b".repeat(32), name: "Delivery Codex", endpoint: "https://codex.example.com/v1",
-        status: "active", models: [{ name: "gpt-5.6-terra", label: "GPT-5.6 Terra" }],
-      } }));
-    vi.stubGlobal("fetch", fetch);
-    render(<WorkerPoolSettings projectId="project_1" />);
-
-    expect(await screen.findByText("Delivery Codex")).toBeTruthy();
-    expect(screen.getByText("未配置模型")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "配置站点模型 Delivery Codex" }));
-    await user.type(screen.getByLabelText("站点模型清单 Delivery Codex"), "gpt-5.6-terra=GPT-5.6 Terra");
-    await user.click(screen.getByRole("button", { name: "保存站点模型 Delivery Codex" }));
-
-    await waitFor(() => expect(fetch).toHaveBeenLastCalledWith(
-      `/api/worker-model-sites/${"b".repeat(32)}`,
-      expect.objectContaining({ method: "PATCH" }),
-    ));
-    const patchBody = JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body));
-    expect(patchBody).toEqual({ models: [{ name: "gpt-5.6-terra", label: "GPT-5.6 Terra" }] });
-    expect(patchBody).not.toHaveProperty("apiKey");
-    expect(await screen.findByText("GPT-5.6 Terra")).toBeTruthy();
-  });
-
-  it("rejects a malformed model catalogue before calling the API", async () => {
-    const user = userEvent.setup();
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(Response.json({ pools: [] }))
-      .mockResolvedValueOnce(Response.json({ ok: true, result: [{
-        id: "b".repeat(32), name: "Delivery Codex", endpoint: "https://codex.example.com/v1",
-        status: "active", models: [],
-      }] }));
-    vi.stubGlobal("fetch", fetch);
-    render(<WorkerPoolSettings projectId="project_1" />);
-
-    await screen.findByText("Delivery Codex");
-    await user.click(screen.getByRole("button", { name: "配置站点模型 Delivery Codex" }));
-    await user.type(screen.getByLabelText("站点模型清单 Delivery Codex"), "missing-label-only");
-    await user.click(screen.getByRole("button", { name: "保存站点模型 Delivery Codex" }));
-
-    expect(screen.getByRole("alert").textContent).toContain("格式");
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText("模型站点与上游凭据由本地执行网关管理。", { exact: false })).toBeTruthy();
+    const link = screen.getByRole("link", { name: "打开执行网关管理模型站点" });
+    expect(link.getAttribute("href")).toBe("/gateways?company=company_1");
+    expect(screen.queryByLabelText("模型站点 Key")).toBeNull();
+    expect(screen.queryByRole("button", { name: "新增模型站点" })).toBeNull();
+    expect(fetch.mock.calls.every(([url]) => !String(url).includes("/api/worker-model-sites"))).toBe(true);
   });
 
   it("shows the non-secret live capacity, execution count, health, and last-seen time", async () => {
@@ -131,12 +61,11 @@ describe("WorkerPoolSettings", () => {
     render(<WorkerPoolSettings projectId="project_1" />);
 
     expect((await screen.findAllByText("运行中")).length).toBe(2);
-    expect(screen.getByText("运行/容量 1/2")).toBeTruthy();
-    expect(screen.getByText("运行 1")).toBeTruthy();
-    expect(screen.getAllByText("最近在线 2026-08-24 10:00:00")).toHaveLength(2);
+    expect(screen.getByText("容量").nextElementSibling?.textContent).toBe("1 / 2");
+    expect(screen.getAllByText("2026-08-24 10:00:00").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("human-agent-01")).toBeTruthy();
     expect(screen.getByText("human-agent-02")).toBeTruthy();
-    expect(screen.getByText("实例 2")).toBeTruthy();
+    expect(screen.getByText("存活实例").nextElementSibling?.textContent).toBe("2");
   });
 
   it("shows a Kubernetes task group and live replica count instead of historical pod names", async () => {
@@ -160,17 +89,14 @@ describe("WorkerPoolSettings", () => {
     vi.stubGlobal("fetch", fetch);
     render(<WorkerPoolSettings projectId="project_1" />);
 
-    expect(await screen.findByText("Kubernetes 任务组 ht-agnet")).toBeTruthy();
-    expect(screen.getByText("存活实例 3")).toBeTruthy();
-    expect(screen.queryByText("实例 0")).toBeNull();
+    expect(await screen.findByText("Kubernetes · ht-agnet · 并发上限 3")).toBeTruthy();
+    expect(screen.getByText("存活实例").nextElementSibling?.textContent).toBe("3");
   });
 
-  it("requires confirmation before deleting a Worker Pool or model site", async () => {
+  it("requires confirmation before deleting a Worker Pool", async () => {
     const user = userEvent.setup();
     const fetch = vi.fn()
       .mockResolvedValueOnce(Response.json({ pools: [{ id: "a".repeat(32), displayName: "standard", status: "active", maxConcurrentRuns: 1, configuration: {} }] }))
-      .mockResolvedValueOnce(Response.json({ ok: true, result: [{ id: "b".repeat(32), name: "proxy", endpoint: "https://codex.example.com/v1", status: "active" }] }))
-      .mockResolvedValueOnce(Response.json({ ok: true }))
       .mockResolvedValueOnce(Response.json({ ok: true }));
     vi.stubGlobal("fetch", fetch);
     render(<WorkerPoolSettings />);
@@ -178,14 +104,26 @@ describe("WorkerPoolSettings", () => {
     expect(await screen.findByText("standard")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "删除 Worker Pool standard" }));
     expect(screen.getByRole("dialog").textContent).toContain("standard");
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "确认删除 Worker Pool" }));
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     expect(screen.queryByText("standard")).toBeNull();
+  });
 
-    await user.click(screen.getByRole("button", { name: "删除模型站点 proxy" }));
-    await user.click(screen.getByRole("button", { name: "确认删除模型站点" }));
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
-    expect(screen.queryByText("proxy")).toBeNull();
+  it("keeps Worker Pool delete triggers visually identical while preserving unique accessible names", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ pools: [
+        { id: "a".repeat(32), displayName: "disaster", status: "revoked", maxConcurrentRuns: 1, configuration: {} },
+        { id: "b".repeat(32), displayName: "human-agent", status: "revoked", maxConcurrentRuns: 2, configuration: {} },
+      ] }))
+      .mockResolvedValueOnce(Response.json({ ok: true, result: [] }));
+    vi.stubGlobal("fetch", fetch);
+    render(<WorkerPoolSettings />);
+
+    const disaster = await screen.findByRole("button", { name: "删除 Worker Pool disaster" });
+    const humanAgent = screen.getByRole("button", { name: "删除 Worker Pool human-agent" });
+
+    expect(disaster.textContent?.trim()).toBe("删除 Worker Pool");
+    expect(humanAgent.textContent?.trim()).toBe("删除 Worker Pool");
   });
 });

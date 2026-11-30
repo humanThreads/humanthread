@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "packageId": "io.humanthread.database",
+  "version": "0.1.0",
+  "displayName": "数据查询与报表",
+  "description": "对 MySQL/PostgreSQL 执行单条只读查询并导出 Excel 报表。连接串与账号由部署策略持有，插件只能提交 SQL 与参数。",
+  "license": {
+    "spdx": "Apache-2.0",
+    "redistributable": true,
+    "licenseFile": "LICENSE"
+  },
+  "publisher": {
+    "id": "humanthread",
+    "displayName": "HumanThread"
+  },
+  "compatibleHumanThreadVersions": {
+    "min": "0.1.7"
+  },
+  "runtime": {
+    "kind": "remote_connector",
+    "protocolVersion": 1,
+    "entry": "dist/index.js"
+  },
+  "nodes": [
+    {
+      "nodeType": "io.humanthread.database.query.select@1",
+      "displayName": "只读查询",
+      "description": "执行一条 SELECT / WITH 查询，超过行数上限时截断并标记 truncated。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/database-query-select.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:e2d4c3eb31a12c1f60b64a9a9da58a9f362e4c51600794b62983269020a61e7d"
+      },
+      "outputSchema": {
+        "path": "schemas/database-query-select.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:ba0f09dbb50415300a3ec1fee44eb93935baae346a64a6f5ccdb64f192335716"
+      },
+      "configSchema": {
+        "path": "schemas/database-query-select.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/database-query-select.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "network.allowlisted"
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 45000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    },
+    {
+      "nodeType": "io.humanthread.database.report.export@1",
+      "displayName": "导出报表",
+      "description": "执行一条只读查询并把结果导出为 xlsx，回传实际执行的 SQL 以便审计。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/database-report-export.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:2e57d6678c2b06ec5c099ee6ca358dadae3e318bb04306de9b087aace660d3f7"
+      },
+      "outputSchema": {
+        "path": "schemas/database-report-export.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:4dfff56a47b0f0294123c3dd31afa53418b1c8022f5e07d6afd55fecd4c794db"
+      },
+      "configSchema": {
+        "path": "schemas/database-report-export.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/database-report-export.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "network.allowlisted"
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 60000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    }
+  ],
+  "integrity": {
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

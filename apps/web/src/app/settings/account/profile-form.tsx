@@ -38,14 +38,14 @@ export function AccountProfileForm({
 
   return (
     <form action={submit} className="grid gap-2 md:max-w-xl">
-      <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
-        姓名
+      <label className="dashboard-field dashboard-field--wide">
+        <span>姓名</span>
         <input
           name="name"
           value={name}
           onChange={(event) => setName(event.target.value)}
           aria-invalid={Boolean(state.fieldErrors?.name)}
-          className="h-10 rounded-md border border-[#8c959f] bg-white px-3 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+          className="h-10 rounded-md border border-[#97a5b7] bg-white px-3 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
         />
       </label>
       {state.fieldErrors?.name ? (

@@ -41,7 +41,7 @@ describe("GET workflow interaction review page", () => {
 
   it("serves a bound page as locked-down HTML", async () => {
     const reference = registerTemporaryReviewPage({
-      fileName: "TASK-1001-chapter-plan.html",
+      fileName: "JT100031-chapter-plan.html",
       html: "<!doctype html><title>plan</title>",
     });
     bindTemporaryReviewPages({ interactionId, tokens: [reference.token] });

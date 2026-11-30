@@ -2,9 +2,10 @@
 
 import type { WorkflowInteractionField, WorkflowInteractionView } from "@humanthread/shared";
 import type { LoopRunProjection } from "../../../lib/orchestration/loop-read-model";
-import { Ban, CheckCircle2, CircleAlert, Clock3, Pause, Play, RefreshCw, Workflow } from "lucide-react";
+import { Ban, CheckCircle2, CircleAlert, Clock3, ExternalLink, Pause, Play, RefreshCw, Workflow } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { WorkflowApprovalControls } from "../loops/workflow-approval-controls";
+import { WorkbenchButton } from "../workbench-ui";
 import { WorkflowInteractionComposer } from "../loops/workflow-interaction-composer";
 import { WorkflowInteractionThread } from "../loops/workflow-interaction-thread";
 import { TaskAutomation } from "./task-automation";
@@ -83,6 +84,18 @@ export function TaskLoopTab({ taskId, version, canDispatch, showAutomation = tru
     };
   }, [load, loopRun]);
 
+  // 运行页已经有等待横幅，任务页没有；用户看不到入口的直接原因就在这里。
+  // Run 原因优先（与等待同事务写入），节点原因与投影未加载时的 loopRun 快照兜底。
+  const tuiPageInteractionId = useMemo(() => tuiPageInteractionIdOf({
+    ...(projection === null ? {} : { projectionStatus: projection.run.status }),
+    reasons: [
+      projection?.run.statusReason,
+      ...(projection?.nodes ?? []).map((node) => node.waitingReason),
+      // 投影可能比任务快照晚一拍；两条来源都带上，入口才不会一闪而过。
+      loopRun?.statusReason,
+    ],
+  }), [loopRun?.statusReason, projection]);
+
   const mutateInteraction = useCallback(async (path: string, body: Record<string, unknown>) => {
     if (!loopRun || !interaction) return;
     const response = await fetch(`/api/loop-runs/${encodeURIComponent(loopRun.id)}/interactions/${encodeURIComponent(interaction.id)}${path}`, {
@@ -114,38 +127,72 @@ export function TaskLoopTab({ taskId, version, canDispatch, showAutomation = tru
     ? { type: action, targetNodeKey: selectedRecoveryNodeKey }
     : { type: action };
 
-  return <div className="grid gap-4 p-4" aria-label="任务 Loop 工作区">
-    {showAutomation ? <TaskAutomation
-      taskId={taskId}
-      version={version}
-      canDispatch={canDispatch}
-      agentProfiles={agentProfiles}
-      agentRun={agentRun}
-      loopRun={loopRun}
-      onVersionChange={onVersionChange}
-    /> : null}
-    {!loopRun ? <div className="border border-dashed border-[#d0d7de] px-4 py-8 text-center text-sm text-[#57606a]">尚未启动 Loop，启动后可在这里查看运行进度、开放讨论和人工介入。</div> : null}
-    {loopRun ? <>
-      <section className="border border-[#d0d7de] bg-white p-4" aria-label="Loop 运行进度">
-        <div className="flex items-center gap-2"><Workflow aria-hidden="true" className="h-4 w-4 text-[#57606a]" /><h2 className="text-sm font-semibold text-[#24292f]">Loop 运行进度</h2><RunStatusIcon status={projection?.run.status ?? loopRun.status} /></div>
-        <div className="mt-3 flex items-center justify-between gap-3 text-xs text-[#57606a]"><span>{progress.completed}/{progress.total || "-"} 节点完成</span><span className="font-semibold tabular-nums text-[#24292f]">{progress.percent}%</span></div>
-        <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#d8dee4]" role="progressbar" aria-label={`Loop 运行进度 ${progress.percent}%`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}><div className="h-full rounded-full bg-[#0969da] transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${progress.percent}%` }} /></div>
-        <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-[#57606a]"><span>运行 {loopRun.id}</span><span>迭代 {loopRun.currentIteration}</span>{loopRun.stopReason ? <span className="text-[#cf222e]">{loopRun.stopReason}</span> : null}<button type="button" onClick={() => void load()} className="ml-auto inline-flex items-center gap-1 rounded-md border border-[#d0d7de] px-2 py-1 font-semibold text-[#24292f]"><RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />刷新</button></div>
-      </section>
-      {loading && !interaction ? <div className="text-sm text-[#57606a]" role="status">正在加载 Loop 交互...</div> : null}
-      {error ? <div className="border border-[#f1aeb5] bg-[#fff5f5] px-3 py-2 text-sm text-[#cf222e]" role="alert">{error}</div> : null}
-      {interaction ? <section className="border border-[#d0d7de] bg-white" aria-label="Loop 开放讨论与人工介入"><WorkflowInteractionThread interaction={interaction} /><WorkflowInteractionComposer interaction={interaction} fields={fields} enabled={interactionCapabilities?.canReply === true} onSubmit={(message) => mutateInteraction("/messages", { commandId: createTaskCommandId(), message })} /><WorkflowApprovalControls interaction={interaction} canConfirm={globalCapabilities.canConfirm === true} canDecideApproval={globalCapabilities.canDecideApproval === true} onConfirm={(reason) => mutateInteraction("/confirm", { commandId: createTaskCommandId(), expectedVersion: interaction.version, reason })} onDecide={(decision, reason, selectedEdgeId) => mutateInteraction("/decision", { commandId: createTaskCommandId(), expectedVersion: interaction.version, decision, reason, selectedEdgeId })} onConfirmPosition={() => mutateInteraction("/speaker-confirmation", { commandId: createTaskCommandId() })} onSubmitIntervention={(action, reason, manualConflict) => mutateInteraction("/submit", { commandId: createTaskCommandId(), expectedVersion: interaction.version, action: actionForApi(action), reason, manualConflict })} onDelegateConflictSpeaker={(speakerUserId) => mutateInteraction("/conflict-speaker", { commandId: createTaskCommandId(), expectedVersion: interaction.version, speakerUserId })} /></section> : <div className="border border-dashed border-[#d0d7de] px-4 py-8 text-center text-sm text-[#57606a]">当前没有开放讨论或人工介入。</div>}
-    </> : null}
+  return <div className="dashboard-detail-grid dashboard-detail-stack dashboard-task-loop-workspace" aria-label="任务 Loop 工作区">
+    <section className="dashboard-detail-section dashboard-loop-binding-section">
+      <header><strong>绑定 Loop</strong><small>{loopRun ? runStatusLabel(projection?.run.status ?? loopRun.status) : "未启动"}</small></header>
+      <div className="dashboard-detail-loop">
+        {loopRun ? <div className="dashboard-loop-progress-head"><div><span>{progress.completed}/{progress.total || "-"} 节点完成</span><strong>{progress.percent}%</strong></div><div className="dashboard-progress" role="progressbar" aria-label={`Loop 运行进度 ${progress.percent}%`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}><i style={{ width: `${progress.percent}%` }} /></div><div className="dashboard-detail-meta"><span>运行 {loopRun.id}</span><span>迭代 {loopRun.currentIteration}</span>{loopRun.stopReason ? <span>{loopRun.stopReason}</span> : null}<button type="button" onClick={() => void load()}><RefreshCw aria-hidden="true" />刷新</button></div></div> : <p className="dashboard-footnote">尚未启动 Loop，启动后可在这里查看运行进度、开放讨论和人工介入。</p>}
+        {showAutomation ? <div className="dashboard-loop-automation-block"><TaskAutomation
+          taskId={taskId}
+          version={version}
+          canDispatch={canDispatch}
+          agentProfiles={agentProfiles}
+          agentRun={agentRun}
+          loopRun={loopRun}
+          onVersionChange={onVersionChange}
+        /></div> : null}
+      </div>
+    </section>
+    {loopRun && tuiPageInteractionId ? <section className="dashboard-detail-section" aria-label="页面交互等待">
+      <header><strong>等待项目成员提交页面</strong><small>执行 Worker 保持占用</small></header>
+      <div className="dashboard-detail-message"><span><Clock3 aria-hidden="true" />页面提交后自动继续，本次等待不会超时。</span><WorkbenchButton
+        className="ml-auto shrink-0"
+        href={`/loop-interactions/${encodeURIComponent(tuiPageInteractionId)}`}
+        size="small"
+        target="_blank"
+        rel="noreferrer"
+        variant="primary"
+      ><ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />打开页面</WorkbenchButton></div>
+    </section> : null}
+    {loopRun && projection?.nodes.length ? <section className="dashboard-detail-section">
+      <header><strong>运行记录</strong><small>{projection.nodes.length} 个节点</small></header>
+      <div className="dashboard-loop-run-records">
+        {projection.nodes.map((node) => { const startedAt = node.attempts.at(-1)?.startedAt ?? null; return <div key={node.nodeKey}><span><Workflow aria-hidden="true" /><strong>{node.label || node.nodeKey}</strong></span><span>{runStatusLabel(node.status)}</span><small>{startedAt ? new Date(startedAt).toLocaleString("zh-CN") : "未开始"}</small></div>; })}
+      </div>
+    </section> : null}
+    {loopRun ? <section className="dashboard-detail-section" aria-label="Loop 开放讨论与人工介入">
+      <header><strong>开放讨论与人工介入</strong><small>{interaction ? "待处理" : "无待处理项"}</small></header>
+      {loading && !interaction ? <div className="dashboard-footnote" role="status">正在加载 Loop 交互...</div> : null}
+      {error ? <div className="dashboard-detail-message" role="alert">{error}</div> : null}
+      {interaction ? <><WorkflowInteractionThread interaction={interaction} /><WorkflowInteractionComposer key={interaction.id} interaction={interaction} fields={fields} enabled={interactionCapabilities?.canReply === true} onSubmit={(message) => mutateInteraction("/messages", { commandId: createTaskCommandId(), message })} /><WorkflowApprovalControls interaction={interaction} canConfirm={globalCapabilities.canConfirm === true} canDecideApproval={globalCapabilities.canDecideApproval === true} onConfirm={(reason) => mutateInteraction("/confirm", { commandId: createTaskCommandId(), expectedVersion: interaction.version, reason })} onDecide={(decision, reason, selectedEdgeId) => mutateInteraction("/decision", { commandId: createTaskCommandId(), expectedVersion: interaction.version, decision, reason, selectedEdgeId })} onConfirmPosition={() => mutateInteraction("/speaker-confirmation", { commandId: createTaskCommandId() })} onSubmitIntervention={(action, reason, manualConflict) => mutateInteraction("/submit", { commandId: createTaskCommandId(), expectedVersion: interaction.version, action: actionForApi(action), reason, manualConflict })} onDelegateConflictSpeaker={(speakerUserId) => mutateInteraction("/conflict-speaker", { commandId: createTaskCommandId(), expectedVersion: interaction.version, speakerUserId })} /></> : <p className="dashboard-footnote">当前没有开放讨论或人工介入。</p>}
+    </section> : null}
   </div>;
 }
 
 function RunStatusIcon({ status }: { status: string }) {
   const Icon = status === "running" ? Play : status === "paused" ? Pause : status === "cancelled" ? Ban : status === "failed" || status === "exhausted" ? CircleAlert : status === "completed" ? CheckCircle2 : Clock3;
-  return <Icon aria-label={`Loop 状态：${runStatusLabel(status)}`} className="ml-auto h-4 w-4 text-[#57606a]" />;
+  return <Icon aria-label={`Loop 状态：${runStatusLabel(status)}`} className="ml-auto h-4 w-4 text-[#5d6b83]" />;
 }
 
 function runStatusLabel(status: string) {
   return ({ pending: "待启动", running: "进行中", waiting: "等待中", paused: "已暂停", cancelled: "已中止", failed: "失败", exhausted: "失败", completed: "已完成" } as Record<string, string>)[status] ?? status;
+}
+
+/**
+ * Resolves the page interaction that currently blocks this Run. Mirrors the run
+ * viewer so the task page and the run page agree on the same identity.
+ */
+function tuiPageInteractionIdOf(input: {
+  /** Projection status gates the entry; the task snapshot may still be stale. */
+  projectionStatus?: string;
+  reasons: Array<string | null | undefined>;
+}): string | null {
+  if (input.projectionStatus !== undefined && input.projectionStatus !== "waiting") return null;
+  for (const candidate of input.reasons) {
+    const match = /^tui_page_interaction:([a-f0-9]{32})$/u.exec(candidate?.trim() ?? "");
+    if (match?.[1]) return match[1];
+  }
+  return null;
 }
 
 function interactionFields(interaction: WorkflowInteractionView | null): WorkflowInteractionField[] {

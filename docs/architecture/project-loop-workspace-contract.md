@@ -55,6 +55,16 @@ PATCH /api/projects/{projectId}
 
 任务列表、看板和日历的任务链接统一进入 `/tasks/{taskId}` 独立页面。页面右侧是唯一启动区，正文 Loop Tab 只承载运行监控和人工介入。
 
+## Worker Provider 选择
+
+项目 Loop 的每个 Agent 阶段可保存可选 `provider`，取值为 `codex`、`deepseek` 或 `claude`。旧阶段配置缺少该字段时解析为 `codex`，保持存量绑定行为不变。
+
+- 阶段 provider 必须与所引用的 Worker 模型站点 provider 一致；不一致时保存失败。
+- binding 的 `allowedProviders`、Agent Profile provider、站点 provider 与 Worker runtime capability 必须同时允许该选择。
+- 用户显式选择的在线会话 provider 优先于项目阶段默认值；选择不得被静默替换为 Codex。
+- 运行中的 provider session 恢复必须使用原 provider 和原 session id；无法恢复时按既有确定性失败规则结束。
+- 三个 provider 使用相同的 Loop 事件、checklist MCP、结构化结果、取消和失败分类；某个 provider 未就绪时从可执行选择中禁用并失败关闭。
+
 ## 验收证据
 
 - 项目 Loop 组件测试：`pnpm --filter @humanthread/web exec vitest run src/app/components/loops/project-loop-bindings.test.tsx`，1 个测试文件、26 个测试通过；覆盖旧版重复区不再出现、两个默认单选均位于项目 Loop 列表、任务 Loop 列表无默认单选及 `subloop_call` 映射。

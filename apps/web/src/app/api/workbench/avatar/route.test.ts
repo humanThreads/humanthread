@@ -56,7 +56,7 @@ describe("POST /api/workbench/avatar", () => {
 
   it("stores the uploaded avatar and redirects back to account settings", async () => {
     vi.mocked(resolveWorkbenchSession).mockResolvedValue({
-      loginEmail: "alice@example.com",
+      loginEmail: "caoty@luckydcms.com",
       selectedUserId: null,
       webSessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       context: {
@@ -109,7 +109,7 @@ describe("POST /api/workbench/avatar", () => {
 
   it("redirects back with a stable error code when the upload is rejected", async () => {
     vi.mocked(resolveWorkbenchSession).mockResolvedValue({
-      loginEmail: "alice@example.com",
+      loginEmail: "caoty@luckydcms.com",
       selectedUserId: null,
       webSessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       context: {
@@ -145,7 +145,7 @@ describe("POST /api/workbench/avatar", () => {
 
   it("prefers forwarded host headers when building redirects behind ingress", async () => {
     vi.mocked(resolveWorkbenchSession).mockResolvedValue({
-      loginEmail: "alice@example.com",
+      loginEmail: "caoty@luckydcms.com",
       selectedUserId: null,
       webSessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       context: {

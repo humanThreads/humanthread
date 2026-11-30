@@ -40,12 +40,12 @@ export function DevelopmentTemplateLoopPreviews({ template, loopVersions }: {
     return version && graph.success ? [{ role, version, flow: projectLoopGraphToFlow(graph.data) }] : [];
   });
 
-  if (previews.length !== 2) return <p className="text-xs leading-5 text-[#57606a]">所选模板的已发布项目级 Loop 流程暂不可用。</p>;
-  return <section className="grid gap-3 border border-[#d0d7de] p-3" aria-label="已选 Loop 流程预览">
-    <h3 className="text-xs font-semibold text-[#24292f]">已选版本流程预览</h3>
-    <div className="grid gap-3 lg:grid-cols-2">{previews.map(({ role, version, flow }) => <article key={version.id} className="min-w-0 border border-[#d0d7de] p-3">
-      <h4 className="text-xs font-semibold text-[#24292f]">{role} · {version.definition?.name ?? "Loop"} · v{version.versionNumber} <code className="font-mono font-normal text-[#57606a]">{version.id}</code></h4>
-      <ol className="mt-3 grid gap-2">{flow.map((step, index) => <li key={step.key} className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2 text-sm"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#f6f8fa] text-xs font-semibold text-[#57606a]">{index + 1}</span><div className="min-w-0"><div className="font-medium text-[#24292f]">{step.label}</div>{step.detail ? <p className="mt-0.5 break-words text-xs leading-5 text-[#57606a]">{step.detail}</p> : null}{step.outcomes.length > 0 ? <p className="mt-1 text-xs text-[#57606a]">分支：{step.outcomes.join(" / ")}</p> : null}</div></li>)}</ol>
+  if (previews.length !== 2) return <p className="text-xs leading-5 text-[#5d6b83]">所选模板的已发布项目级 Loop 流程暂不可用。</p>;
+  return <section className="grid gap-3 border border-[#ccd5e1] p-3" aria-label="已选 Loop 流程预览">
+    <h3 className="text-xs font-semibold text-[#17233a]">已选版本流程预览</h3>
+    <div className="grid gap-3 lg:grid-cols-2">{previews.map(({ role, version, flow }) => <article key={version.id} className="min-w-0 border border-[#ccd5e1] p-3">
+      <h4 className="text-xs font-semibold text-[#17233a]">{role} · {version.definition?.name ?? "Loop"} · v{version.versionNumber} <code className="font-mono font-normal text-[#5d6b83]">{version.id}</code></h4>
+      <ol className="mt-3 grid gap-2">{flow.map((step, index) => <li key={step.key} className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2 text-sm"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#f2f5fa] text-xs font-semibold text-[#5d6b83]">{index + 1}</span><div className="min-w-0"><div className="font-medium text-[#17233a]">{step.label}</div>{step.detail ? <p className="mt-0.5 break-words text-xs leading-5 text-[#5d6b83]">{step.detail}</p> : null}{step.outcomes.length > 0 ? <p className="mt-1 text-xs text-[#5d6b83]">分支：{step.outcomes.join(" / ")}</p> : null}</div></li>)}</ol>
     </article>)}</div>
   </section>;
 }

@@ -5,11 +5,11 @@ vi.mock("../../../lib/workbench/workbench-route-auth", () => ({
   requireWorkbenchSession: vi.fn().mockResolvedValue({
     session: {
       context: { userId: "user_owner", teamId: "team_1" },
-      loginEmail: "alice@example.com",
+      loginEmail: "caoty@example.com",
       webSessionId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       account: {
-        name: "Alice",
-        email: "alice@example.com",
+        name: "Caoty",
+        email: "caoty@example.com",
         status: "active",
         avatarUrl: null,
         avatarUpdatedAt: null,
@@ -36,8 +36,8 @@ vi.mock("../../../lib/workbench/workbench-settings-context", () => ({
   getWorkbenchSettingsContext: vi.fn().mockResolvedValue({
     user: {
       id: "user_owner",
-      name: "Alice",
-      email: "alice@example.com",
+      name: "Caoty",
+      email: "caoty@example.com",
       avatarUrl: null,
       status: "active",
     },
@@ -58,7 +58,7 @@ describe("security settings page", () => {
   it("renders password editing as a dedicated personal route", async () => {
     const markup = renderToStaticMarkup(await SecuritySettingsPage());
 
-    expect(markup).toContain("安全设置");
+    expect(markup).toContain("修改密码");
     expect(markup).toContain("当前密码");
     expect(markup).toContain("新密码");
     expect(markup).toContain("确认新密码");

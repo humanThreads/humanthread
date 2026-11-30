@@ -10,8 +10,8 @@ import type { WorkbenchSettingsContext } from "../../lib/workbench/workbench-set
 const context: WorkbenchSettingsContext = {
   user: {
     id: "user_1",
-    name: "Alice",
-    email: "alice@example.com",
+    name: "Caoty",
+    email: "caoty@example.com",
     avatarUrl: null,
     status: "active",
   },
@@ -39,16 +39,17 @@ describe("settings layout", () => {
     expect(navigation[0]?.items.map((item) => item.href)).toEqual([
       "/settings/account",
       "/settings/security",
-      "/settings/devices",
       "/settings/mcp",
-      "/settings/workers",
     ]);
     expect(navigation[1]?.items.map((item) => item.href)).toEqual([
       "/settings/companies",
+      "/gateways",
     ]);
     expect(navigation[2]?.items.map((item) => item.href)).toEqual([
       "/settings/admin",
     ]);
+    expect(navigation.flatMap((group) => group.items).map((item) => item.href))
+      .not.toContain("/settings/workers");
   });
 
   it("does not disclose platform settings to a non-site-admin", () => {
@@ -73,5 +74,28 @@ describe("settings layout", () => {
     expect(markup).toContain("安全设置正文");
     expect(markup).toContain('aria-current="page"');
     expect(markup).not.toContain("/settings/admin");
+  });
+});
+
+describe("执行网关设置直达", () => {
+  it("公司分组里直接给出执行网关入口，不再要求先进公司页", () => {
+    const navigation = getSettingsNavigation(context);
+    const companyItems = navigation.find((group) => group.label === "公司")?.items ?? [];
+
+    expect(companyItems.map((item) => item.key)).toContain("gateways");
+    expect(companyItems.find((item) => item.key === "gateways")?.href).toBe("/gateways");
+    expect(companyItems.find((item) => item.key === "gateways")?.label).toBe("执行网关");
+  });
+
+  it("没有任何可管理公司时不渲染执行网关入口，避免点进空页", () => {
+    const navigation = getSettingsNavigation({
+      ...context,
+      companies: [{ id: "company_2", name: "Delivery Lab", logoUrl: null, role: "member", canManage: false }],
+    });
+    const companyItems = navigation.find((group) => group.label === "公司")?.items ?? [];
+
+    expect(companyItems.map((item) => item.key)).not.toContain("gateways");
+    // 公司管理入口仍在：成员关系依然可查看。
+    expect(companyItems.map((item) => item.key)).toContain("companies");
   });
 });

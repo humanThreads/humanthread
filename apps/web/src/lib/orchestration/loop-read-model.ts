@@ -3,11 +3,19 @@ import { loopAuthoringGraphSchema, type LoopAuthoringGraph } from "@humanthread/
 import { projectApprovalDecisionItem, type ApprovalDecisionItem, type ApprovalDecisionRecord } from "./approval-read-model";
 import { buildActiveApprovalWhere } from "./approval-visibility";
 import {
+  buildLoopConfigurationWaitDto,
+  buildProjectResourcePolicySummary,
+  buildWorkerPoolResourceSummary,
+  projectResourcePolicyDigest,
   loopChecklistCreatedPayloadSchema,
   loopChecklistUpdatedPayloadSchema,
+  loopConfigurationWaitingReasonSchema,
   loopExecutionPhaseStatusSchema,
   validateLoopChecklistTransition,
   type LoopChecklistItem,
+  type LoopConfigurationWaitDto,
+  type ProjectResourcePolicySummary,
+  type WorkerPoolResourceSummary,
 } from "@humanthread/shared";
 
 type JsonRecord = Record<string, unknown>;
@@ -19,12 +27,14 @@ interface RawNodeRun {
   status: string;
   selectedExecutionTarget?: string | null;
   waitingReason: string | null;
+  readinessEvidence?: unknown;
   attemptCount: number;
   attempts: Array<{
     id: string;
     attempt: number;
     status: string;
     executorType: string;
+    checkpoint?: unknown;
     startedAt: Date | null;
     finishedAt: Date | null;
     result: unknown;
@@ -53,6 +63,7 @@ interface RawLoopRun {
   stopReason: string | null;
   projectionVersion: number;
   usageAggregate: unknown;
+  bindingSnapshot?: unknown;
   executionSnapshot?: unknown;
   loopVersion: { versionNumber: number; graph: unknown } | null;
   nodeRuns: RawNodeRun[];
@@ -102,6 +113,7 @@ const DEFAULTS: LoopReadDependencies = {
       stopReason: true,
       projectionVersion: true,
       usageAggregate: true,
+      bindingSnapshot: true,
       executionSnapshot: true,
       parentLoopRun: { select: { id: true, projectId: true, status: true } },
       childLoopRuns: {
@@ -114,7 +126,7 @@ const DEFAULTS: LoopReadDependencies = {
           loopVersion: { select: { graph: true } },
           nodeRuns: {
             orderBy: [{ activationNo: "asc" }, { id: "asc" }],
-            select: { id: true, nodeKey: true, activationNo: true, status: true, selectedExecutionTarget: true, waitingReason: true, attemptCount: true, attempts: { select: { id: true, attempt: true, status: true, executorType: true, startedAt: true, finishedAt: true, result: true, error: true, executionPhase: true, executionPhaseStatus: true, executionPhaseStartedAt: true, executionPhaseFinishedAt: true, executionPhaseCode: true, executionPhaseSummary: true, executionPhaseUpdatedAt: true, agentRun: { select: { linuxWorkerPoolSession: { select: { instanceId: true, workerPool: { select: { displayName: true } } } } } } } } },
+            select: { id: true, nodeKey: true, activationNo: true, status: true, selectedExecutionTarget: true, waitingReason: true, readinessEvidence: true, attemptCount: true, attempts: { select: { id: true, attempt: true, status: true, executorType: true, checkpoint: true, startedAt: true, finishedAt: true, result: true, error: true, executionPhase: true, executionPhaseStatus: true, executionPhaseStartedAt: true, executionPhaseFinishedAt: true, executionPhaseCode: true, executionPhaseSummary: true, executionPhaseUpdatedAt: true, agentRun: { select: { linuxWorkerPoolSession: { select: { instanceId: true, workerPool: { select: { displayName: true } } } } } } } } },
           },
         },
       },
@@ -128,6 +140,7 @@ const DEFAULTS: LoopReadDependencies = {
           status: true,
           selectedExecutionTarget: true,
           waitingReason: true,
+          readinessEvidence: true,
           attemptCount: true,
           attempts: {
             orderBy: { attempt: "asc" },
@@ -136,6 +149,7 @@ const DEFAULTS: LoopReadDependencies = {
               attempt: true,
               status: true,
               executorType: true,
+              checkpoint: true,
               startedAt: true,
               finishedAt: true,
               result: true,
@@ -242,7 +256,12 @@ export interface LoopRunProjection {
     repeatCount: number;
     transitionCount: number;
     stopReason: string | null;
-    executionTarget?: { type: "local_agent" | "linux_worker_pool"; displayName: string };
+    executionTarget?: { type: "execution_gateway" | "local_agent" | "linux_worker_pool"; displayName: string };
+    resourceAuthorization?: {
+      resourcePolicyVersion: `sha256:${string}` | null;
+      resourcePolicy: ProjectResourcePolicySummary | null;
+      workerPool: WorkerPoolResourceSummary | null;
+    };
   };
   parentRun?: { id: string; status: string } | null;
   childRuns?: Array<{
@@ -257,10 +276,13 @@ export interface LoopRunProjection {
     nodeId?: string;
     label: string;
     type: LoopAuthoringGraph["nodes"][number]["type"];
+    executionTarget?: string;
     status: string;
     currentNodeRunId: string | null;
     attemptNo: number;
     waitingReason: string | null;
+    configurationWait?: LoopConfigurationWaitDto;
+    wakeAt?: string;
     checklist?: LoopChecklistItem[];
     attempts: Array<{
       attemptId: string;
@@ -335,6 +357,10 @@ export async function readLoopRunProjection(
   const lastTraversalAt = findLastTraversalTimes(events);
   const nodesByRunId = new Map(loaded.run.nodeRuns.map((nodeRun) => [nodeRun.id, nodeRun.nodeKey]));
   const runExecutionTarget = projectLoopExecutionTarget(loaded.run.executionSnapshot);
+  const resourceAuthorization = projectRunResourceAuthorization(
+    loaded.run.executionSnapshot,
+    loaded.run.bindingSnapshot,
+  );
   const now = new Date();
 
   return {
@@ -353,6 +379,7 @@ export async function readLoopRunProjection(
       transitionCount: loaded.run.transitionCount,
       stopReason: loaded.run.stopReason,
       ...(runExecutionTarget ? { executionTarget: runExecutionTarget } : {}),
+      ...(resourceAuthorization ? { resourceAuthorization } : {}),
     },
     ...(loaded.run.parentLoopRun === undefined ? {} : {
       parentRun: loaded.run.parentLoopRun
@@ -390,15 +417,29 @@ export async function readLoopRunProjection(
       const checklist = current
         ? projectRuntimeChecklist(events, { loopRunId: loaded.run.id, nodeRunId: current.id, attemptNo: currentAttemptNo })
         : undefined;
+      const pluginWaitWakeAt = current?.waitingReason === "plugin_wait"
+        ? pluginWaitWakeAtOf(current)
+        : null;
+      const configurationWait = current?.status === "waiting_configuration" && current.waitingReason
+        ? projectConfigurationWait({
+            waitingReason: current.waitingReason,
+            readinessEvidence: current.readinessEvidence,
+            projectId: loaded.run.projectId!,
+            resourceAuthorization,
+          })
+        : null;
       return {
         nodeKey: node.key,
         ...(node.nodeId ? { nodeId: node.nodeId } : {}),
         label: node.label,
         type: node.type,
+        ...("executionTarget" in node ? { executionTarget: node.executionTarget } : {}),
         status: current?.status ?? "pending",
         currentNodeRunId: current?.id ?? null,
         attemptNo: currentAttemptNo,
         waitingReason: current?.waitingReason ?? null,
+        ...(configurationWait ? { configurationWait } : {}),
+        ...(pluginWaitWakeAt ? { wakeAt: pluginWaitWakeAt } : {}),
         ...(checklist && checklist.length > 0 ? { checklist } : {}),
         attempts: (current?.attempts ?? []).map((attempt) => {
           const executionTarget = effectiveExecutionTarget(current?.selectedExecutionTarget, runExecutionTarget);
@@ -460,9 +501,12 @@ function projectAttemptExecutionPhase(
 
 function projectLoopExecutionTarget(
   value: unknown,
-): { type: "local_agent" | "linux_worker_pool"; displayName: string } | undefined {
+): { type: "execution_gateway" | "local_agent" | "linux_worker_pool"; displayName: string } | undefined {
   if (!isRecord(value) || !isRecord(value.target)) return undefined;
   const target = value.target;
+  if (target.type === "execution_gateway") {
+    return { type: "execution_gateway", displayName: "托管执行网关" };
+  }
   if (target.type === "local_agent" && typeof target.profileDisplayName === "string") {
     return { type: "local_agent", displayName: target.profileDisplayName };
   }
@@ -472,12 +516,101 @@ function projectLoopExecutionTarget(
   return undefined;
 }
 
+function projectRunResourceAuthorization(
+  executionSnapshot: unknown,
+  bindingSnapshot: unknown,
+): NonNullable<LoopRunProjection["run"]["resourceAuthorization"]> | null {
+  const execution = isRecord(executionSnapshot) ? executionSnapshot : null;
+  const binding = isRecord(bindingSnapshot) ? bindingSnapshot : null;
+  const pool = execution && isRecord(execution.target) ? execution.target.pool : undefined;
+  const workerExecution = execution && isRecord(execution.workerExecution) ? execution.workerExecution : null;
+  const bindingWorkerExecution = binding && isRecord(binding.workerExecution) ? binding.workerExecution : null;
+  const policy = projectResourcePolicySummaryOrNull(workerExecution?.resourcePolicy ?? bindingWorkerExecution?.resourcePolicy);
+  const workerPool = projectWorkerPoolSummaryOrNull(pool);
+  if (!policy && !workerPool) return null;
+  const version = workerExecution?.resourcePolicyVersion
+    ?? bindingWorkerExecution?.resourcePolicyVersion
+    ?? (policy ? projectResourcePolicyDigest(bindingWorkerExecution?.resourcePolicy ?? workerExecution?.resourcePolicy) : null);
+  return {
+    resourcePolicyVersion: typeof version === "string"
+      && /^sha256:[a-f0-9]{64}$/u.test(version)
+      ? version as `sha256:${string}`
+      : null,
+    resourcePolicy: policy,
+    workerPool,
+  };
+}
+
+function projectConfigurationWait(input: {
+  waitingReason: string;
+  readinessEvidence: unknown;
+  projectId: string;
+  resourceAuthorization: NonNullable<LoopRunProjection["run"]["resourceAuthorization"]> | null;
+}): LoopConfigurationWaitDto | null {
+  const reason = loopConfigurationWaitingReasonSchema.safeParse(input.waitingReason);
+  if (!reason.success) return null;
+  const evidenceConfigurationVersion = isRecord(input.readinessEvidence)
+    && typeof input.readinessEvidence.configurationVersion === "string"
+    ? input.readinessEvidence.configurationVersion
+    : null;
+  const resourcePolicyVersion = input.resourceAuthorization?.resourcePolicyVersion;
+  const configurationVersion = evidenceConfigurationVersion ?? resourcePolicyVersion;
+  if (!configurationVersion) return null;
+  const staleConfiguration = resourcePolicyVersion !== null
+    && resourcePolicyVersion !== undefined
+    && evidenceConfigurationVersion !== null
+    && evidenceConfigurationVersion !== resourcePolicyVersion;
+  return buildLoopConfigurationWaitDto({
+    waitingReason: staleConfiguration ? "resource_policy_invalid" : reason.data,
+    configurationVersion,
+    projectId: input.projectId,
+    readinessEvidence: input.readinessEvidence,
+  });
+}
+
+function projectResourcePolicySummaryOrNull(value: unknown): ProjectResourcePolicySummary | null {
+  if (!isRecord(value)) return null;
+  try {
+    return buildProjectResourcePolicySummary(isRecord(value.resourcePolicy) ? value.resourcePolicy : value);
+  } catch {
+    return null;
+  }
+}
+
+function projectWorkerPoolSummaryOrNull(value: unknown): WorkerPoolResourceSummary | null {
+  if (!isRecord(value)) return null;
+  try {
+    return buildWorkerPoolResourceSummary(value);
+  } catch {
+    return null;
+  }
+}
+
 function effectiveExecutionTarget(
   selectedExecutionTarget: string | null | undefined,
-  runExecutionTarget: { type: "local_agent" | "linux_worker_pool"; displayName: string } | undefined,
+  runExecutionTarget: { type: "execution_gateway" | "local_agent" | "linux_worker_pool"; displayName: string } | undefined,
 ): string | undefined {
   if (selectedExecutionTarget === "local" && runExecutionTarget) return runExecutionTarget.type;
   return selectedExecutionTarget ?? runExecutionTarget?.type;
+}
+
+function pluginWaitWakeAtOf(nodeRun: RawNodeRun): string | null {
+  const attempt = [...nodeRun.attempts]
+    .sort((left, right) => right.attempt - left.attempt)
+    .find((candidate) => {
+      const checkpoint = candidate.checkpoint;
+      return checkpoint !== null
+        && typeof checkpoint === "object"
+        && !Array.isArray(checkpoint)
+        && (checkpoint as JsonRecord).waitingReason === "plugin_wait";
+    });
+  if (!attempt || attempt.checkpoint === null || typeof attempt.checkpoint !== "object" || Array.isArray(attempt.checkpoint)) {
+    return null;
+  }
+  const wakeAt = (attempt.checkpoint as JsonRecord).wakeAt;
+  if (typeof wakeAt !== "string") return null;
+  const parsed = new Date(wakeAt);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
 }
 
 export async function readLoopEventsAfterCursor(
@@ -712,6 +845,12 @@ function summarizeEvent(
   if (eventType === "worker.stage.failed") {
     const code = readString(workerPayload.code);
     return code ? `${label} 执行失败：${code}` : `${label} 执行失败`;
+  }
+  if (eventType === "worker.turn.retrying") {
+    const httpStatus = typeof workerPayload.httpStatus === "number" ? workerPayload.httpStatus : null;
+    const reason = readString(workerPayload.code) ?? readString(workerPayload.type);
+    const detail = reason ?? (httpStatus === null ? null : `HTTP ${httpStatus}`);
+    return detail ? `${label} 上游临时故障，自动继续：${detail}` : `${label} 上游临时故障，自动继续`;
   }
   if (eventType === "worker.cleanup.started") return `${label} 正在清理执行环境`;
   if (eventType === "worker.cleanup.completed") return `${label} 已完成执行环境清理`;

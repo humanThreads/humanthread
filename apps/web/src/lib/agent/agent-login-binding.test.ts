@@ -6,13 +6,13 @@ describe("loginAndRegisterAgentDevice", () => {
     const loadUserForLogin = vi.fn().mockResolvedValue({
       id: "user_owner",
       teamId: "team_1",
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
       status: "active",
       passwordHash: "pbkdf2$hash",
     });
     const registerAgentDevice = vi.fn().mockResolvedValue({
       userId: "user_owner",
-      deviceId: "device-agent-macbook",
+      deviceId: "device-caoty-macbook",
       status: "authorized",
       deviceToken: "device_token_123",
     });
@@ -20,10 +20,10 @@ describe("loginAndRegisterAgentDevice", () => {
 
     const result = await loginAndRegisterAgentDevice(
       {
-        email: "  alice@example.com ",
+        email: "  CAOTY@LuckyDCMS.com ",
         password: "correct-password",
-        deviceId: "device-agent-macbook",
-        deviceName: "agent-macbook",
+        deviceId: "device-caoty-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
         currentDeviceToken: "device_token_old",
       },
@@ -35,7 +35,7 @@ describe("loginAndRegisterAgentDevice", () => {
     );
 
     expect(loadUserForLogin).toHaveBeenCalledWith({
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
     });
     expect(verifyPassword).toHaveBeenCalledWith({
       password: "correct-password",
@@ -43,8 +43,8 @@ describe("loginAndRegisterAgentDevice", () => {
     });
     expect(registerAgentDevice).toHaveBeenCalledWith({
       userId: "user_owner",
-      deviceId: "device-agent-macbook",
-      deviceName: "agent-macbook",
+      deviceId: "device-caoty-macbook",
+      deviceName: "caoty-macbook",
       platform: "macos",
       currentDeviceToken: "device_token_old",
       allowAuthorizedDeviceTokenRotation: true,
@@ -53,7 +53,7 @@ describe("loginAndRegisterAgentDevice", () => {
     expect(result).toEqual({
       teamId: "team_1",
       userId: "user_owner",
-      deviceId: "device-agent-macbook",
+      deviceId: "device-caoty-macbook",
       status: "authorized",
       deviceToken: "device_token_123",
     });
@@ -68,7 +68,7 @@ describe("loginAndRegisterAgentDevice", () => {
     });
     const registerAgentDevice = vi.fn().mockResolvedValue({
       userId: "user_owner",
-      deviceId: "device-agent-macbook",
+      deviceId: "device-caoty-macbook",
       status: "authorized",
       deviceToken: "device_token_123",
     });
@@ -76,8 +76,8 @@ describe("loginAndRegisterAgentDevice", () => {
     const result = await loginAndRegisterAgentDevice(
       {
         userId: " user_owner ",
-        deviceId: "device-agent-macbook",
-        deviceName: "agent-macbook",
+        deviceId: "device-caoty-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
       },
       {
@@ -91,8 +91,8 @@ describe("loginAndRegisterAgentDevice", () => {
     });
     expect(registerAgentDevice).toHaveBeenCalledWith({
       userId: "user_owner",
-      deviceId: "device-agent-macbook",
-      deviceName: "agent-macbook",
+      deviceId: "device-caoty-macbook",
+      deviceName: "caoty-macbook",
       platform: "macos",
       allowAuthorizedDeviceTokenRotation: false,
     });
@@ -104,12 +104,12 @@ describe("loginAndRegisterAgentDevice", () => {
     const loadUserForLogin = vi.fn().mockResolvedValue({
       id: "user_owner",
       teamId: "team_1",
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
       status: "active",
     });
     const registerAgentDevice = vi.fn().mockResolvedValue({
       userId: "user_owner",
-      deviceId: "device-agent-macbook",
+      deviceId: "device-caoty-macbook",
       status: "authorized",
       deviceToken: "device_token_123",
     });
@@ -117,8 +117,8 @@ describe("loginAndRegisterAgentDevice", () => {
     const result = await loginAndRegisterAgentDevice(
       {
         bindingCode: "signed-binding-code",
-        deviceId: "device-agent-macbook",
-        deviceName: "agent-macbook",
+        deviceId: "device-caoty-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
       },
       {
@@ -136,8 +136,8 @@ describe("loginAndRegisterAgentDevice", () => {
     });
     expect(registerAgentDevice).toHaveBeenCalledWith({
       userId: "user_owner",
-      deviceId: "device-agent-macbook",
-      deviceName: "agent-macbook",
+      deviceId: "device-caoty-macbook",
+      deviceName: "caoty-macbook",
       platform: "macos",
       allowAuthorizedDeviceTokenRotation: true,
       authorizeDevice: true,
@@ -151,8 +151,8 @@ describe("loginAndRegisterAgentDevice", () => {
         {
           userId: "user_owner",
           bindingCode: "signed-binding-code",
-          deviceId: "device-agent-macbook",
-          deviceName: "agent-macbook",
+          deviceId: "device-caoty-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
         },
         {
@@ -171,8 +171,8 @@ describe("loginAndRegisterAgentDevice", () => {
     await expect(
       loginAndRegisterAgentDevice(
         {
-          deviceId: "device-agent-macbook",
-          deviceName: "agent-macbook",
+          deviceId: "device-caoty-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
         },
         {
@@ -187,17 +187,17 @@ describe("loginAndRegisterAgentDevice", () => {
     await expect(
       loginAndRegisterAgentDevice(
         {
-          email: "alice@example.com",
+          email: "caoty@luckydcms.com",
           password: "correct-password",
-          deviceId: "device-agent-macbook",
-          deviceName: "agent-macbook",
+          deviceId: "device-caoty-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
         },
         {
           loadUserForLogin: vi.fn().mockResolvedValue({
             id: "user_owner",
             teamId: "team_1",
-            email: "alice@example.com",
+            email: "caoty@luckydcms.com",
             status: "disabled",
             passwordHash: "pbkdf2$hash",
           }),
@@ -213,17 +213,17 @@ describe("loginAndRegisterAgentDevice", () => {
     await expect(
       loginAndRegisterAgentDevice(
         {
-          email: "alice@example.com",
+          email: "caoty@luckydcms.com",
           password: "wrong-password",
-          deviceId: "device-agent-macbook",
-          deviceName: "agent-macbook",
+          deviceId: "device-caoty-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
         },
         {
           loadUserForLogin: vi.fn().mockResolvedValue({
             id: "user_owner",
             teamId: "team_1",
-            email: "alice@example.com",
+            email: "caoty@luckydcms.com",
             status: "active",
             passwordHash: "pbkdf2$hash",
           }),

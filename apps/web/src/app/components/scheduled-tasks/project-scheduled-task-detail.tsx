@@ -127,14 +127,14 @@ export function ProjectScheduledTaskDetail({
         </Link>
       ) : null}
 
-      <header className="min-w-0 rounded-lg border border-[#d0d7de] bg-white">
-        <div className="flex min-w-0 flex-col gap-4 border-b border-[#d8dee4] px-4 py-4 sm:px-5 lg:flex-row lg:items-start lg:justify-between">
+      <header className="min-w-0 rounded-lg border border-[#ccd5e1] bg-white">
+        <div className="flex min-w-0 flex-col gap-4 border-b border-[#dde4ee] px-4 py-4 sm:px-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h1 className="break-words text-xl font-semibold text-[#24292f]">{historyTaskName(resolvedModel)}</h1>
+              <h1 className="break-words text-xl font-semibold text-[#17233a]">{historyTaskName(resolvedModel)}</h1>
               {selectedRun ? <RunStatusPill status={selectedRun.status} /> : null}
             </div>
-            <p className="mt-1 break-words text-sm leading-6 text-[#57606a]">{historyTaskDescription(resolvedModel)}</p>
+            <p className="mt-1 break-words text-sm leading-6 text-[#5d6b83]">{historyTaskDescription(resolvedModel)}</p>
           </div>
           {selectedRun?.loopRunReference ? (
             <WorkbenchButton href={`/loop-runs/${encodeURIComponent(selectedRun.loopRunReference.id)}`} size="small" variant="primary" className="w-fit shrink-0">
@@ -144,14 +144,14 @@ export function ProjectScheduledTaskDetail({
         </div>
 
         <div className="grid min-w-0 gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,220px)] sm:px-5">
-          <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#57606a]">
+          <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#5d6b83]">
             选择运行
             <select
               aria-label="选择运行"
               value={selectedRun && selectorRuns.some((run) => run.id === selectedRun.id) ? selectedRun.id : ""}
               onChange={(event) => selectRun(event.currentTarget.value)}
               disabled={selectorRuns.length === 0}
-              className="min-h-9 min-w-0 rounded-md border border-[#8c959f] bg-white px-3 py-2 text-sm font-normal text-[#24292f] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10 disabled:bg-[#f6f8fa] disabled:text-[#6e7781]"
+              className="min-h-9 min-w-0 rounded-md border border-[#97a5b7] bg-white px-3 py-2 text-sm font-normal text-[#17233a] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10 disabled:bg-[#f2f5fa] disabled:text-[#5d6b83]"
             >
               {selectorRuns.length === 0
                 ? <option value="">暂无运行</option>
@@ -163,13 +163,13 @@ export function ProjectScheduledTaskDetail({
               ))}
             </select>
           </label>
-          <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#57606a]">
+          <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#5d6b83]">
             运行状态筛选
             <select
               aria-label="运行状态筛选"
               value={model.runStatus ?? "all"}
               onChange={(event) => selectRunStatus(event.currentTarget.value as ProjectScheduledTaskRunStatusFilter)}
-              className="min-h-9 min-w-0 rounded-md border border-[#8c959f] bg-white px-3 py-2 text-sm font-normal text-[#24292f] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+              className="min-h-9 min-w-0 rounded-md border border-[#97a5b7] bg-white px-3 py-2 text-sm font-normal text-[#17233a] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
             >
               {PROJECT_SCHEDULED_TASK_RUN_STATUS_FILTERS.map((filter) => (
                 <option key={filter.value} value={filter.value}>{filter.label}</option>
@@ -179,8 +179,8 @@ export function ProjectScheduledTaskDetail({
         </div>
       </header>
 
-      <div className="min-w-0 overflow-hidden rounded-lg border border-[#d0d7de] bg-white">
-        <div role="tablist" aria-label="运行详情视图" className="flex min-w-0 gap-1 overflow-x-auto border-b border-[#d8dee4] bg-[#f6f8fa] p-1">
+      <div className="min-w-0 overflow-hidden rounded-lg border border-[#ccd5e1] bg-white">
+        <div role="tablist" aria-label="运行详情视图" className="flex min-w-0 gap-1 overflow-x-auto border-b border-[#dde4ee] bg-[#f2f5fa] p-1">
           {PROJECT_SCHEDULED_TASK_DETAIL_TABS.map((tab, index) => {
             const active = selectedTab === tab.value;
             const Icon = tab.value === "logs" ? History : FileText;
@@ -200,7 +200,7 @@ export function ProjectScheduledTaskDetail({
                 onKeyDown={(event) => onTabKeyDown(event, index)}
                 className={active
                   ? "inline-flex min-h-9 shrink-0 items-center gap-2 border-b-2 border-[#0969da] bg-white px-3 text-sm font-semibold text-[#0969da]"
-                  : "inline-flex min-h-9 shrink-0 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-semibold text-[#57606a] hover:bg-white hover:text-[#24292f]"}
+                  : "inline-flex min-h-9 shrink-0 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-semibold text-[#5d6b83] hover:bg-white hover:text-[#17233a]"}
               >
                 <Icon aria-hidden="true" size={15} />{tab.label}
               </button>
@@ -251,7 +251,7 @@ function RunLogs({ model }: { model: ProjectScheduledTaskDetailViewModel }) {
         </div>
       ) : null}
       {model.loopRun ? (
-        <div className="min-w-0 overflow-hidden rounded-md border border-[#d0d7de]">
+        <div className="min-w-0 overflow-hidden rounded-md border border-[#ccd5e1]">
           <LoopTimeline items={items} currentInteraction={null} />
         </div>
       ) : (
@@ -304,7 +304,7 @@ function RunReport({ model }: { model: ProjectScheduledTaskDetailViewModel }) {
           </a>
         </Panel>
       ) : (
-        <div className="rounded-md border border-[#d0d7de] bg-[#f6f8fa] px-3 py-3 text-sm leading-6 text-[#57606a]">
+        <div className="rounded-md border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-3 text-sm leading-6 text-[#5d6b83]">
           平台未生成额外叙事报告，以下结果来自本次 Loop 事实。
         </div>
       )}
@@ -320,16 +320,16 @@ function RunReport({ model }: { model: ProjectScheduledTaskDetailViewModel }) {
       <Panel title="失败">
         {report.failures.length === 0 ? (
           hasLedgerFailure
-            ? <p className="text-sm text-[#57606a]">失败原因来自运行台账，当前没有可用的 Loop 节点失败明细。</p>
-            : <p className="text-sm text-[#57606a]">本次运行没有失败的 Loop 节点。</p>
+            ? <p className="text-sm text-[#5d6b83]">失败原因来自运行台账，当前没有可用的 Loop 节点失败明细。</p>
+            : <p className="text-sm text-[#5d6b83]">本次运行没有失败的 Loop 节点。</p>
         ) : (
           <ul className="grid gap-3">
             {report.failures.map((failure) => (
               <li key={`${failure.nodeKey}:${failure.code}`} className="min-w-0 rounded-md border border-[#f1aeb5] bg-[#fff5f5] px-3 py-3">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <AlertTriangle aria-hidden="true" className="shrink-0 text-[#cf222e]" size={15} />
-                  <strong className="break-all text-sm text-[#24292f]">{failure.code}</strong>
-                  <span className="break-words text-xs text-[#57606a]">{failure.label}</span>
+                  <strong className="break-all text-sm text-[#17233a]">{failure.code}</strong>
+                  <span className="break-words text-xs text-[#5d6b83]">{failure.label}</span>
                 </div>
                 <p className="mt-1 break-words text-sm text-[#cf222e]">{failure.message}</p>
               </li>
@@ -344,19 +344,19 @@ function RunReport({ model }: { model: ProjectScheduledTaskDetailViewModel }) {
             {model.loopRun.nodes.map((node) => {
               const latest = node.attempts[node.attempts.length - 1];
               return (
-                <li key={node.nodeKey} className="min-w-0 rounded-md border border-[#d8dee4] px-3 py-3">
+                <li key={node.nodeKey} className="min-w-0 rounded-md border border-[#dde4ee] px-3 py-3">
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                    <strong className="break-words text-sm text-[#24292f]">{node.label}</strong>
+                    <strong className="break-words text-sm text-[#17233a]">{node.label}</strong>
                     <RunStatusPill status={node.status} label={loopNodeStatusLabel(node.status)} />
                   </div>
-                  {latest?.result ? <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[#f6f8fa] p-2 text-xs text-[#24292f]">{boundedJson(latest.result)}</pre> : null}
+                  {latest?.result ? <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[#f2f5fa] p-2 text-xs text-[#17233a]">{boundedJson(latest.result)}</pre> : null}
                   {latest?.error ? <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[#fff5f5] p-2 text-xs text-[#cf222e]">{boundedJson(latest.error)}</pre> : null}
                 </li>
               );
             })}
           </ul>
         ) : (
-          <p className="text-sm text-[#57606a]">未创建 Loop Run，暂无可核验节点。</p>
+          <p className="text-sm text-[#5d6b83]">未创建 Loop Run，暂无可核验节点。</p>
         )}
       </Panel>
 
@@ -387,7 +387,7 @@ function RunFacts({ model }: { model: ProjectScheduledTaskDetailViewModel }) {
   if (!run) return null;
   const target = executionTarget(run.executionTargetSnapshot);
   return (
-    <dl className="grid min-w-0 gap-3 rounded-md border border-[#d8dee4] bg-[#f6f8fa] p-3 sm:grid-cols-2 xl:grid-cols-3">
+    <dl className="grid min-w-0 gap-3 rounded-md border border-[#dde4ee] bg-[#f2f5fa] p-3 sm:grid-cols-2 xl:grid-cols-3">
       <Fact label="运行状态"><RunStatusPill status={run.status} /></Fact>
       <Fact label="触发来源">{triggerSourceLabel(run.triggerSource)}</Fact>
       <Fact label="计划时间"><RawTime value={run.scheduledFor} empty="未安排" /></Fact>
@@ -432,7 +432,7 @@ function SnapshotSummary({
         <SnapshotItem label="历史正文" className="md:col-span-2">
           {contentMode === "platform"
             ? contentMarkdown?.trim()
-              ? <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[#f6f8fa] p-3 text-xs leading-5 text-[#24292f]">{contentMarkdown}</pre>
+              ? <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[#f2f5fa] p-3 text-xs leading-5 text-[#17233a]">{contentMarkdown}</pre>
               : <span className="text-[#cf222e]">历史正文快照缺失，未使用当前任务正文替代。</span>
             : "由 Loop 或项目自行管理，不保存平台正文快照。"}
         </SnapshotItem>
@@ -442,15 +442,15 @@ function SnapshotSummary({
 }
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div className="min-w-0"><dt className="text-xs font-semibold text-[#57606a]">{label}</dt><dd className="mt-1 break-words text-sm text-[#24292f]">{children}</dd></div>;
+  return <div className="min-w-0"><dt className="text-xs font-semibold text-[#5d6b83]">{label}</dt><dd className="mt-1 break-words text-sm text-[#17233a]">{children}</dd></div>;
 }
 
 function SnapshotItem({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
-  return <div className={["min-w-0", className].filter(Boolean).join(" ")}><dt className="text-xs font-semibold text-[#57606a]">{label}</dt><dd className="mt-1 min-w-0 break-words text-sm text-[#24292f]">{children}</dd></div>;
+  return <div className={["min-w-0", className].filter(Boolean).join(" ")}><dt className="text-xs font-semibold text-[#5d6b83]">{label}</dt><dd className="mt-1 min-w-0 break-words text-sm text-[#17233a]">{children}</dd></div>;
 }
 
 function ReportMetric({ label, value }: { label: string; value: string }) {
-  return <div className="min-w-0 rounded-md border border-[#d8dee4] bg-white px-3 py-3"><div className="text-xs font-semibold text-[#57606a]">{label}</div><div className="mt-1 break-words text-sm font-semibold text-[#24292f]">{value}</div></div>;
+  return <div className="min-w-0 rounded-md border border-[#dde4ee] bg-white px-3 py-3"><div className="text-xs font-semibold text-[#5d6b83]">{label}</div><div className="mt-1 break-words text-sm font-semibold text-[#17233a]">{value}</div></div>;
 }
 
 function RawTime({ value, empty }: { value: string | null; empty: string }) {

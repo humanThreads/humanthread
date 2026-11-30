@@ -1,4 +1,4 @@
-import { listAccessibleSpaces } from "../../../../../packages/db/src/index";
+import { listAccessibleSpaces, type AccessibleSpace } from "../../../../../packages/db/src/index";
 
 export interface WorkbenchCompanyFilter {
   key: string;
@@ -25,6 +25,11 @@ export async function getWorkbenchCompanyFilters(
     userId: input.userId,
     ...(input.db ? { db: input.db } : {}),
   });
+  return buildWorkbenchCompanyFilters(spaces);
+}
+
+/** 从已授权空间映射筛选项；公司顺序沿用读取原序，不应用空间展示排序。 */
+export function buildWorkbenchCompanyFilters(spaces: readonly AccessibleSpace[]): WorkbenchCompanyFilter[] {
   const personal = spaces.find((space) => space.type === "personal");
   const companies = spaces.filter((space) => space.type === "company" && space.companyId);
 

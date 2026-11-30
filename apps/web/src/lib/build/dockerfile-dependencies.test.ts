@@ -64,7 +64,7 @@ describe("Web Docker dependency stage", () => {
     const depsStage = dockerfile.slice(depsStageStart, depsStageEnd);
     const dependencyBuild = dockerfile.slice(0, depsStageEnd);
     expect(dependencyBuild).toContain(
-      "ARG NPM_REGISTRY=https://registry.npmjs.org/",
+      "ARG NPM_REGISTRY=http://internal.example.com:8081/repository/npm-public/",
     );
     expect(dependencyBuild).toContain("ENV NPM_CONFIG_REGISTRY=$NPM_REGISTRY");
     expect(dependencyBuild).toContain("ENV COREPACK_NPM_REGISTRY=$NPM_REGISTRY");

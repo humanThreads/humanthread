@@ -362,21 +362,25 @@ describe("Loop definition commands", () => {
     expect(deps.upsertProjectLoopBinding).not.toHaveBeenCalled();
   });
 
-  it("rejects an unavailable provider before persisting a binding", async () => {
+  it("persists every registered local Agent provider", async () => {
     const deps = dependencies();
     deps.listAgentProfiles.mockResolvedValue([
+      { id: "profile_deepseek", spaceId: "space_1", provider: "deepseek", status: "active" },
       { id: "profile_claude", spaceId: "space_1", provider: "claude", status: "active" },
     ]);
 
-    await expect(upsertLoopBindingCommand({
-      actorUserId: "user_1", projectId: "project_1", commandId: "bind_claude",
+    await upsertLoopBindingCommand({
+      actorUserId: "user_1", projectId: "project_1", commandId: "bind_harnesses",
       loopDefinitionId: "loop_definition_1", activeVersionId: "loop_version_2",
       status: "enabled", triggerPolicy: { manual: true, taskEvents: [] },
       parameterOverrides: {}, notificationPolicy: {}, automationGrantIds: [],
-      allowedAgentProfileIds: ["profile_claude"], allowedProviders: ["claude"],
-    }, deps)).rejects.toMatchObject({ code: "validation_failed" });
+      allowedAgentProfileIds: ["profile_deepseek", "profile_claude"],
+      allowedProviders: ["deepseek", "claude"],
+    }, deps);
 
-    expect(deps.upsertProjectLoopBinding).not.toHaveBeenCalled();
+    expect(deps.upsertProjectLoopBinding).toHaveBeenCalledWith(expect.objectContaining({
+      allowedProviders: ["deepseek", "claude"],
+    }));
   });
 
   it("rejects empty execution policy for a version with local Agent nodes", async () => {

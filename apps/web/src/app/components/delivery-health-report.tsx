@@ -1,7 +1,7 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import type { DeliveryHealthReportData } from "../../lib/workbench/workbench-delivery-health-report";
 import { MotionReveal } from "./motion-reveal";
-import { Panel } from "./workbench-ui";
 
 function metricValue(value: number | null, suffix = "") { return value === null ? "数据不足" : `${value}${suffix}`; }
 
@@ -12,21 +12,236 @@ export function buildDeliveryHealthTaskHref(input: { spaceKey: string; projectId
   return `/tasks?${params.toString()}`;
 }
 
-export function DeliveryHealthReport({ report, selectedSpaceKey, selectedProjectId }: { report: DeliveryHealthReportData; selectedSpaceKey: string; selectedProjectId?: string }) {
+function formatWait(hours: number | null) {
+  if (hours === null) return "数据不足";
+  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m`;
+  return `${Number.isInteger(hours) ? hours : hours.toFixed(1)}h`;
+}
+
+function healthLabel(health: string) {
+  if (health === "blocked") return "已阻塞";
+  if (health === "at_risk") return "需关注";
+  return "正常";
+}
+
+// Geometry for the reviewed throughput chart: 720x220 viewBox, a left axis
+// gutter, completed area + line with markers, and blocker bars on the floor.
+function trendGeometry(report: DeliveryHealthReportData) {
+  if (report.trend.state !== "ready" || report.trend.points.length === 0) return null;
+  const points = report.trend.points;
+  const width = 720;
+  const height = 220;
+  const left = 34;
+  const right = 702;
+  const top = 14;
+  const floor = 192;
+  const max = Math.max(1, ...points.flatMap((point) => [point.completed, point.blockers]));
+  const step = points.length > 1 ? (right - left) / (points.length - 1) : 0;
+  const at = (index: number) => left + index * step;
+  const y = (value: number) => floor - (value / max) * (floor - top);
+  const line = points.map((point, index) => `${at(index).toFixed(1)},${y(point.completed).toFixed(1)}`).join(" L");
+  const area = `M${left.toFixed(1)},${y(points[0]!.completed).toFixed(1)} L${line} L${right.toFixed(1)},${floor.toFixed(1)} L${left.toFixed(1)},${floor.toFixed(1)} Z`;
+  const completedLine = `M${line}`;
+  const barWidth = 18;
+  return {
+    width,
+    height,
+    left,
+    right,
+    floor,
+    completed: points,
+    area,
+    completedLine,
+    max,
+    gridLines: [floor, (floor + top) / 2, top],
+    bars: points.map((point, index) => ({
+      key: point.label,
+      x: Math.min(right - barWidth, Math.max(left - barWidth / 2, at(index) - barWidth / 2)),
+      height: Math.max(3.2, (point.blockers / max) * (floor - top)),
+      label: point.label,
+      x0: at(index),
+    })),
+  };
+}
+
+// The reviewed report is a single analyst surface: one control row, one KPI
+// band, a wide throughput chart, a two-up breakdown and a ranked action list.
+export function DeliveryHealthReport({ report, selectedSpaceKey, selectedProjectId, controls }: { report: DeliveryHealthReportData; selectedSpaceKey: string; selectedProjectId?: string; controls?: ReactNode }) {
   const automation = report.metrics.automationSuccess;
-  const metrics = [
-    ["已完成任务", report.metrics.completedTasks, buildDeliveryHealthTaskHref({ spaceKey: selectedSpaceKey, ...(selectedProjectId ? { projectId: selectedProjectId } : {}), relation: "completed" })],
-    ["逾期任务", report.metrics.overdueTasks, buildDeliveryHealthTaskHref({ spaceKey: selectedSpaceKey, ...(selectedProjectId ? { projectId: selectedProjectId } : {}), relation: "overdue" })],
-    ["阻塞中位时长", metricValue(report.metrics.blockerMedianAgeHours, "h"), buildDeliveryHealthTaskHref({ spaceKey: selectedSpaceKey, ...(selectedProjectId ? { projectId: selectedProjectId } : {}), relation: "blocked" })],
-    ["人工等待中位时长", metricValue(report.metrics.humanWaitMedianAgeHours, "h"), `/agents?space=${encodeURIComponent(selectedSpaceKey)}#approvals`],
-    ["Agent / Loop 成功率", automation.state === "known" ? `${automation.rate}%` : automation.label, `/agents?space=${encodeURIComponent(selectedSpaceKey)}`],
-  ] as const;
-  return <MotionReveal motionKey={`delivery:${report.range}:${report.generatedAt.toISOString()}`}><div className="grid gap-5">
-    <section aria-label="交付指标" className="grid grid-cols-2 gap-3 xl:grid-cols-5">{metrics.map(([label, value, href]) => <Link key={label} href={href} className="min-h-[112px] border border-[#d0d7de] bg-white p-4 hover:border-[#0969da]"><div className="text-xs font-semibold text-[#57606a]">{label}</div><div className="mt-3 text-2xl font-semibold text-[#24292f]">{value}</div></Link>)}</section>
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(300px,0.8fr)]">
-      <Panel title="吞吐与阻塞趋势">{report.trend.state === "insufficient" ? <div className="grid h-36 place-items-center border border-dashed border-[#d0d7de] bg-[#f6f8fa] text-sm text-[#57606a]">{report.trend.message}</div> : <div><div className="mb-3 flex gap-4 text-xs text-[#57606a]"><span><span className="mr-1 inline-block h-2 w-2 bg-[#0969da]" />已完成</span><span><span className="mr-1 inline-block h-2 w-2 bg-[#cf222e]" />新增阻塞</span></div><div className="flex h-32 items-end gap-1 overflow-hidden">{report.trend.points.map((point) => <div key={point.label} className="grid min-w-5 flex-1 gap-1 text-center"><div className="flex h-24 items-end justify-center gap-0.5"><div className="w-2 bg-[#0969da]" style={{ height: Math.max(4, point.completed * 12) }} /><div className="w-2 bg-[#cf222e]" style={{ height: Math.max(4, point.blockers * 12) }} /></div><span className="text-[10px] text-[#57606a]">{point.label}</span></div>)}</div></div>}</Panel>
-      <Panel title="行动建议"><div className="grid gap-2">{report.insights.map((item) => <Link key={item.label} href={item.href} className="flex items-center justify-between border border-[#d8dee4] px-3 py-2 text-sm hover:border-[#0969da]"><span>{item.label}</span><span className="font-semibold">{item.count}</span></Link>)}</div></Panel>
-    </div>
-    <Panel title="项目健康">{report.projects.length ? <div className="divide-y divide-[#d8dee4]">{report.projects.map((project) => <Link key={project.id} href={`/projects/${encodeURIComponent(project.id)}`} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_120px_180px]"><span className="font-medium">{project.name}</span><span className="text-sm text-[#57606a]">{project.health === "blocked" ? "已阻塞" : project.health === "at_risk" ? "需关注" : "正常"}</span><span className="text-sm text-[#57606a]">开放 {project.openTaskCount} · 逾期 {project.overdueTaskCount}</span></Link>)}</div> : <p className="text-sm text-[#57606a]">当前范围内没有项目数据。</p>}</Panel>
-  </div></MotionReveal>;
+  const outcome = report.metrics.automationOutcome;
+  const outcomeTotal = Math.max(1, outcome.total);
+  const successRate = automation.state === "known" ? automation.rate : null;
+  const trend = trendGeometry(report);
+  const blockedTaskSummary = report.projects.find((project) => project.blockedTaskCount > 0);
+  const spaceQuery = selectedSpaceKey === "all" ? "" : `?space=${encodeURIComponent(selectedSpaceKey)}`;
+  const scopedProjectHref = (projectId: string) => {
+    const params = new URLSearchParams();
+    if (selectedSpaceKey !== "all") params.set("space", selectedSpaceKey);
+    params.set("project", projectId);
+    params.set("range", report.range);
+    return `/reports?${params.toString()}`;
+  };
+
+  return (
+    <MotionReveal motionKey={`delivery:${report.range}:${report.generatedAt.toISOString()}`}>
+      <section className="dashboard-view-panel dashboard-report-workspace" data-report-workspace="" aria-label="交付健康报表">
+        {controls}
+        <section className="dashboard-report-kpi" data-report-kpi="" aria-label="关键指标">
+          <article className="dashboard-report-kpi__item" data-kpi="completion">
+            <span className="dashboard-report-kpi__label">任务完成率</span>
+            <strong>{report.metrics.completionRate === null ? "—" : `${report.metrics.completionRate}%`}</strong>
+            <span className="dashboard-report-kpi__delta" data-tone="positive">{report.metrics.completedTasks} 个已完成</span>
+            <small>统计范围 {report.range}</small>
+          </article>
+          <article className="dashboard-report-kpi__item" data-kpi="loop">
+            <span className="dashboard-report-kpi__label">Loop 成功率</span>
+            <strong>{successRate === null ? "—" : `${successRate}%`}</strong>
+            <span className="dashboard-report-kpi__delta" data-tone="positive">{automation.state === "known" ? `${automation.succeeded} / ${automation.total} 成功` : automation.label}</span>
+            <small>仅统计已结束运行</small>
+          </article>
+          <article className="dashboard-report-kpi__item" data-kpi="wait">
+            <span className="dashboard-report-kpi__label">人工门禁等待</span>
+            <strong>{formatWait(report.metrics.humanWaitMedianAgeHours)}</strong>
+            <span className="dashboard-report-kpi__delta" data-tone="positive">中位等待时长</span>
+            <small>待审批 {outcome.waiting} 条</small>
+          </article>
+          <article className="dashboard-report-kpi__item" data-kpi="blocked">
+            <span className="dashboard-report-kpi__label">阻塞任务</span>
+            <strong>{report.metrics.overdueTasks}</strong>
+            <span className="dashboard-report-kpi__delta" data-tone={blockedTaskSummary ? "red" : "positive"}>
+              {blockedTaskSummary ? `${blockedTaskSummary.name} 有阻塞` : "当前无逾期"}
+            </span>
+            <small>中位阻塞 {formatWait(report.metrics.blockerMedianAgeHours)}</small>
+          </article>
+        </section>
+        <section className="dashboard-report-chart dashboard-report-chart--wide" data-report-chart="throughput">
+          <header>
+            <div>
+              <h2>交付吞吐</h2>
+              <small>完成与阻塞趋势</small>
+            </div>
+            <div className="dashboard-report-legend">
+              <span data-series="completed">完成</span>
+              <span data-series="blocked">阻塞</span>
+            </div>
+          </header>
+          <div className="dashboard-report-chart__frame">
+            {trend ? (
+              <svg className="dashboard-report-chart__svg" viewBox={`0 0 ${trend.width} ${trend.height}`} role="img" aria-label="交付吞吐趋势：完成与阻塞">
+                <defs>
+                  <linearGradient id="report-completed-fill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="rgba(9,105,218,0.28)" />
+                    <stop offset="100%" stopColor="rgba(9,105,218,0.02)" />
+                  </linearGradient>
+                </defs>
+                {trend.gridLines.map((gridY, index) => (
+                  <g key={gridY}>
+                    <line x1={trend.left} y1={gridY} x2={trend.right} y2={gridY} stroke="var(--line)" strokeDasharray="2 4" />
+                    <text x={trend.left - 8} y={gridY + 3} textAnchor="end" fontSize="10.5" fill="var(--muted)">
+                      {index === 0 ? 0 : index === 1 ? Math.round(trend.max / 2) : trend.max}
+                    </text>
+                  </g>
+                ))}
+                <path d={trend.area} fill="url(#report-completed-fill)" />
+                <path d={trend.completedLine} fill="none" stroke="var(--blue)" strokeWidth="2" />
+                {trend.completed.map((point) => (
+                  <circle key={point.label} cx={trend.bars.find((bar) => bar.key === point.label)?.x0 ?? trend.left} cy={trend.gridLines[0]! - (point.completed / trend.max) * (trend.gridLines[0]! - trend.gridLines[2]!)} r="3" fill="#fff" stroke="var(--blue)" strokeWidth="2" />
+                ))}
+                {trend.bars.map((bar) => (
+                  <rect key={bar.key} x={bar.x} y={trend.floor - bar.height} width="18" height={bar.height} rx="2" fill="rgba(207,34,46,0.34)" />
+                ))}
+                {trend.bars.map((bar) => (
+                  <text key={`${bar.key}-label`} x={bar.x0} y="212" textAnchor="middle" fontSize="10.5" fill="var(--muted)">{bar.label}</text>
+                ))}
+              </svg>
+            ) : (
+              <p className="dashboard-task-empty">
+                {report.trend.state === "insufficient" ? report.trend.message : "数据不足，暂不展示趋势"}
+              </p>
+            )}
+          </div>
+        </section>
+        <div className="dashboard-report-grid">
+          <section className="dashboard-report-chart" data-report-chart="loops">
+            <header>
+              <div>
+                <h2>Loop 结果分布</h2>
+                <small>按运行结果拆分</small>
+              </div>
+            </header>
+            <div className="dashboard-report-outcome">
+              <p className="dashboard-report-outcome__rate">
+                <strong>{successRate === null ? "—" : `${successRate}%`}</strong>
+                <span>成功率 · {automation.state === "known" ? automation.total : 0} 次运行</span>
+              </p>
+              <div className="dashboard-report-outcome__bar" role="img" aria-label="Loop 结果分布">
+                <span data-tone="positive" style={{ width: `${(outcome.succeeded / outcomeTotal) * 100}%` }} title={`成功 ${outcome.succeeded}`} />
+                <span data-tone="amber" style={{ width: `${(outcome.waiting / outcomeTotal) * 100}%` }} title={`等待审批 ${outcome.waiting}`} />
+                <span data-tone="red" style={{ width: `${(outcome.failed / outcomeTotal) * 100}%` }} title={`失败 ${outcome.failed}`} />
+              </div>
+              <dl className="dashboard-report-outcome__legend">
+                <div><dt>成功</dt><dd>{outcome.succeeded}</dd></div>
+                <div><dt>等待审批</dt><dd>{outcome.waiting}</dd></div>
+                <div><dt>失败</dt><dd>{outcome.failed}</dd></div>
+              </dl>
+            </div>
+          </section>
+          <section className="dashboard-report-chart" data-report-chart="projects">
+            <header>
+              <div>
+                <h2>项目进度对比</h2>
+                <small>按完成度排序</small>
+              </div>
+            </header>
+            {report.projects.length === 0 ? (
+              <p className="dashboard-task-empty">当前范围内没有项目数据。</p>
+            ) : (
+              <div className="dashboard-report-projects">
+                {report.projects.map((project) => (
+                  <Link key={project.id} className="dashboard-report-projects__row" href={scopedProjectHref(project.id)}>
+                    <span className="dashboard-report-projects__name">
+                      <strong>{project.name}</strong>
+                      <small>{healthLabel(project.health)} · 开放 {project.openTaskCount} · 逾期 {project.overdueTaskCount}</small>
+                    </span>
+                    <span className="dashboard-report-projects__bar">
+                      <span className="dashboard-progress"><i style={{ width: `${project.stageProgress.percent}%` }} /></span>
+                      <em>{project.stageProgress.percent}%</em>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+        <section className="dashboard-report-chart dashboard-report-chart--wide" data-report-chart="actions">
+          <header>
+            <div>
+              <h2>行动建议</h2>
+              <small>按影响排序，附判断依据</small>
+            </div>
+            <Link className="dashboard-filter-button" href={`/tasks${spaceQuery ? `${spaceQuery}&relation=blocked` : "?relation=blocked"}`}>
+              查看阻塞任务
+            </Link>
+          </header>
+          {report.insights.length === 0 ? (
+            <p className="dashboard-task-empty">当前没有需要立即处理的风险。</p>
+          ) : (
+            <ol className="dashboard-report-actions">
+              {report.insights.map((item, index) => (
+                <li key={item.label} data-tone={item.tone === "default" ? "neutral" : item.tone}>
+                  <span className="dashboard-report-actions__rank">{index + 1}</span>
+                  <span className="dashboard-report-actions__body">
+                    <strong>{item.label}</strong>
+                    <small>{item.count} 项待处理</small>
+                  </span>
+                  <Link className="dashboard-report-actions__owner" href={item.href}>查看</Link>
+                  <span className="dashboard-report-actions__impact">{item.tone === "danger" ? "高" : item.tone === "warning" ? "中" : "低"}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      </section>
+    </MotionReveal>
+  );
 }

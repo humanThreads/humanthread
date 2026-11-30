@@ -32,7 +32,16 @@ describe("CLI release package", () => {
     const releaseManifest = JSON.parse(readFileSync(
       join(unpackDirectory, "package", "package.json"),
       "utf8",
-    )) as { dependencies?: Record<string, string>; private?: boolean; version?: string };
+    )) as {
+      dependencies?: Record<string, string>;
+      private?: boolean;
+      version?: string;
+      description?: string;
+      repository?: { url?: string };
+      license?: string;
+      engines?: { node?: string };
+      publishConfig?: { access?: string; registry?: string };
+    };
     const packageFiles = execFileSync("tar", ["-tzf", artifactPath], { encoding: "utf8" })
       .trim()
       .split("\n")
@@ -40,12 +49,27 @@ describe("CLI release package", () => {
 
     expect(releaseManifest.private).toBeUndefined();
     expect(releaseManifest.dependencies).toBeUndefined();
+    expect(releaseManifest.description).toBe("HumanThread Agent CLI for project Loop sync and Linux Worker execution");
+    expect(releaseManifest.repository?.url).toBe("https://internal.example.com/openclaw/humanthread.git");
+    expect(releaseManifest.license).toBe("AGPL-3.0-only");
+    expect(releaseManifest.engines?.node).toBe(">=22");
+    expect(releaseManifest.publishConfig).toBeUndefined();
     expect(JSON.stringify(releaseManifest)).not.toContain("workspace:");
     expect(packageFiles).toEqual([
+      "package/LICENSE",
+      "package/README.md",
       "package/dist/cli.js",
       "package/dist/ht-cli.js",
       "package/package.json",
     ]);
+
+    const readme = readFileSync(join(unpackDirectory, "package", "README.md"), "utf8");
+    expect(readme).toContain("Node.js 22");
+    expect(readme).toContain("ht login --email");
+    expect(readme).toContain("ht init --project");
+    expect(readme).toContain("ht doctor");
+    expect(readme).toContain("ht worker run");
+    expect(readme).not.toContain("ht attach");
 
     const installDirectory = mkdtempSync(join(tmpdir(), "humanthread-cli-install-"));
     execFileSync("npm", ["install", "--ignore-scripts", "--prefix", installDirectory, artifactPath], {

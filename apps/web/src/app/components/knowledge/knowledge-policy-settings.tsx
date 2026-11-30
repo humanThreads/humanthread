@@ -122,20 +122,20 @@ export function KnowledgePolicySettings({
   }
 
   return (
-    <section className="grid gap-4 rounded-lg border border-[#d0d7de] bg-white p-4">
+    <section className="grid gap-4 rounded-lg border border-[#ccd5e1] bg-white p-4">
       <header className="grid gap-1">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="mr-auto text-sm font-semibold text-[#24292f]">自动审核</h2>
+          <h2 className="mr-auto text-sm font-semibold text-[#17233a]">自动审核</h2>
           <StatusPill tone={policy.autoPublishEnabled ? "success" : "warning"}>
             {policy.autoPublishEnabled ? "已启用" : "未启用"}
           </StatusPill>
         </div>
-        <p className="text-xs leading-5 text-[#57606a]">
+        <p className="text-xs leading-5 text-[#5d6b83]">
           启用后，命中所选来源与类型、置信度达标且通过证据、脱敏、冲突、来源活动门禁的候选才会自动发布；任一硬门禁不通过仍进入人工审核。
         </p>
       </header>
 
-      <label className="flex items-center gap-2 text-sm text-[#24292f]">
+      <label className="flex items-center gap-2 text-sm text-[#17233a]">
         <input
           type="checkbox"
           checked={autoPublishEnabled}
@@ -145,10 +145,10 @@ export function KnowledgePolicySettings({
       </label>
 
       <div className="grid gap-2">
-        <span className="text-xs font-semibold text-[#24292f]">允许自动发布的来源</span>
+        <span className="text-xs font-semibold text-[#17233a]">允许自动发布的来源</span>
         <div className="flex flex-wrap gap-3">
           {KNOWLEDGE_SOURCE_TYPE_OPTIONS.map((option) => (
-            <label key={option.value} className="flex items-center gap-2 text-xs text-[#24292f]">
+            <label key={option.value} className="flex items-center gap-2 text-xs text-[#17233a]">
               <input
                 type="checkbox"
                 checked={allowedSourceTypes.includes(option.value)}
@@ -161,10 +161,10 @@ export function KnowledgePolicySettings({
       </div>
 
       <div className="grid gap-2">
-        <span className="text-xs font-semibold text-[#24292f]">允许自动发布的知识类型</span>
+        <span className="text-xs font-semibold text-[#17233a]">允许自动发布的知识类型</span>
         <div className="flex flex-wrap gap-3">
           {KNOWLEDGE_ENTRY_TYPE_OPTIONS.map((option) => (
-            <label key={option.value} className="flex items-center gap-2 text-xs text-[#24292f]">
+            <label key={option.value} className="flex items-center gap-2 text-xs text-[#17233a]">
               <input
                 type="checkbox"
                 checked={allowedEntryTypes.includes(option.value)}
@@ -176,7 +176,7 @@ export function KnowledgePolicySettings({
         </div>
       </div>
 
-      <label className="grid gap-1 text-xs font-semibold text-[#24292f]">
+      <label className="grid gap-1 text-xs font-semibold text-[#17233a]">
         最低置信度（{minimumConfidence.toFixed(2)}）
         <input
           type="range"
@@ -188,18 +188,18 @@ export function KnowledgePolicySettings({
         />
       </label>
 
-      <details className="grid gap-2 rounded-md border border-[#eaeef2] p-3">
-        <summary className="cursor-pointer text-xs font-semibold text-[#24292f]">高风险自动变更</summary>
+      <details className="grid gap-2 rounded-md border border-[#e6ecf5] p-3">
+        <summary className="cursor-pointer text-xs font-semibold text-[#17233a]">高风险自动变更</summary>
         <div className="mt-2 grid gap-2">
-          <label className="flex items-center gap-2 text-xs text-[#24292f]">
+          <label className="flex items-center gap-2 text-xs text-[#17233a]">
             <input type="checkbox" checked={allowAutomaticSupersede} onChange={(event) => setAllowAutomaticSupersede(event.currentTarget.checked)} />
             允许自动替代（supersede）
           </label>
-          <label className="flex items-center gap-2 text-xs text-[#24292f]">
+          <label className="flex items-center gap-2 text-xs text-[#17233a]">
             <input type="checkbox" checked={allowAutomaticExpire} onChange={(event) => setAllowAutomaticExpire(event.currentTarget.checked)} />
             允许自动失效（expire）
           </label>
-          <label className="flex items-center gap-2 text-xs text-[#24292f]">
+          <label className="flex items-center gap-2 text-xs text-[#17233a]">
             <input type="checkbox" checked={allowAutomaticDelete} onChange={(event) => setAllowAutomaticDelete(event.currentTarget.checked)} />
             允许自动删除（delete）
           </label>
@@ -207,8 +207,8 @@ export function KnowledgePolicySettings({
         </div>
       </details>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-[#d8dee4] pt-3">
-        <span className="mr-auto text-xs text-[#57606a]">策略版本 v{policy.version}</span>
+      <div className="flex flex-wrap items-center gap-2 border-t border-[#dde4ee] pt-3">
+        <span className="mr-auto text-xs text-[#5d6b83]">策略版本 v{policy.version}</span>
         {saved ? <span className="text-xs text-[#1a7f37]">已保存</span> : null}
         {notice ? <span role="status" className="text-xs text-[#9a6700]">{notice}</span> : null}
         {message ? <span role="alert" className="text-xs text-[#cf222e]">{message}</span> : null}

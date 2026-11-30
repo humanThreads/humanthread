@@ -3,13 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("../../lib/workbench/workbench-route-auth", () => ({
-  requireWorkbenchSession: vi.fn().mockResolvedValue({
+  requireWorkbenchIdentity: vi.fn().mockResolvedValue({
     session: {
       context: {
         userId: "user_owner",
         teamId: "team_1",
       },
-      loginEmail: "alice@example.com",
+      loginEmail: "caoty@luckydcms.com",
     },
     cookieStore: {
       get: vi.fn().mockReturnValue(undefined),
@@ -213,16 +213,6 @@ vi.mock("../../lib/workbench/workbench-notifications", async (importOriginal) =>
   };
 });
 
-vi.mock("../components/workbench-notification-link", () => ({
-  WorkbenchNotificationLink: ({
-    initialUnreadCount,
-  }: {
-    initialUnreadCount?: number;
-  }) =>
-    createElement("span", {
-      "data-notification-count": initialUnreadCount ?? 0,
-    }),
-}));
 
 import NotificationsPage from "./page";
 

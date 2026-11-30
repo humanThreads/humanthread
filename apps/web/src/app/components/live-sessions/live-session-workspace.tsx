@@ -2,8 +2,8 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import {
-  AlertCircle,
   Bot,
+  CircleAlert,
   Plus,
   Search,
   Server,
@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import type { CreateLiveSessionInput, LiveSessionView } from "../../../../../../packages/shared/src/index";
+import type { AgentProvider, CreateLiveSessionInput, LiveSessionView } from "../../../../../../packages/shared/src/index";
 import { WorkbenchButton } from "../workbench-ui";
 import { LiveSessionContextPanel } from "./live-session-context-panel";
 import { LiveSessionTerminal } from "./live-session-terminal";
@@ -66,9 +66,11 @@ export function LiveSessionWorkspace(props: {
   const [modelSites, setModelSites] = useState<Array<{
     id: string;
     name: string;
+    provider?: AgentProvider;
     models: Array<{ name: string; label: string }>;
   }>>([]);
   const [modelDefault, setModelDefault] = useState<{
+    provider?: AgentProvider;
     siteId: string;
     model: string;
     reasoningEffort: string;
@@ -78,7 +80,6 @@ export function LiveSessionWorkspace(props: {
   const [modelSiteId, setModelSiteId] = useState("");
   const [modelName, setModelName] = useState("");
   const [modelEffort, setModelEffort] = useState("high");
-  const [cacheHelpOpen, setCacheHelpOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [sessions, setSessions] = useState(props.sessions);
@@ -125,7 +126,12 @@ export function LiveSessionWorkspace(props: {
 
   function modelSelectionPayload(): CreateLiveSessionInput["modelSelection"] {
     if (!modelSiteId || !modelName.trim()) return null;
-    return { siteId: modelSiteId, model: modelName, reasoningEffort: modelEffort as never };
+    return {
+      ...(selectedModelSite?.provider ? { provider: selectedModelSite.provider } : {}),
+      siteId: modelSiteId,
+      model: modelName,
+      reasoningEffort: modelEffort as never,
+    };
   }
 
   async function createSession() {
@@ -212,8 +218,8 @@ export function LiveSessionWorkspace(props: {
         const body = await response.json() as {
           ok?: boolean;
           result?: {
-            sites?: Array<{ id: string; name: string; models: Array<{ name: string; label: string }> }>;
-            default?: { siteId: string; model: string; reasoningEffort: string } | null;
+            sites?: Array<{ id: string; name: string; provider?: "codex" | "deepseek" | "claude"; models: Array<{ name: string; label: string }> }>;
+            default?: { provider?: "codex" | "deepseek" | "claude"; siteId: string; model: string; reasoningEffort: string } | null;
             defaultSource?: "project-binding" | "desktop-account" | null;
             unavailableReason?: string | null;
           };
@@ -249,8 +255,8 @@ export function LiveSessionWorkspace(props: {
     setMobileSessionsOpen(false);
   }
 
-  const sessionRail = <div className="tui-session-list">
-    {visibleSessions.length === 0 ? <p className="px-3 py-6 text-xs leading-5 text-[#57606a]">当前没有可查看的会话。已结束的会话会保留为历史日志。</p> : visibleSessions.map((session) => {
+  const sessionRail = <div className="dashboard-live__sessions tui-session-list">
+    {visibleSessions.length === 0 ? <p className="dashboard-live__empty-copy">当前没有可查看的会话。已结束的会话会保留为历史日志。</p> : visibleSessions.map((session) => {
       const selected = session.id === selectedSession?.id;
       return <button
         key={session.id}
@@ -258,13 +264,13 @@ export function LiveSessionWorkspace(props: {
         aria-label={`打开 ${session.id}`}
         aria-current={selected ? "true" : undefined}
         onClick={() => selectSession(session.id)}
-        className="tui-session-item"
+        className="dashboard-live__session tui-session-item"
         data-active={String(selected)}
       >
-        <span className="tui-session-icon" data-kind={session.kind}>{session.kind === "worker" ? <Server aria-hidden="true" size={15} /> : <Bot aria-hidden="true" size={15} />}</span>
-        <span className="tui-session-copy"><strong>{session.targetDisplayName}</strong><span>{session.kind === "worker" ? "Worker" : "Agent"} · {session.executionPolicy === "loop" ? "Loop" : "直接执行"}{session.history ? " · 历史" : ""}</span></span>
+        <span className="dashboard-live__session-icon tui-session-icon" data-kind={session.kind}>{session.kind === "worker" ? <Server aria-hidden="true" size={15} /> : <Bot aria-hidden="true" size={15} />}</span>
+        <span className="dashboard-live__session-copy tui-session-copy"><strong>{session.targetDisplayName}</strong><span>{session.kind === "worker" ? "Worker" : "Agent"} · {session.executionPolicy === "loop" ? "Loop" : "直接执行"}{session.history ? " · 历史" : ""}</span></span>
         <span
-          className="tui-status-dot"
+          className="dashboard-live__dot tui-status-dot"
           data-tone={session.history ? "history" : session.status === "running" ? "success" : "warning"}
           title={session.history ? "历史会话" : "在线会话"}
           aria-label={session.history ? "历史会话" : "在线会话"}
@@ -276,102 +282,128 @@ export function LiveSessionWorkspace(props: {
 
   const createDialog = <Dialog.Root open={createOpen} onOpenChange={(open) => { if (!pending) setCreateOpen(open); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-[70] bg-[#24292f66]" />
-      <Dialog.Content className="fixed bottom-0 right-0 top-0 z-[70] w-[min(94vw,620px)] overflow-y-auto border-l border-[#d0d7de] bg-white p-5 shadow-2xl outline-none">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <Dialog.Title className="text-base font-semibold text-[#24292f]">新建在线会话</Dialog.Title>
-            <Dialog.Description className="mt-1 text-sm leading-6 text-[#57606a]">选择 Agent 或 Worker。关联任务后使用 Loop，否则直接启动执行。</Dialog.Description>
-          </div>
-          <Dialog.Close className="grid h-9 w-9 place-items-center rounded-md text-[#57606a] hover:bg-[#f6f8fa]" aria-label="关闭新建会话">
-            <X aria-hidden="true" size={17} />
-          </Dialog.Close>
-        </div>
+      <div className="ht-dashboard dashboard-modal-layer">
+        <div className="dashboard-modal">
+          <Dialog.Overlay className="dashboard-modal__backdrop" />
+          <Dialog.Content className="dashboard-modal__panel">
+            <header>
+              <div>
+                <Dialog.Description asChild>
+                  <small>在线会话 · Agent / Worker</small>
+                </Dialog.Description>
+                <Dialog.Title asChild>
+                  <h2>新建在线会话</h2>
+                </Dialog.Title>
+              </div>
+              <Dialog.Close className="dashboard-icon-button" aria-label="关闭新建会话">
+                <X aria-hidden="true" size={15} />
+              </Dialog.Close>
+            </header>
 
-        <div className="mt-5 grid gap-3 sm:grid-cols-3">
-          <label className="grid gap-1 text-sm font-semibold">空间
-            <select aria-label="空间" value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>
-              {props.spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm font-semibold">{kind === "worker" ? "项目（必选）" : "项目（可选）"}
-            <select aria-label="项目" value={effectiveProjectId} onChange={(event) => { setProjectId(event.target.value); setTaskId(""); }}>
-              <option value="">不关联项目</option>
-              {availableProjects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm font-semibold">任务（可选）
-            <select aria-label="任务" value={effectiveTaskId} onChange={(event) => setTaskId(event.target.value)}>
-              <option value="">不关联任务</option>
-              {availableTasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}
-            </select>
-          </label>
-        </div>
+            <div className="dashboard-modal__body">
+              <form className="dashboard-live-form" onSubmit={(event) => { event.preventDefault(); void createSession(); }}>
+                <label className="dashboard-field">
+                  <span>空间</span>
+                  <select aria-label="空间" value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>
+                    {props.spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
+                  </select>
+                </label>
+                <label className="dashboard-field">
+                  <span>{kind === "worker" ? "项目（必选）" : "项目（可选）"}</span>
+                  <select aria-label="项目" value={effectiveProjectId} onChange={(event) => { setProjectId(event.target.value); setTaskId(""); }}>
+                    <option value="">不关联项目</option>
+                    {availableProjects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+                  </select>
+                </label>
+                <label className="dashboard-field">
+                  <span>任务（可选）</span>
+                  <select aria-label="任务" value={effectiveTaskId} onChange={(event) => setTaskId(event.target.value)}>
+                    <option value="">不关联任务</option>
+                    {availableTasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}
+                  </select>
+                </label>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="grid gap-1 text-sm font-semibold">执行目标
-            <div className="flex min-h-10 items-center gap-2 rounded-md border border-[#d0d7de] bg-[#f6f8fa] p-1" role="group" aria-label="执行目标">
-              <button aria-label="Agent" aria-pressed={kind === "agent"} className="min-h-8 flex-1 rounded px-3 text-sm font-semibold aria-pressed:bg-white aria-pressed:shadow-sm" onClick={() => setKind("agent")} type="button">Agent</button>
-              <button aria-label="Worker" aria-pressed={kind === "worker"} className="min-h-8 flex-1 rounded px-3 text-sm font-semibold aria-pressed:bg-white aria-pressed:shadow-sm" onClick={() => setKind("worker")} type="button">Worker</button>
+                <div className="dashboard-live-form__wide">
+                  <label className="dashboard-live-form__segmented" role="group" aria-label="执行目标">
+                    <button aria-label="Agent" aria-pressed={kind === "agent"} onClick={() => setKind("agent")} type="button">Agent</button>
+                    <button aria-label="Worker" aria-pressed={kind === "worker"} onClick={() => setKind("worker")} type="button">Worker</button>
+                  </label>
+                  <p className="dashboard-live__hint">关联任务后使用 Loop 编排，否则直接启动执行。Worker 会话必须选择已绑定 Worker Pool 的项目。</p>
+                </div>
+
+                {kind === "agent" ? <label className="dashboard-field dashboard-live-form__target">
+                  <span>在线 Agent 设备</span>
+                  <select aria-label="在线 Agent 设备" value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>
+                    <option value="">请选择设备</option>
+                    {onlineDevices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
+                  </select>
+                </label> : <div className="dashboard-field dashboard-live-form__target" aria-label="项目 Worker Pool">
+                  <span>项目 Worker Pool</span>
+                  <div className="dashboard-live__readonly" role="status">
+                    {selectedPool ? <>
+                      <strong>{selectedPool.displayName}</strong>
+                      <span className="dashboard-live__readonly-state" data-tone={selectedPool.online ? "success" : "warning"}>{selectedPool.online ? "在线" : "离线"}</span>
+                    </> : <span>所选项目未绑定 Worker Pool</span>}
+                  </div>
+                </div>}
+
+                {modelUnavailableReason ? <div className="dashboard-live-form__wide dashboard-live__model-fallback" role="status">
+                  <CircleAlert aria-hidden="true" size={16} />
+                  <div>
+                    <strong>模型路由将使用服务端默认</strong>
+                    <p>模型站点暂时无法读取；凭据仍由执行设备本地保存，平台不下发密钥。</p>
+                  </div>
+                </div> : <div className="dashboard-live-form__model-grid">
+                  <label className="dashboard-field">
+                    <span>模型站点</span>
+                    <select aria-label="模型站点" value={modelSiteId} onChange={(event) => { setModelSiteId(event.target.value); setModelName(""); }}>
+                      <option value="">{kind === "worker" ? "项目默认" : "账号默认"}</option>
+                      {modelSites.map((site) => <option key={site.id} value={site.id} disabled={site.models.length === 0}>{site.name}{site.models.length === 0 ? " · 未配置模型" : ""}</option>)}
+                    </select>
+                  </label>
+                  <label className="dashboard-field">
+                    <span>模型</span>
+                    <select aria-label="模型" value={modelName} disabled={!selectedModelSite} onChange={(event) => setModelName(event.target.value)}>
+                      <option value="">使用默认模型</option>
+                      {selectedModelSite?.models.map((entry) => <option key={entry.name} value={entry.name}>{entry.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="dashboard-field">
+                    <span>推理强度</span>
+                    <select aria-label="推理强度" value={modelEffort} onChange={(event) => setModelEffort(event.target.value)}>
+                      {["low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => <option key={effort} value={effort}>{effort}</option>)}
+                    </select>
+                  </label>
+                </div>}
+
+                {!modelUnavailableReason ? <p className="dashboard-live__hint dashboard-live-form__wide">
+                  {modelDefault ? `不选择模型站点时使用${modelDefaultSource === "project-binding" ? "项目默认" : "账号默认"}（${modelDefault.model} · ${modelDefault.reasoningEffort}）。模型站点凭据由执行设备本地保存，平台不下发密钥。` : "不选择模型站点时使用账号默认。模型站点凭据由执行设备本地保存，平台不下发密钥。"}
+                </p> : null}
+                {notice ? <p className="dashboard-live-form__error" role="alert">{notice}</p> : null}
+                <p className="dashboard-modal__note dashboard-live-form__wide">本地会话缓存删除后刷新不会恢复；服务端只做实时转发，不保留会话正文。</p>
+              </form>
             </div>
-          </div>
-          {kind === "agent" ? <label className="grid gap-1 text-sm font-semibold">在线 Agent 设备
-            <select aria-label="在线 Agent 设备" value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>
-              <option value="">请选择设备</option>
-              {onlineDevices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
-            </select>
-          </label> : <div className="grid gap-1 text-sm font-semibold">项目 Worker Pool
-            <span aria-label="项目 Worker Pool">{selectedPool ? `${selectedPool.displayName} · ${selectedPool.online ? "在线" : "离线"}` : "选择项目后解析"}</span>
-          </div>}
-        </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <label className="grid gap-1 text-sm font-semibold">模型站点
-            <select aria-label="模型站点" value={modelSiteId} onChange={(event) => { setModelSiteId(event.target.value); setModelName(""); }}>
-              <option value="">{kind === "worker" ? "项目默认" : "账号默认"}</option>
-              {modelSites.map((site) => <option key={site.id} value={site.id} disabled={site.models.length === 0}>{site.name}{site.models.length === 0 ? " · 未配置模型" : ""}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm font-semibold">模型
-            <select aria-label="模型" value={modelName} disabled={!selectedModelSite} onChange={(event) => setModelName(event.target.value)}>
-              <option value="">{selectedModelSite ? "请选择模型" : "使用默认模型"}</option>
-              {selectedModelSite?.models.map((entry) => <option key={entry.name} value={entry.name}>{entry.label}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm font-semibold">推理强度
-            <select aria-label="推理强度" value={modelEffort} onChange={(event) => setModelEffort(event.target.value)}>
-              {["low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => <option key={effort} value={effort}>{effort}</option>)}
-            </select>
-          </label>
+            <footer className="dashboard-modal__footer">
+              <Dialog.Close asChild>
+                <button className="dashboard-secondary-button" disabled={pending} type="button">取消</button>
+              </Dialog.Close>
+              <button className="dashboard-primary-button" disabled={pending} onClick={() => void createSession()} type="button">
+                <Plus aria-hidden="true" size={15} />创建会话
+              </button>
+            </footer>
+          </Dialog.Content>
         </div>
-        {modelDefault || modelUnavailableReason ? <p className="mt-2 text-xs text-[#57606a]">
-          {modelDefault ? `不选择时使用${modelDefaultSource === "project-binding" ? "项目默认" : "账号默认"}：${modelDefault.model} · ${modelDefault.reasoningEffort}` : "模型站点暂时无法读取，将使用服务端默认值。"}
-        </p> : null}
-        {notice ? <p className="mt-3 text-sm text-[#57606a]" role="status">{notice}</p> : null}
-        <div className="mt-5 flex items-center justify-between gap-3 border-t border-[#d8dee4] pt-4">
-          <div className="relative">
-            <button aria-label="本地会话缓存说明" className="grid h-8 w-8 place-items-center rounded-full border border-[#d0d7de] bg-white text-[#9a6700]" onBlur={() => setCacheHelpOpen(false)} onFocus={() => setCacheHelpOpen(true)} onMouseEnter={() => setCacheHelpOpen(true)} onMouseLeave={() => setCacheHelpOpen(false)} type="button">
-              <AlertCircle aria-hidden="true" size={17} />
-            </button>
-            {cacheHelpOpen ? <div role="tooltip" className="absolute bottom-10 left-0 z-20 w-[min(70vw,360px)] rounded-lg border border-[#d0d7de] bg-white p-3 text-sm shadow-lg">
-              <strong>本地会话缓存</strong>
-              <p className="mt-1 leading-6 text-[#57606a]">本地缓存删除后，刷新页面不会恢复这部分内容；服务端只做实时转发，不保留会话正文。</p>
-            </div> : null}
-          </div>
-          <WorkbenchButton disabled={pending} onClick={() => void createSession()} type="button">
-            <Plus aria-hidden="true" size={15} />创建会话
-          </WorkbenchButton>
-        </div>
-      </Dialog.Content>
+      </div>
     </Dialog.Portal>
   </Dialog.Root>;
 
   const closeDialog = <Dialog.Root open={Boolean(closeCandidate)} onOpenChange={(open) => { if (!open && !closePending) setCloseCandidate(null); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-[80] bg-[#24292f66]" />
-      <Dialog.Content className="fixed left-1/2 top-1/2 z-[80] w-[min(92vw,420px)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[#d0d7de] bg-white p-5 shadow-2xl outline-none">
-        <Dialog.Title className="text-base font-semibold text-[#24292f]">关闭在线会话？</Dialog.Title>
-        <Dialog.Description className="mt-2 text-sm leading-6 text-[#57606a]">关闭后，该会话会立即从在线列表和 Relay 中移除。任务、Loop 和已产出的业务结果不会被删除。</Dialog.Description>
+      <Dialog.Overlay className="fixed inset-0 z-[80] bg-[#17233a66]" />
+      <Dialog.Content className="fixed left-1/2 top-1/2 z-[80] w-[min(92vw,420px)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[#ccd5e1] bg-white p-5 shadow-2xl outline-none">
+        <Dialog.Title className="text-base font-semibold text-[#17233a]">关闭在线会话？</Dialog.Title>
+        <Dialog.Description className="mt-2 text-sm leading-6 text-[#5d6b83]">关闭后，该会话会立即从在线列表和 Relay 中移除。任务、Loop 和已产出的业务结果不会被删除。</Dialog.Description>
         {notice ? <p className="mt-3 text-sm text-[#cf222e]" role="status">{notice}</p> : null}
         <div className="mt-5 flex justify-end gap-2">
           <WorkbenchButton disabled={closePending} onClick={() => setCloseCandidate(null)} type="button">取消</WorkbenchButton>
@@ -390,19 +422,19 @@ export function LiveSessionWorkspace(props: {
     </Dialog.Portal>
   </Dialog.Root>;
 
-  return <div className="live-session-page">
+  return <div className="live-session-page dashboard-live">
     <div className="tui-layout">
-      <aside className="tui-session-rail" aria-label="进行中的会话">
-        <div className="tui-rail-header">
-          <div><span className="tui-kicker">LIVE</span><h1>进行中的会话</h1></div>
-          <button className="tui-icon-button" aria-label="新建会话" onClick={() => setCreateOpen(true)} type="button"><Plus aria-hidden="true" size={16} /></button>
+      <aside className="dashboard-live__rail tui-session-rail" aria-label="进行中的会话">
+        <div className="dashboard-live__rail-head tui-rail-header">
+          <div><span className="dashboard-live__kicker tui-kicker">LIVE</span><h3>进行中的会话</h3></div>
+          <button className="dashboard-icon-button tui-icon-button" aria-label="新建会话" onClick={() => setCreateOpen(true)} type="button"><Plus aria-hidden="true" size={16} /></button>
         </div>
-        <label className="tui-search"><Search aria-hidden="true" size={14} /><input aria-label="搜索会话" value={sessionSearch} onChange={(event) => setSessionSearch(event.target.value)} placeholder="搜索会话" /></label>
+        <label className="dashboard-live__search tui-search"><Search aria-hidden="true" size={14} /><input aria-label="搜索会话" value={sessionSearch} onChange={(event) => setSessionSearch(event.target.value)} placeholder="搜索会话" /></label>
         {sessionRail}
-        <div className="tui-rail-footer"><Terminal aria-hidden="true" size={14} /><span>绿色在线 · 橙色接入中 · 灰色历史</span></div>
+        <div className="dashboard-live__rail-foot tui-rail-footer"><Terminal aria-hidden="true" size={14} /><span>绿色在线 · 橙色接入中 · 灰色历史</span></div>
       </aside>
 
-      <main className="tui-workspace">
+      <main className="dashboard-live__workspace tui-workspace">
         {selectedSession ? <LiveSessionTerminal
           key={selectedSession.id}
           session={selectedSession}
@@ -410,8 +442,8 @@ export function LiveSessionWorkspace(props: {
           onClose={() => setCloseCandidate(selectedSession)}
           onOpenSessions={() => setMobileSessionsOpen(true)}
           onOpenContext={() => setMobileContextOpen(true)}
-        /> : <section className="tui-terminal-shell"><div className="tui-terminal-empty"><div><Terminal aria-hidden="true" className="mx-auto text-[#8c959f]" size={28} /><p className="mt-3 text-sm font-semibold text-[#24292f]">还没有进行中的会话</p><p className="mt-1 text-sm text-[#57606a]">新建会话后，终端会显示在这里。</p><WorkbenchButton className="mt-4" onClick={() => setCreateOpen(true)} type="button" aria-label="新建在线会话"><Plus aria-hidden="true" size={15} />新建会话</WorkbenchButton></div></div></section>}
-        {notice ? <p className="mt-2 text-sm text-[#cf222e]" role="status">{notice}</p> : null}
+        /> : <section className="dashboard-live__terminal tui-terminal-shell"><div className="dashboard-live__empty tui-terminal-empty"><div><Terminal aria-hidden="true" className="mx-auto text-[#97a5b7]" size={28} /><p className="mt-3 text-sm font-semibold text-[#17233a]">还没有进行中的会话</p><p className="mt-1 text-sm text-[#5d6b83]">新建会话后，终端会显示在这里。</p><WorkbenchButton className="mt-4" onClick={() => setCreateOpen(true)} type="button" aria-label="新建在线会话"><Plus aria-hidden="true" size={15} />新建会话</WorkbenchButton></div></div></section>}
+        {notice && !createOpen ? <p className="mt-2 text-sm text-[#cf222e]" role="status">{notice}</p> : null}
       </main>
 
       {selectedSession ? <LiveSessionContextPanel session={selectedSession} projects={props.projects} tasks={props.tasks} /> : null}

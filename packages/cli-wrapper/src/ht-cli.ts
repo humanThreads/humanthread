@@ -21,6 +21,7 @@ const usage = [
   "  ht repair --stage <loop-id>/<subloop-id> [--json]",
   "  ht migrate --stage <loop-id>/<subloop-id> [--json]",
   "  ht worker run --platform-url <url> --pool-token-env <ENV_NAME> --state-dir <absolute-path> [--json]",
+  "  ht worker run --gateway-session-file <absolute-path> --state-dir <absolute-path> [--json]",
 ].join("\n");
 
 async function readPasswordFromStdin(): Promise<string> {
@@ -62,13 +63,33 @@ async function readPasswordInteractively(): Promise<string> {
 }
 
 async function runWorkerCommand(args: Extract<ReturnType<typeof parseHtArgs>, { command: "worker_run" }>): Promise<void> {
-  const poolToken = process.env[args.poolTokenEnv]?.trim() ?? "";
-  if (!poolToken) throw Object.assign(new Error(`${args.poolTokenEnv} is required for ht worker run`), { code: "authentication_required" });
+  if (args.transport.kind === "gateway") {
+    const { createGatewayWorkerClient, readGatewayWorkerSessionFile } = await import("./worker/gateway-client");
+    const session = await readGatewayWorkerSessionFile(args.transport.gatewaySessionFile);
+    const gatewayWorkerClient = createGatewayWorkerClient({
+      endpoint: session.endpoint,
+      workerSessionToken: session.token,
+    });
+    const service = createWorkerService({
+      platformUrl: session.endpoint,
+      poolToken: session.token,
+      gatewayWorkerClient,
+      stateDirectory: args.stateDir,
+    });
+    await runUntilStopped(service);
+    return;
+  }
+  const poolToken = process.env[args.transport.poolTokenEnv]?.trim() ?? "";
+  if (!poolToken) throw Object.assign(new Error(`${args.transport.poolTokenEnv} is required for ht worker run`), { code: "authentication_required" });
   const service = createWorkerService({
-    platformUrl: args.platformUrl,
+    platformUrl: args.transport.platformUrl,
     poolToken,
     stateDirectory: args.stateDir,
   });
+  await runUntilStopped(service);
+}
+
+async function runUntilStopped(service: ReturnType<typeof createWorkerService>): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     let stopping = false;
     const shutdown = () => {

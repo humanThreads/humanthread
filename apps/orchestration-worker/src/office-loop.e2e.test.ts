@@ -69,7 +69,7 @@ describe("office Loop release journey", () => {
   it("creates a document, requests rework once, and publishes traced knowledge", async () => {
     const result = await runOfficeLoop({ reviewOutcomes: ["rework", "pass"] });
 
-    expect(result.run).toEqual({ status: "completed", repeatCount: 1 });
+    expect(result.run).toEqual({ status: "completed", repeatCount: 0 });
     expect(result.documents).toContainEqual(expect.objectContaining({
       path: "周报/本周总结.md",
       title: "本周总结",

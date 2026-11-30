@@ -19,6 +19,10 @@ export const CLIENT_BUNDLE_PROTECTION_NOTE =
 const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: join(currentDirectory, "../../"),
+  outputFileTracingIncludes: {
+    "/api/local-gateway/install/linux": ["../local-gateway/install/linux/install.sh"],
+    "/api/local-gateway/install/kubernetes": ["../local-gateway/install/kubernetes/install.sh"],
+  },
   allowedDevOrigins,
   productionBrowserSourceMaps: false,
   compiler: {

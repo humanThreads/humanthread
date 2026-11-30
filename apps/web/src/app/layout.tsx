@@ -5,6 +5,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./globals.css";
 import "./styles/live-session-preview.css";
 import { RouteNavigationFeedback } from "./components/route-navigation-feedback";
+import { GlassInteractions } from "./components/glass-interactions";
 
 export const metadata: Metadata = {
   title: "HumanThread 工作台",
@@ -23,10 +24,11 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
-      className="h-full antialiased"
+      lang="zh-CN"
+      className="h-full"
     >
       <body className="min-h-full flex flex-col">
+        <GlassInteractions />
         <Suspense fallback={null}>
           <RouteNavigationFeedback />
         </Suspense>

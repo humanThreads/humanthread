@@ -5,8 +5,8 @@ FROM ${UNITY_RUNTIME_IMAGE} AS unity
 FROM ${STANDARD_IMAGE}
 
 USER root
-ARG APT_MIRROR=http://deb.debian.org/debian
-ARG APT_SECURITY_MIRROR=http://deb.debian.org/debian-security
+ARG APT_MIRROR=http://mirrors.ustc.edu.cn/debian
+ARG APT_SECURITY_MIRROR=http://mirrors.ustc.edu.cn/debian-security
 RUN sed -i \
     -e "s|https\?://deb.debian.org/debian-security|${APT_SECURITY_MIRROR}|g" \
     -e "s|https\?://security.debian.org/debian-security|${APT_SECURITY_MIRROR}|g" \

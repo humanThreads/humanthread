@@ -99,6 +99,11 @@ export type LoopApprovalDecisionInput = {
   decision: LoopApprovalDecision;
   reason: string;
   selectedEdgeId?: string;
+  /**
+   * Target node inside the immutable Run snapshot. When present the platform
+   * routes a virtual decision edge, so no authored edge has to exist.
+   */
+  targetNodeId?: string;
   now: Date;
 };
 
@@ -118,6 +123,7 @@ export type LoopApprovalDependencies = {
     decision: LoopApprovalDecision;
     outcome: "pass" | "rework" | "reject";
     selectedEdgeId: string;
+    targetNodeId?: string;
     message: string;
     now: Date;
   }): Promise<unknown>;
@@ -160,9 +166,16 @@ export async function applyLoopApprovalDecision(
 
   if (approval.type === "loop_human_gate") {
     const outcome = decisionOutcome(input.decision);
-    const selectedEdgeId = requiredText(input.selectedEdgeId, "Human Gate selected edge", 96);
+    const targetNodeId = optionalText(input.targetNodeId, "Human Gate target node", 96);
+    const selectedEdgeId = requiredText(
+      input.selectedEdgeId ?? (targetNodeId === undefined ? undefined : `decision:${targetNodeId}`),
+      "Human Gate selected edge",
+      96,
+    );
     const routes = resolveHumanGateRoutes(approval);
-    if (!routes[outcome].includes(selectedEdgeId)) {
+    if (targetNodeId !== undefined) {
+      assertHumanGateTarget(approval, targetNodeId, selectedEdgeId);
+    } else if (!routes[outcome].includes(selectedEdgeId)) {
       throw validationError("Human Gate selected edge does not match its decision outcome");
     }
     if (input.decision !== "approved" && !input.reason.trim()) {
@@ -174,10 +187,18 @@ export async function applyLoopApprovalDecision(
       decision: input.decision,
       outcome,
       selectedEdgeId,
+      ...(targetNodeId === undefined ? {} : { targetNodeId }),
       message: input.reason.trim(),
       now: input.now,
     });
-    return { approvalId: approval.id, status: input.decision, outcome, selectedEdgeId, routed };
+    return {
+      approvalId: approval.id,
+      status: input.decision,
+      outcome,
+      selectedEdgeId,
+      ...(targetNodeId === undefined ? {} : { targetNodeId }),
+      routed,
+    };
   }
 
   if (approval.type !== "loop_runtime_safety") {
@@ -278,9 +299,45 @@ async function routeHumanGateWithPrisma(
         message: input.message,
         evidenceRefs: [`approval:${approval.id}`],
         selectedEdgeId: input.selectedEdgeId,
+        ...(input.targetNodeId === undefined ? {} : { targetNodeId: input.targetNodeId }),
       },
     }, { db: { $transaction: (callback) => callback(tx as unknown as Parameters<Parameters<LoopGateRoutingDb["$transaction"]>[0]>[0]) } });
   });
+}
+
+/**
+ * A virtual Human Gate decision may point at any node that exists in the
+ * frozen Run snapshot, but never back at start and never at a node that the
+ * decision's authored edge contradicts.
+ */
+function assertHumanGateTarget(
+  approval: LoopApprovalRecord,
+  targetNodeId: string,
+  selectedEdgeId: string,
+): void {
+  const graph = approval.loopNodeRun?.loopRun.loopVersion?.graph;
+  if (!graph) throw validationError("Human Gate has no frozen Run graph");
+  const parsed = loopAuthoringGraphSchema.safeParse(graph);
+  if (!parsed.success) throw validationError("Human Gate Run graph is invalid");
+  const target = parsed.data.nodes.find((node) => node.key === targetNodeId);
+  if (!target || target.type === "start") {
+    throw validationError("Human Gate target node is outside the frozen Run snapshot");
+  }
+  const authored = parsed.data.edges.find((edge) => edge.id === selectedEdgeId);
+  if (authored) {
+    if (authored.target !== targetNodeId) {
+      throw validationError("Human Gate target node contradicts its selected edge");
+    }
+    return;
+  }
+  if (selectedEdgeId !== `decision:${targetNodeId}`) {
+    throw validationError("Human Gate virtual target id is invalid");
+  }
+}
+
+function optionalText(value: unknown, name: string, maxLength: number): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  return requiredText(value, name, maxLength);
 }
 
 async function reEvaluateRuntimeSafetyWithPrisma(input: {

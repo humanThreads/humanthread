@@ -872,6 +872,33 @@ describe("project scheduled task runtime", () => {
     expect(readiness.target).toMatchObject({ type: "linux_worker_pool", workerPoolId: "c".repeat(32) });
   });
 
+  it("accepts a DeepSeek Local Agent with a ready runtime", () => {
+    const readiness = resolveScheduledTaskExecutionTargetReadiness({
+      project: {
+        spaceId: "space_1",
+        ownerType: "personal",
+        ownerUserId: "user_1",
+        companyId: null,
+        workerPoolId: "c".repeat(32),
+      },
+      target: { type: "local_agent", id: "profile_deepseek", displayName: "DeepSeek", provider: "deepseek" },
+      profile: { id: "profile_deepseek", name: "DeepSeek", provider: "deepseek", status: "active" },
+      localWorkers: [{
+        status: "online",
+        lastHeartbeatAt: new Date("2026-09-22T00:59:30.000Z"),
+        providers: ["deepseek"],
+      }],
+      now: new Date("2026-09-22T01:00:00.000Z"),
+    });
+
+    expect(readiness.target).toEqual({
+      type: "local_agent",
+      agentProfileId: "profile_deepseek",
+      profileDisplayName: "DeepSeek",
+      provider: "deepseek",
+    });
+  });
+
   it("allows a task-scoped root graph snapshot without a Task", async () => {
     const dependencies = runtimeDependencies("enabled", {
       configurationSnapshot: {

@@ -8,6 +8,8 @@ import {
   changeProjectScheduledTaskStatusSchema,
   createProjectScheduledTaskSchema,
   updateProjectScheduledTaskSchema,
+  isAgentProvider,
+  type AgentProvider,
   type ScheduledTaskContentMode,
   type ScheduledTaskExecutionTargetInput,
   type ScheduledTaskStatus,
@@ -25,7 +27,7 @@ import {
 } from "./project-scheduled-task-identity";
 
 export type ScheduledTaskExecutionTargetSnapshot =
-  | { type: "local_agent"; id: string; displayName: string; provider: "codex" | "claude" }
+  | { type: "local_agent"; id: string; displayName: string; provider: AgentProvider }
   | { type: "linux_worker_pool"; id: string; displayName: string; provider: null };
 
 export interface ProjectScheduledTaskCommandOperations {
@@ -393,7 +395,7 @@ async function resolveTargetSnapshotWithPrisma(input: {
       },
       select: { id: true, name: true, provider: true },
     });
-    if (!profile || (profile.provider !== "codex" && profile.provider !== "claude")) return null;
+    if (!profile || !isAgentProvider(profile.provider)) return null;
     return { type: "local_agent", id: profile.id, displayName: profile.name, provider: profile.provider };
   }
 

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "contentBase64",
+    "mimeType",
+    "byteLength"
+  ],
+  "properties": {
+    "contentBase64": {
+      "type": "string"
+    },
+    "mimeType": {
+      "type": "string"
+    },
+    "byteLength": {
+      "type": "integer"
+    }
+  },
+  "additionalProperties": false
+}

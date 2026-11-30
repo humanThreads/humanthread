@@ -13,7 +13,7 @@ vi.mock("../../../../lib/agent/agent-events", () => ({
       message: "已在本地启动命令",
       payload: {
         command: "codex",
-        cwd: "/Users/alice/IdeaProjects/humanThread",
+        cwd: "/Users/caoty/IdeaProjects/humanThread",
         shell: "sh -lc",
         processId: 4242,
         deviceId: "device_mac_1",
@@ -22,7 +22,7 @@ vi.mock("../../../../lib/agent/agent-events", () => ({
     },
     localDevice: {
       id: "device_mac_1",
-      name: "agent-macbook",
+      name: "caoty-macbook",
       platform: "macos",
     },
   }),
@@ -72,12 +72,12 @@ describe("POST /api/agent/events", () => {
           message: "已在本地启动命令",
           localDevice: {
             id: "device_mac_1",
-            name: "agent-macbook",
+            name: "caoty-macbook",
             platform: "macos",
           },
           payload: {
             command: "codex",
-            cwd: "/Users/alice/IdeaProjects/humanThread",
+            cwd: "/Users/caoty/IdeaProjects/humanThread",
             shell: "sh -lc",
             processId: 4242,
           },
@@ -135,7 +135,7 @@ describe("POST /api/agent/events", () => {
           eventType: "command_started",
           localDevice: {
             id: "device_mac_1",
-            name: "agent-macbook",
+            name: "caoty-macbook",
             platform: "macos",
           },
         }),

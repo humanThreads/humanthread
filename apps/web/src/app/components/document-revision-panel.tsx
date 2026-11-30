@@ -16,6 +16,7 @@ interface DocumentRevisionPanelProps {
   open: boolean;
   mobileOpen: boolean;
   selectedRevisionId: string | null;
+  loading?: boolean;
   onOpenChange(open: boolean): void;
   onMobileOpenChange(open: boolean): void;
   onSelectRevision(revisionId: string | null): void;
@@ -24,12 +25,15 @@ interface DocumentRevisionPanelProps {
 function RevisionPanelBody({
   revisions,
   selectedRevisionId,
+  loading = false,
   onCollapse,
   onCloseMobile,
   onSelectRevision,
 }: {
   revisions: WorkbenchDocumentRevision[];
   selectedRevisionId: string | null;
+  /** True while an on-demand revision body is being fetched. */
+  loading?: boolean;
   onCollapse?: () => void;
   onCloseMobile?: () => void;
   onSelectRevision(revisionId: string | null): void;
@@ -37,24 +41,24 @@ function RevisionPanelBody({
   const selectedRevision = revisions.find((revision) => revision.id === selectedRevisionId) ?? null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#fbfcfd]">
-      <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[#d0d7de] px-3">
-        {selectedRevision ? (
-          <button
-            type="button"
-            onClick={() => onSelectRevision(null)}
-            aria-label="返回修订列表"
-            title="返回修订列表"
-            className="grid h-8 w-8 place-items-center rounded-md text-[#57606a] hover:bg-[#f0f1f2]"
-          >
-            <ArrowLeft size={16} />
-          </button>
-        ) : <History size={16} className="text-[#57606a]" />}
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate text-sm font-semibold">
-            {selectedRevision ? `版本 v${selectedRevision.version}` : "修订记录"}
-          </h3>
-          {selectedRevision ? <p className="text-[11px] text-[#57606a]">只读历史版本</p> : null}
+    <>
+      <header>
+        <div>
+          {selectedRevision ? (
+            <button
+              type="button"
+              onClick={() => onSelectRevision(null)}
+              aria-label="返回修订列表"
+              title="返回修订列表"
+              className="dashboard-icon-button"
+            >
+              <ArrowLeft size={16} />
+            </button>
+          ) : <History size={16} aria-hidden="true" />}
+          <span>
+            <strong>{selectedRevision ? `版本 v${selectedRevision.version}` : "修订记录"}</strong>
+            <small>{selectedRevision ? "只读历史版本" : `${revisions.length} 个版本`}</small>
+          </span>
         </div>
         {onCollapse ? (
           <button
@@ -62,7 +66,7 @@ function RevisionPanelBody({
             onClick={onCollapse}
             aria-label="收起修订记录"
             title="收起修订记录"
-            className="grid h-8 w-8 place-items-center rounded-md text-[#57606a] hover:bg-[#f0f1f2]"
+            className="dashboard-icon-button"
           >
             <PanelRightClose size={16} />
           </button>
@@ -73,7 +77,7 @@ function RevisionPanelBody({
             onClick={onCloseMobile}
             aria-label="关闭修订记录"
             title="关闭修订记录"
-            className="grid h-8 w-8 place-items-center rounded-md text-[#57606a] hover:bg-[#f0f1f2]"
+            className="dashboard-icon-button"
           >
             <X size={17} />
           </button>
@@ -81,36 +85,38 @@ function RevisionPanelBody({
       </header>
 
       {selectedRevision ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="shrink-0 border-b border-[#d8dee4] px-4 py-3 text-xs text-[#57606a]">
+        <>
+          <div className="dashboard-doc-revisions__meta">
             <div className="flex items-center gap-1.5"><Clock3 size={13} />{formatWorkbenchDateTime(selectedRevision.createdAt)}</div>
             <div className="mt-1">来源：{selectedRevision.source}</div>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white px-5 py-5">
-            <DocumentMarkdownRenderer markdown={selectedRevision.contentMarkdown} />
+        <div className="dashboard-doc-revisions__preview">
+            {loading
+              ? <p className="dashboard-task-empty" role="status">正在加载版本内容…</p>
+              : <DocumentMarkdownRenderer markdown={selectedRevision.contentMarkdown} className="dashboard-doc-readonly" />}
           </div>
-        </div>
+        </>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="dashboard-doc-revisions__body">
           {revisions.length > 0 ? (
-            <div className="divide-y divide-[#d8dee4]">
+            <ol className="dashboard-doc-revisions__list">
               {revisions.map((revision) => (
-                <button
-                  type="button"
-                  key={revision.id}
-                  onClick={() => onSelectRevision(revision.id)}
-                  aria-label={`查看版本 v${revision.version}`}
-                  className="block w-full px-4 py-3 text-left hover:bg-[#f0f6fc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0969da]"
-                >
-                  <div className="text-sm font-semibold text-[#24292f]">v{revision.version}</div>
-                  <div className="mt-1 text-xs text-[#57606a]">{revision.source} · {formatWorkbenchDateTime(revision.createdAt)}</div>
-                </button>
+                <li key={revision.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectRevision(revision.id)}
+                    aria-label={`查看版本 v${revision.version}`}
+                  >
+                    <strong>v{revision.version}</strong>
+                    <small>{revision.source} · {formatWorkbenchDateTime(revision.createdAt)}</small>
+                  </button>
+                </li>
               ))}
-            </div>
-          ) : <div className="px-4 py-8 text-center text-xs text-[#8c959f]">暂无修订记录</div>}
+            </ol>
+          ) : <p className="dashboard-task-empty">暂无修订记录</p>}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -119,6 +125,7 @@ export function DocumentRevisionPanel({
   open,
   mobileOpen,
   selectedRevisionId,
+  loading = false,
   onOpenChange,
   onMobileOpenChange,
   onSelectRevision,
@@ -126,10 +133,11 @@ export function DocumentRevisionPanel({
   return (
     <>
       {open ? (
-        <aside className="hidden h-full min-h-0 overflow-hidden border-l border-[#d0d7de] xl:block" aria-label="修订记录侧栏">
+        <aside className="dashboard-doc-revisions" aria-label="修订记录侧栏">
           <RevisionPanelBody
             revisions={revisions}
             selectedRevisionId={selectedRevisionId}
+            loading={loading}
             onCollapse={() => onOpenChange(false)}
             onSelectRevision={onSelectRevision}
           />
@@ -140,14 +148,15 @@ export function DocumentRevisionPanel({
         <div className="fixed inset-0 z-50 xl:hidden">
           <button
             type="button"
-            className="absolute inset-0 bg-[#1f2328]/45"
+            className="absolute inset-0 bg-[#17233a]/45"
             aria-label="关闭修订记录遮罩"
             onClick={() => onMobileOpenChange(false)}
           />
-          <aside className="absolute inset-y-0 right-0 w-[min(94vw,520px)] border-l border-[#d0d7de] bg-white shadow-xl" aria-label="移动端修订记录">
+          <aside className="absolute inset-y-0 right-0 w-[min(94vw,520px)] border-l border-[#ccd5e1] bg-white shadow-xl" aria-label="移动端修订记录">
             <RevisionPanelBody
               revisions={revisions}
               selectedRevisionId={selectedRevisionId}
+              loading={loading}
               onCloseMobile={() => onMobileOpenChange(false)}
               onSelectRevision={onSelectRevision}
             />

@@ -95,7 +95,7 @@ function backupPath(transactionId: string, source: string): string {
   return `.humanthread/runtime/sync/${transactionId}/backup/${relative}`;
 }
 
-function resolveSelectedLoopCatalog(catalog: ProjectLoopCatalogV2): {
+function resolveSelectedLoopCatalog(catalog: ProjectLoopCatalogV2, previousManifest: ProjectLoopManifestV2 | null): {
   catalog: ProjectLoopCatalogV2;
   diagnostics: LoopSyncDiagnostic[];
   blockingIssues: LoopSyncDiagnostic[];
@@ -147,6 +147,32 @@ function resolveSelectedLoopCatalog(catalog: ProjectLoopCatalogV2): {
     }
   }
 
+  // Current bindings above are validated exclusively against the platform.
+  // Preserve the separate dependency closure of previously distributed graphs.
+  const historicalLoops = new Map((previousManifest?.publishedLoops ?? []).map(loop => [loop.loopDefinitionId, loop]));
+  const historyQueue = [...selectedVersions.keys()].flatMap(loopId => (historicalLoops.get(loopId)?.publishedVersions ?? [])
+    .map(version => ({ loopId, versionId: version.loopVersionId })));
+  const historyVisited = new Set<string>();
+  while (historyQueue.length > 0) {
+    const item = historyQueue.shift()!;
+    const identity = `${item.loopId}::${item.versionId}`;
+    if (historyVisited.has(identity)) continue;
+    historyVisited.add(identity);
+    const historical = historicalLoops.get(item.loopId);
+    const source = loopsById.get(item.loopId) ?? historical;
+    const version = historical?.publishedVersions.find(candidate => candidate.loopVersionId === item.versionId)
+      ?? source?.publishedVersions.find(candidate => candidate.loopVersionId === item.versionId);
+    if (!source || !version) { reportMissing(item.loopId, item.versionId, "retained history"); continue; }
+    if (!loopsById.has(item.loopId)) { catalog.publishedLoops.push(source); loopsById.set(item.loopId, source); }
+    const current = loopsById.get(item.loopId)!;
+    if (!current.publishedVersions.some(candidate => candidate.loopVersionId === version.loopVersionId)) current.publishedVersions.push(version);
+    const selected = selectedVersions.get(item.loopId) ?? new Set<string>();
+    selected.add(version.loopVersionId); selectedVersions.set(item.loopId, selected);
+    for (const node of version.graph.nodes) {
+      if (node.type === "subloop_call") historyQueue.push({ loopId: node.targetLoopDefinitionId, versionId: node.targetLoopVersionId });
+    }
+  }
+
   return {
     catalog: projectLoopCatalogV2Schema.parse({
       ...catalog,
@@ -173,7 +199,7 @@ export function planProjectLoopSyncV2(input: {
   synchronizedAt?: string;
 }): LoopSyncPlanV2 {
   const catalog = projectLoopCatalogV2Schema.parse(input.catalog);
-  const selection = resolveSelectedLoopCatalog(catalog);
+  const selection = resolveSelectedLoopCatalog(catalog, input.previousManifest && "contractVersion" in input.previousManifest && input.previousManifest.contractVersion === 2 ? projectLoopManifestV2Schema.parse(input.previousManifest) : null);
   const selectedCatalog = selection.catalog;
   const previousV2 = input.previousLock?.schemaVersion === 2
     ? projectLoopLockV2Schema.parse(input.previousLock)

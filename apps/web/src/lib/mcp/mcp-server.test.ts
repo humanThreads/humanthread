@@ -100,6 +100,7 @@ describe("HumanThread MCP server", () => {
       "cancel_task",
       "submit_task_acceptance_evidence",
       "dispatch_task_to_agent",
+      "start_task_loop",
     ]);
     const changeStatus = result.tools.find((tool) => tool.name === "change_task_status");
     expect(changeStatus?.inputSchema).not.toHaveProperty("properties.acceptancePassed");
@@ -479,6 +480,7 @@ describe("HumanThread MCP server", () => {
         commandId: "cmd_question",
         loopNodeAttemptId: "loop_attempt_1",
         body: "是否需要人工确认？",
+        reviewPages: [{ relativePath: "generated/reviews/plan.html", content: "<h1>规划</h1>" }],
       },
     });
 
@@ -487,6 +489,7 @@ describe("HumanThread MCP server", () => {
       actor: { type: "agent", id: "mcp:user_1", runId: "agent_run_1" },
       loopNodeRunId: "node_run_1",
       expectedLoopRunId: "loop_run_1",
+      reviewPages: [{ relativePath: "generated/reviews/plan.html", content: "<h1>规划</h1>" }],
     }));
     expect(resolveActiveAttemptIdentity).toHaveBeenCalledWith("loop_attempt_1");
     expect(result.structuredContent).toEqual(expect.objectContaining({
@@ -604,6 +607,34 @@ describe("HumanThread MCP server", () => {
       taskId: "task_1",
       expectedVersion: 3,
     }));
+  });
+
+  it("starts a Task Loop with the credential actor and an explicit execution target", async () => {
+    const startTaskLoop = vi.fn().mockResolvedValue({ id: "loop_run_mcp", engineKind: "graph_v1" });
+    const client = await connectServer({
+      listWorkbenchSpaces: vi.fn().mockResolvedValue([]),
+      startTaskLoop,
+    } as never);
+    const result = await client.callTool({
+      name: "start_task_loop",
+      arguments: {
+        commandId: "cmd_mcp_loop",
+        taskId: "task_1",
+        bindingId: "binding_task_dev",
+        executionTarget: { type: "local_agent", agentProfileId: "profile_1" },
+      },
+    });
+
+    expect(startTaskLoop).toHaveBeenCalledWith({
+      actorUserId: "user_1",
+      taskId: "task_1",
+      commandId: "cmd_mcp_loop",
+      bindingId: "binding_task_dev",
+      executionTarget: { type: "local_agent", agentProfileId: "profile_1" },
+    });
+    expect(result.structuredContent).toEqual({
+      result: { id: "loop_run_mcp", engineKind: "graph_v1" },
+    });
   });
 
   it("submits acceptance evidence through the authenticated MCP tool", async () => {

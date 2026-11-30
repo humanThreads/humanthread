@@ -41,6 +41,37 @@ function event(overrides: Partial<PersistedLoopEvent> = {}): PersistedLoopEvent 
 }
 
 describe("persisted Loop run projection", () => {
+  it("resumes a failed run at its failed node with a fresh counter budget", () => {
+    const failed = createLoopRunViewerProjection({
+      ...projectionAt12(),
+      run: { ...projectionAt12().run, status: "exhausted", repeatCount: 3, transitionCount: 6, stopReason: "max_repeat_count_exhausted" },
+      nodes: projectionAt12().nodes.map((node) => node.nodeKey === "work"
+        ? { ...node, status: "failed", waitingReason: null }
+        : node),
+    });
+
+    const result = applyPersistedLoopEvent(failed, event({
+      eventType: "loop.run.resumed",
+      aggregateType: "run",
+      aggregateId: "run_1",
+      payload: {
+        loopRunId: "run_1",
+        nodeKey: "work",
+        nodeRunId: "node_work_2",
+        activationNo: 2,
+        previousStatus: "exhausted",
+        countersReset: true,
+      },
+    }));
+
+    expect(result.run).toMatchObject({ status: "running", transitionCount: 0, repeatCount: 0, stopReason: null });
+    expect(result.nodes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ nodeKey: "work", status: "ready", currentNodeRunId: "node_work_2" }),
+    ]));
+    // Already successful stages above the failed node stay completed.
+    expect(result.nodes.find((node) => node.nodeKey === "review")?.status).toBe("running");
+  });
+
   it("applies a contiguous persisted gate route and marks its feedback traversal active", () => {
     const result = applyPersistedLoopEvent(createLoopRunViewerProjection(projectionAt12()), event());
 

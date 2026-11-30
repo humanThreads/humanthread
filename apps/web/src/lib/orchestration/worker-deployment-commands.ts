@@ -28,7 +28,7 @@ export const workerDeploymentConfigurationSchema = z.object({
   runtimeEnvironment: workerRuntimeEnvironmentSchema.default(defaultWorkerRuntimeEnvironment("custom")),
   poolName: z.string().trim().min(1).max(191).optional(),
   poolToken: z.string().trim().min(1).max(4096).optional(),
-  platformUrl: z.string().url().max(1024).optional(),
+  platformUrl: z.string().url().max(1024),
 }).strict().refine((value) => value.minReplicas <= value.maxReplicas, { message: "最小副本数不能大于最大副本数", path: ["maxReplicas"] }).superRefine((value, context) => {
   if (value.runtime === "kubernetes" && !value.namespace) context.addIssue({ code: "custom", message: "Kubernetes 必须指定 namespace", path: ["namespace"] });
 });
@@ -230,7 +230,7 @@ spec:
             - name: HT_WORKER_POOL_ID
               value: "${configuration.poolId}"
             - name: HT_PLATFORM_URL
-              value: "${configuration.platformUrl ?? "http://localhost:3000"}"
+              value: "${configuration.platformUrl}"
             - name: HT_WORKER_RUNTIME
               value: "kubernetes"
             - name: HT_WORKER_INSTANCE_ID

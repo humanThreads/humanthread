@@ -43,7 +43,7 @@ describe("project creation", () => {
     })).toEqual({ selectedPresetKeys: ["研发交付"], defaultPresetKey: "研发交付" });
   });
 
-  it("links each project to its Loop settings", () => {
+  it("links each project row directly to its project hub", () => {
     render(<ProjectCenter projects={[{
       id: "project_1",
       spaceId: "space_company",
@@ -61,13 +61,13 @@ describe("project creation", () => {
       updatedAt: new Date("2026-07-31T00:00:00.000Z"),
     }]} spaceLabel="研发公司" />);
 
-    expect(screen.getByRole("link", { name: "Loop" }).getAttribute("href")).toBe("/projects/project_1/loops");
+    expect(screen.getByRole("link", { name: /HumanThread/u }).getAttribute("href")).toBe("/projects/project_1");
   });
 
-  it.each(["新建项目", "创建项目"])("opens the project dialog from %s", async (label) => {
+  it("opens the project dialog from the empty state", async () => {
     const user = userEvent.setup();
     render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" />);
-    await user.click(screen.getByRole("button", { name: label }));
+    await user.click(screen.getByRole("button", { name: "创建项目" }));
     expect(screen.getByRole("dialog", { name: "新建项目" })).toBeTruthy();
   });
 
@@ -75,8 +75,7 @@ describe("project creation", () => {
     const user = userEvent.setup();
     const onCreated = vi.fn();
     vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ ok: true, result: { projectId: "project_new", version: 1 } }), { status: 201, headers: { "content-type": "application/json" } }));
-    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" onProjectCreated={onCreated} />);
-    await user.click(screen.getByRole("button", { name: "新建项目" }));
+    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" initialCreateOpen onProjectCreated={onCreated} />);
     await user.type(screen.getByLabelText("项目名称"), "文档平台");
     await user.type(screen.getByLabelText("项目目标"), "统一知识交付");
     await user.selectOptions(screen.getByLabelText("项目负责人"), "user_2");
@@ -105,8 +104,7 @@ describe("project creation", () => {
       }), { status: 200, headers: { "content-type": "application/json" } }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, result: { projectId: "project_new", version: 1 } }), { status: 201, headers: { "content-type": "application/json" } }));
 
-    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" />);
-    await user.click(screen.getByRole("button", { name: "新建项目" }));
+    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" initialCreateOpen />);
     await screen.findByRole("option", { name: "分支开发" });
     await user.type(screen.getByLabelText("项目名称"), "Atlas");
     await user.type(screen.getByLabelText("项目目标"), "Ship Atlas");
@@ -136,8 +134,7 @@ describe("project creation", () => {
       templates: [{ key: "custom_branch_abc", kind: "branch-development", name: "团队分支", version: 2, origin: "space" }],
       agentProfiles: [{ id: "profile_release", name: "Release Agent", provider: "codex" }],
     } }), { status: 200, headers: { "content-type": "application/json" } }));
-    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" />);
-    await user.click(screen.getByRole("button", { name: "新建项目" }));
+    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" initialCreateOpen />);
     await screen.findByRole("option", { name: "团队分支" });
     await user.selectOptions(screen.getByLabelText("开发模式"), "custom_branch_abc:2");
     expect(screen.getByLabelText("生产分支")).toBeTruthy();
@@ -155,8 +152,7 @@ describe("project creation", () => {
       ],
       agentProfiles: [{ id: "profile_release", name: "Release Agent", provider: "codex" }],
     } }), { status: 200, headers: { "content-type": "application/json" } }));
-    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" />);
-    await user.click(screen.getByRole("button", { name: "新建项目" }));
+    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" initialCreateOpen />);
     await screen.findByRole("option", { name: "团队分支" });
     await user.selectOptions(screen.getByLabelText("开发模式"), "custom_branch_abc:2");
     expect(await screen.findByText("创建任务分支")).toBeTruthy();
@@ -179,8 +175,7 @@ describe("project creation", () => {
       }],
       agentProfiles: [{ id: "profile_release", name: "Release Agent", provider: "codex" }],
     } }), { status: 200, headers: { "content-type": "application/json" } }));
-    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" />);
-    await user.click(screen.getByRole("button", { name: "新建项目" }));
+    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" initialCreateOpen />);
     await screen.findByRole("option", { name: "分支开发" });
     await user.selectOptions(screen.getByLabelText("开发模式"), "branch-development:1");
     const presets = screen.getByRole("listbox", { name: "项目 Loop 组预设" }) as HTMLSelectElement;
@@ -193,8 +188,7 @@ describe("project creation", () => {
 
   it("closes without submitting when cancel is selected", async () => {
     const user = userEvent.setup();
-    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" />);
-    await user.click(screen.getByRole("button", { name: "新建项目" }));
+    render(<ProjectCenter projects={[]} spaceLabel="研发公司" spaces={spaces} managers={managers} initialSpaceId="space_company" initialCreateOpen />);
     await user.click(screen.getByRole("button", { name: "取消" }));
 
     expect(fetch).not.toHaveBeenCalled();

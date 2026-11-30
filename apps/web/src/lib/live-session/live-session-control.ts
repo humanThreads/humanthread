@@ -1,7 +1,9 @@
 import {
   createLiveSessionInputSchema,
   liveSessionViewSchema,
+  normalizeAgentProvider,
   type CreateLiveSessionInput,
+  type AgentProvider,
   type LiveSessionView,
 } from "../../../../../packages/shared/src/index";
 
@@ -63,6 +65,7 @@ export interface LiveSessionRecord {
   journal: LiveSessionJournal;
   /** Immutable snapshot of the user's model choice; null means "use the resolved default". */
   modelSelection: {
+    provider: AgentProvider;
     siteId: string;
     model: string;
     reasoningEffort: string;
@@ -79,6 +82,7 @@ export interface LiveSessionRecord {
 export type LiveSessionModelSite = {
   id: string;
   name: string;
+  provider: AgentProvider;
   models: Array<{ name: string; label: string }>;
 };
 
@@ -92,10 +96,18 @@ export interface LiveSessionControlDependencies {
     /** Present when the user chose a model; the selection can stand on its own. */
     selection?: { siteId: string; model: string; reasoningEffort: string } | null;
   }): Promise<{
+    provider: AgentProvider;
     endpoint: string;
     apiKey: string;
     model: string;
     reasoningEffort: string;
+    projectMcpServers?: Array<{
+      id: string;
+      name: string;
+      transport: "streamable_http" | "stdio";
+      [key: string]: unknown;
+    }>;
+    projectMcpEnvironment?: Record<string, string>;
   }>;
   listModelSites?(input: { userId: string; projectId: string }): Promise<LiveSessionModelSite[]>;
   recordModelAudit?(input: {
@@ -166,6 +178,7 @@ export function projectLiveSessionView(
     // than failing the whole response.
     model: record.modelSelection && modelSiteName
       ? {
+          provider: record.modelSelection.provider,
           siteId: record.modelSelection.siteId,
           siteName: modelSiteName,
           model: record.modelSelection.model,
@@ -250,6 +263,7 @@ export function createLiveSessionControl(
           throw liveSessionError("model_selection_invalid", "所选模型不在站点的模型清单中，请重新选择");
         }
         resolvedModelSelection = {
+          provider: normalizeAgentProvider(input.modelSelection.provider),
           siteId: site.id,
           model: input.modelSelection.model,
           reasoningEffort: input.modelSelection.reasoningEffort,
@@ -377,12 +391,20 @@ export function createLiveSessionControl(
     resolveDirectWorkerRuntime(input: {
       projectId: string;
       selection?: { siteId: string; model: string; reasoningEffort: string } | null;
-    }): Promise<{
-      endpoint: string;
-      apiKey: string;
-      model: string;
-      reasoningEffort: string;
-    }> {
+  }): Promise<{
+    provider: AgentProvider;
+    endpoint: string;
+    apiKey: string;
+    model: string;
+    reasoningEffort: string;
+    projectMcpServers?: Array<{
+      id: string;
+      name: string;
+      transport: "streamable_http" | "stdio";
+      [key: string]: unknown;
+    }>;
+    projectMcpEnvironment?: Record<string, string>;
+  }> {
       if (!dependencies.resolveDirectWorkerRuntime) {
         throw liveSessionError("worker_direct_runtime_missing", "Direct Worker runtime is unavailable");
       }

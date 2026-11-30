@@ -12,6 +12,7 @@ type FailureDecisionBase<D extends FailureDisposition = FailureDisposition> = {
   code: string;
   reasonCode: string;
   attemptNo: number;
+  retryBudgetAttemptNo?: number;
   maxRetries: number;
 };
 
@@ -37,6 +38,8 @@ export type FailureFeedbackRoute = {
 export type DecideLoopFailureInput = {
   result: Pick<LoopNodeResult, "output" | "effectReceipts" | "failure" | "outcome">;
   attemptNo: number;
+  /** Physical Attempt identities include turns paused for human input. */
+  retryBudgetAttemptNo?: number;
   loopMaxRetries?: number;
   nodeMaxRetries?: number;
   feedbackRoute?: FailureFeedbackRoute | null;
@@ -100,6 +103,7 @@ function inferredCategory(code: string): FailureCategory {
   if (DEPENDENCY_CODES.has(upper) || /missing_(?:source|dependency)|source_unavailable/u.test(upper)) {
     return "dependency_unavailable";
   }
+  if (lower === "stage_artifact_ambiguous") return "deterministic_execution";
   if (/clarif|unclear|ambiguous|question/u.test(lower)) return "requirement_unclear";
   if (/permission|policy|forbidden|unauthori[sz]ed|access_denied/u.test(lower)) return "permission_or_policy";
   if (/cancel/u.test(lower)) return "cancelled";
@@ -129,6 +133,13 @@ function baseDecision<D extends FailureDisposition>(
 }
 
 export function decideLoopFailure(input: DecideLoopFailureInput): FailureDecision {
+  const decision = classifyLoopFailure(input);
+  return input.retryBudgetAttemptNo === undefined
+    ? decision
+    : { ...decision, retryBudgetAttemptNo: input.retryBudgetAttemptNo };
+}
+
+function classifyLoopFailure(input: DecideLoopFailureInput): FailureDecision {
   const failure = input.failure ?? input.result.failure;
   const code = failureCode(input, failure);
   const category = failure?.categoryHint ?? inferredCategory(code);
@@ -137,12 +148,13 @@ export function decideLoopFailure(input: DecideLoopFailureInput): FailureDecisio
     ...(input.nodeMaxRetries === undefined ? {} : { nodeMaxRetries: input.nodeMaxRetries }),
   });
   const attemptNo = Number.isInteger(input.attemptNo) && input.attemptNo > 0 ? input.attemptNo : 1;
+  const retryBudgetAttemptNo = input.retryBudgetAttemptNo ?? attemptNo;
 
   if (category === "transient_technical" && TRANSIENT_FAILURE_CODES.has(code.toLowerCase())) {
     if (hasNonRepeatableEffectReceipt(input.result.effectReceipts)) {
       return baseDecision("open_intervention", category, code, "non_repeatable_effect", attemptNo, maxRetries);
     }
-    if (attemptNo <= maxRetries) {
+    if (retryBudgetAttemptNo <= maxRetries) {
       const retryAfterMs = failure?.retryHint?.retryAfterMs;
       return {
         ...baseDecision("retry_attempt", category, code, "transient_failure", attemptNo, maxRetries),

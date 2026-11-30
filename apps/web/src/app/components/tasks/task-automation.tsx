@@ -1,16 +1,17 @@
 "use client";
 
-import { Ban, Bot, ChevronDown, ChevronRight, ExternalLink, Pause, Play, RotateCcw } from "lucide-react";
+import { Ban, Bot, ChevronDown, ChevronRight, ExternalLink, Pause, Play, RotateCcw, Send, Target } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { LoopRunSummary } from "../loops/loop-run-summary";
 import { createTaskCommandId } from "../../../lib/tasks/task-command-id";
+import { serializeLoopExecutionOption } from "../../../lib/orchestration/execution-target";
 
 interface AgentProfileOption { id: string; name: string; provider: string; status: string }
 interface AgentRunSummary { id: string; status: string; createdAt: Date | string; agentProfile: { id: string; name: string; provider: string } }
 interface LoopRunSummary { id: string; status: string; statusReason?: string | null; currentIteration: number; stopReason: string | null; version: number }
-interface ExecutionOption { type: "local_agent" | "linux_worker_pool"; id: string; displayName: string; ready: boolean; reason: string | null }
+interface ExecutionOption { type: "execution_gateway" | "local_agent" | "linux_worker_pool"; id: string; displayName: string; ready: boolean; reason: string | null }
 const TERMINAL_LOOP_STATUSES = new Set(["cancelled", "completed", "failed", "exhausted"]);
 
 export function TaskAutomation({ taskId, version, canDispatch, agentProfiles, agentRun, loopRun, onVersionChange }: {
@@ -69,7 +70,7 @@ export function TaskAutomation({ taskId, version, canDispatch, agentProfiles, ag
     }
     setPending(true); setMessage(null);
     try {
-      const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/loop`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ command, ...(loopRun && command !== "start" ? { loopRunId: loopRun.id } : {}), ...(command === "start" ? { commandId: createTaskCommandId(), executionTarget: selectedTarget?.type === "linux_worker_pool" ? { type: selectedTarget.type, workerPoolId: selectedTarget.id } : { type: "local_agent", agentProfileId: selectedTarget?.id } } : {}) }) });
+      const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/loop`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ command, ...(loopRun && command !== "start" ? { loopRunId: loopRun.id } : {}), ...(command === "start" && selectedTarget ? { commandId: createTaskCommandId(), executionTarget: serializeLoopExecutionOption(selectedTarget) } : {}) }) });
       const body = await response.json() as { ok: boolean; result?: { id?: string }; error?: string };
       if (!response.ok || !body.ok) throw new Error(body.error ?? "Loop 操作失败");
       if (command === "start" && body.result?.id) {
@@ -99,19 +100,19 @@ export function TaskAutomation({ taskId, version, canDispatch, agentProfiles, ag
     finally { setPending(false); }
   }
 
-  return <section className="border-t border-[#d0d7de] bg-white">
+  return <section className="dashboard-automation">
     <div className="flex min-w-0 items-center">
-      <button type="button" aria-label={open ? "收起自动化详情" : "展开自动化详情"} onClick={() => setOpen((value) => !value)} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-4 text-left text-sm font-semibold"><Bot size={15} className="shrink-0 text-[#57606a]" /><span className="min-w-0 truncate">{summary}</span><span className="ml-auto shrink-0 text-[#8c959f]">{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</span></button>
-      {canStartLoop ? <button type="button" aria-label={loopRun ? "重新启动任务 Loop" : "启动任务 Loop"} title={loopRun ? "重新启动任务 Loop" : "启动任务 Loop"} disabled={pending} onClick={() => void loopCommand("start")} className="mr-3 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-[#d0d7de] bg-white px-2 text-xs font-semibold text-[#24292f]">{loopRun ? <RotateCcw size={13} /> : <Play size={13} />}<span>{loopRun ? "重新启动" : "启动"}</span></button> : null}
+      <button type="button" aria-label={open ? "收起自动化详情" : "展开自动化详情"} onClick={() => setOpen((value) => !value)} className="dashboard-automation__summary"><Bot size={15} /><span className="min-w-0 truncate">{summary}</span><span className="dashboard-automation__chevron">{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</span></button>
+      {canStartLoop ? <button type="button" aria-label={loopRun ? "重新启动任务 Loop" : "启动任务 Loop"} title={loopRun ? "重新启动任务 Loop" : "启动任务 Loop"} disabled={pending} onClick={() => void loopCommand("start")} className="dashboard-secondary-button dashboard-automation__start">{loopRun ? <RotateCcw size={13} /> : <Play size={13} />}<span>{loopRun ? "重新启动" : "启动"}</span></button> : null}
     </div>
-    {open ? <div className="grid gap-3 border-t border-[#d8dee4] bg-[#f6f8fa] p-4 text-sm">
-      {agentRun && !loopRun ? <div className="flex items-center justify-between"><span>{agentRun.agentProfile.name} · {agentRun.status}</span><Link aria-label="查看运行详情" title="查看运行详情" href={`/agents?runId=${agentRun.id}`} className="grid h-8 w-8 place-items-center rounded-md border border-[#d0d7de] bg-white"><ExternalLink size={14} /></Link></div> : null}
-      {loopRun ? <div className="grid gap-2"><LoopRunSummary loopRun={{ id: loopRun.id, status: loopRun.status }} /><div className="flex flex-wrap items-center gap-2"><span className="mr-auto text-xs text-[#57606a]">Loop 迭代 {loopRun.currentIteration}</span>{canDispatch && loopRun.status === "running" ? <button disabled={pending} onClick={() => void loopCommand("pause")} className="inline-flex h-8 items-center gap-1 rounded-md border border-[#d0d7de] bg-white px-2"><Pause size={13} />暂停</button> : null}{canDispatch && loopRun.status === "paused" ? <button disabled={pending} onClick={() => void loopCommand("resume")} className="inline-flex h-8 items-center gap-1 rounded-md border border-[#d0d7de] bg-white px-2"><Play size={13} />继续</button> : null}{loopCanCancel ? <button disabled={pending} onClick={() => void cancelLoop()} className="inline-flex h-8 items-center gap-1 rounded-md border border-[#f1aeb5] bg-white px-2 text-[#cf222e]"><Ban size={13} />取消 Loop</button> : null}</div></div> : null}
-      {newLoopRunId ? <Link href={`/loop-runs/${encodeURIComponent(newLoopRunId)}`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#d0d7de] bg-white px-2 text-xs font-semibold text-[#24292f]"><ExternalLink size={13} />进入 Loop 工作流</Link> : null}
-      {canStartLoop && executionOptions.length > 0 ? <div className="grid gap-2"><label className="text-xs font-semibold text-[#57606a]" htmlFor="loop-execution-target">执行目标</label><select id="loop-execution-target" aria-label="Loop 执行目标" value={executionTargetKey} onChange={(event) => setExecutionTargetKey(event.target.value)} className="h-9 rounded-md border border-[#d0d7de] bg-white px-2">{executionOptions.map((option) => <option key={targetKey(option)} value={targetKey(option)} disabled={!option.ready}>{option.displayName}{option.ready ? "" : `（${option.reason ?? "不可用"}）`}</option>)}</select></div> : null}
-      {canStartLoop && executionOptions.length === 0 ? <button type="button" disabled={pending} onClick={() => void loadExecutionOptions().catch((error: unknown) => setMessage(error instanceof Error ? error.message : "执行目标暂不可用"))} className="w-fit text-xs font-semibold text-[#0969da]">选择执行目标</button> : null}
-      {canDispatch && !loopRun && agentProfiles.length ? <div className="flex flex-wrap items-center gap-2"><select aria-label="执行 Agent" value={agentProfileId} onChange={(event) => setAgentProfileId(event.target.value)} className="h-9 min-w-44 rounded-md border border-[#d0d7de] bg-white px-2"><option value="">选择 Agent</option>{agentProfiles.filter((profile) => profile.status === "active").map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {profile.provider}</option>)}</select><button disabled={pending || !agentProfileId} onClick={() => void dispatch()} className="h-9 rounded-md bg-[#1f883d] px-3 font-semibold text-white">交给 Agent</button></div> : null}
-      {message ? <div role={message.includes("失败") ? "alert" : "status"} className="text-xs text-[#57606a]">{message}</div> : null}
+    {open ? <div className="dashboard-automation__body">
+      {agentRun && !loopRun ? <div className="dashboard-automation__run-row"><span>{agentRun.agentProfile.name} · {agentRun.status}</span><Link aria-label="查看运行详情" title="查看运行详情" href={`/agents?runId=${agentRun.id}`} className="dashboard-icon-button"><ExternalLink size={14} /></Link></div> : null}
+      {loopRun ? <div className="dashboard-automation__loop"><LoopRunSummary loopRun={{ id: loopRun.id, status: loopRun.status }} /><div className="dashboard-automation__actions"><span>Loop 迭代 {loopRun.currentIteration}</span>{canDispatch && loopRun.status === "running" ? <button disabled={pending} onClick={() => void loopCommand("pause")} className="dashboard-secondary-button"><Pause size={13} />暂停</button> : null}{canDispatch && loopRun.status === "paused" ? <button disabled={pending} onClick={() => void loopCommand("resume")} className="dashboard-secondary-button"><Play size={13} />继续</button> : null}{loopCanCancel ? <button disabled={pending} onClick={() => void cancelLoop()} className="dashboard-secondary-button dashboard-secondary-button--danger"><Ban size={13} />取消 Loop</button> : null}</div></div> : null}
+      {newLoopRunId ? <Link href={`/loop-runs/${encodeURIComponent(newLoopRunId)}`} className="dashboard-secondary-button"><ExternalLink size={13} />进入 Loop 工作流</Link> : null}
+      {canStartLoop && executionOptions.length > 0 ? <label className="dashboard-automation__field" htmlFor="loop-execution-target"><span><Target size={13} />执行目标</span><select id="loop-execution-target" aria-label="Loop 执行目标" value={executionTargetKey} onChange={(event) => setExecutionTargetKey(event.target.value)}>{executionOptions.map((option) => <option key={targetKey(option)} value={targetKey(option)} disabled={!option.ready}>{option.displayName}{option.ready ? "" : `（${option.reason ?? "不可用"}）`}</option>)}</select></label> : null}
+      {canStartLoop && executionOptions.length === 0 ? <button type="button" disabled={pending} onClick={() => void loadExecutionOptions().catch((error: unknown) => setMessage(error instanceof Error ? error.message : "执行目标暂不可用"))} className="dashboard-secondary-button dashboard-automation__target"><Target size={13} />选择执行目标</button> : null}
+      {canDispatch && !loopRun && agentProfiles.length ? <div className="dashboard-automation__dispatch"><label className="dashboard-automation__field"><span><Bot size={13} />执行 Agent</span><select aria-label="执行 Agent" value={agentProfileId} onChange={(event) => setAgentProfileId(event.target.value)}><option value="">选择 Agent</option>{agentProfiles.filter((profile) => profile.status === "active").map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {profile.provider}</option>)}</select></label><button disabled={pending || !agentProfileId} onClick={() => void dispatch()} className="dashboard-primary-button"><Send size={13} />交给 Agent</button></div> : null}
+      {message ? <div role={message.includes("失败") ? "alert" : "status"} className="dashboard-automation__message">{message}</div> : null}
     </div> : null}
   </section>;
 }

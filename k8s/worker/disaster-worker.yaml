@@ -2,7 +2,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: humanthread-disaster-worker-state
-  namespace: humanthread
+  namespace: etl
 spec:
   accessModes: [ReadWriteOnce]
   resources:
@@ -13,7 +13,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: humanthread-disaster-worker
-  namespace: humanthread
+  namespace: etl
 spec:
   replicas: 1
   selector:
@@ -24,10 +24,10 @@ spec:
     spec:
       nodeName: k8snode18
       imagePullSecrets:
-        - name: registry-credentials
+        - name: harbor-registry
       containers:
         - name: worker
-          image: ghcr.io/humanthreads/humanthread-disaster-worker:__TAG__
+          image: internal.example.com/library/humanthread-disaster-worker:__TAG__
           env:
             - { name: HT_PLATFORM_URL, value: http://localhost:3000 }
             - { name: HT_WORKER_POOL_NAME, value: disaster }
@@ -35,6 +35,14 @@ spec:
             - { name: HT_MAX_CONCURRENT_RUNS, value: "2" }
             - name: HT_WORKER_CAPABILITIES
               value: '{"workspace":true,"files":true,"commands":true,"gpu":true,"unity":true,"unity_build":true}'
+            - name: HT_WORKER_RESOURCES
+              value: '{"cpu":4,"memoryMb":16384,"gpu":1,"diskMb":102400}'
+            - name: HT_WORKER_NETWORK_POLICIES
+              value: '[]'
+            - name: HT_WORKER_ASSET_KINDS
+              value: '["text","image","video","node"]'
+            - name: HT_WORKER_SECRET_SCOPES
+              value: '["project"]'
             - { name: HT_WORKER_HEALTH_PORT, value: "8080" }
             - { name: HT_GPU_CONCURRENCY, value: "1" }
             - { name: HT_UNITY_BUILD_CONCURRENCY, value: "1" }

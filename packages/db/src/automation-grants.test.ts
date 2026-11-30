@@ -169,6 +169,17 @@ describe("automation grant lifecycle", () => {
     expect(fixture.tx.automationGrant.create).not.toHaveBeenCalled();
   });
 
+  it("accepts local grants for Worker-owned standard actions", async () => {
+    fixture.binding.activeVersion.graph.nodes[1] = {
+      key: "code", label: "同步规则", type: "platform_action", executionTarget: "worker",
+      action: "worker.git.sync", offlinePolicy: "online_required",
+    } as never;
+    await expect(createAutomationGrant({
+      actorUserId: "user_1", projectId: "project_1", commandId: "worker_sync_grant",
+      grant, confirmationFingerprint: fingerprintAutomationGrant(grant),
+    }, fixture.dependencies)).resolves.toMatchObject({ status: "active" });
+  });
+
   it("rejects grants confirmed against an obsolete policy version", async () => {
     const obsoletePolicy = { ...grant, policyVersion: "loop_policy_v1" };
 

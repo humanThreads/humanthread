@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { assertCanWriteSpace, prisma } from "@humanthread/db";
+import { isAgentProvider, type AgentProvider } from "@humanthread/shared";
 
 export type AgentProfileStatus = "active" | "disabled";
-export type AgentProfileProvider = "codex" | "claude";
+export type AgentProfileProvider = AgentProvider;
 
 export interface AgentProfileCommandRecord {
   id: string;
@@ -24,6 +25,7 @@ export interface AgentProfileCommandDependencies {
     createdById: string;
   }): Promise<AgentProfileCommandRecord>;
   updateProfileStatus(input: { profileId: string; status: AgentProfileStatus }): Promise<AgentProfileCommandRecord>;
+  updateProfileModel?(input: { profileId: string; model: string | null }): Promise<AgentProfileCommandRecord>;
 }
 
 const defaultDependencies: AgentProfileCommandDependencies = {
@@ -41,6 +43,18 @@ const defaultDependencies: AgentProfileCommandDependencies = {
   }) as Promise<AgentProfileCommandRecord | null>,
   createProfile: (input) => prisma.agentProfile.create({
     data: input,
+    select: {
+      id: true,
+      spaceId: true,
+      name: true,
+      provider: true,
+      status: true,
+      model: true,
+    },
+  }) as Promise<AgentProfileCommandRecord>,
+  updateProfileModel: (input) => prisma.agentProfile.update({
+    where: { id: input.profileId },
+    data: { model: input.model },
     select: {
       id: true,
       spaceId: true,
@@ -71,6 +85,7 @@ export async function createSpaceAgentProfile(input: {
   name: string;
   provider: AgentProfileProvider;
   model?: string | null;
+  providerConfig?: Prisma.InputJsonValue;
 }, dependencies: AgentProfileCommandDependencies = defaultDependencies): Promise<AgentProfileCommandRecord> {
   const name = requiredText(input.name, "Agent Profile name", 191);
   const provider = requiredProvider(input.provider);
@@ -95,7 +110,7 @@ export async function createSpaceAgentProfile(input: {
     model,
     capabilities: ["structured_result"],
     defaultExecutionPolicy: {},
-    providerConfig: {},
+    providerConfig: input.providerConfig ?? {},
     createdById: input.actorUserId,
   });
 }
@@ -124,7 +139,7 @@ function assertProfileManager(role: string): void {
 }
 
 function requiredProvider(value: string): AgentProfileProvider {
-  if (value !== "codex" && value !== "claude") {
+  if (!isAgentProvider(value)) {
     throw commandError("validation_failed", "Agent Profile provider is invalid");
   }
   return value;
@@ -150,4 +165,28 @@ function optionalText(value: unknown, field: string, maxLength: number): string 
 
 function commandError(code: string, message: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
+}
+
+/**
+ * 设置智能员工的默认模型。
+ *
+ * 优先级约定：角色级 modelRefs 若已配置会覆盖这里的默认值；
+ * 两者都没有时回退网关的团队默认模型。传 null 表示清空默认模型。
+ */
+export async function setSpaceAgentProfileModel(input: {
+  actorUserId: string;
+  commandId: string;
+  agentProfileId: string;
+  model: string | null;
+}, dependencies: AgentProfileCommandDependencies = defaultDependencies): Promise<AgentProfileCommandRecord> {
+  requiredText(input.commandId, "Agent Profile command id", 128);
+  const profileId = requiredText(input.agentProfileId, "Agent Profile id", 96);
+  const model = optionalText(input.model, "Agent Profile model", 191);
+  const profile = await dependencies.loadProfile({ profileId });
+  if (!profile) throw commandError("not_found", "Agent Profile not found");
+  const access = await dependencies.assertCanWriteSpace({ userId: input.actorUserId, spaceId: profile.spaceId });
+  assertProfileManager(access.role);
+  if (profile.model === model) return profile;
+  if (!dependencies.updateProfileModel) throw commandError("unsupported", "Agent Profile model update is unavailable");
+  return dependencies.updateProfileModel({ profileId, model });
 }

@@ -155,17 +155,17 @@ export function ProjectScheduledTaskDialog({
       if (!nextOpen && !pending) closeDialog();
     }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[70] bg-[#24292f66]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-[70] max-h-[calc(100vh-1.5rem)] w-[calc(100%-1.5rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-[#d0d7de] bg-white shadow-xl outline-none sm:max-h-[calc(100vh-2rem)] sm:w-[calc(100%-2rem)]">
-        <header className="flex items-center justify-between gap-3 border-b border-[#d0d7de] bg-[#f6f8fa] px-4 py-3">
+        <Dialog.Overlay className="fixed inset-0 z-[70] bg-[#17233a66]" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-[70] max-h-[calc(100vh-1.5rem)] w-[calc(100%-1.5rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-[#ccd5e1] bg-white shadow-xl outline-none sm:max-h-[calc(100vh-2rem)] sm:w-[calc(100%-2rem)]">
+        <header className="flex items-center justify-between gap-3 border-b border-[#ccd5e1] bg-[#f2f5fa] px-4 py-3">
           <div>
-            <Dialog.Title className="text-sm font-semibold text-[#24292f]">{title}</Dialog.Title>
+            <Dialog.Title className="text-sm font-semibold text-[#17233a]">{title}</Dialog.Title>
             <Dialog.Description className="sr-only">配置定时任务的调度、Loop、内容来源和执行目标。</Dialog.Description>
           </div>
           <button
             type="button"
             aria-label={`关闭${title}`}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[#57606a] hover:bg-white hover:text-[#24292f]"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[#5d6b83] hover:bg-white hover:text-[#17233a]"
             onClick={closeDialog}
           >
             <X aria-hidden="true" size={16} />
@@ -180,7 +180,7 @@ export function ProjectScheduledTaskDialog({
           }}
         >
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-[#24292f]">
+            <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-[#17233a]">
               名称
               <input
                 aria-label="名称"
@@ -190,10 +190,10 @@ export function ProjectScheduledTaskDialog({
                   setName(event.currentTarget.value);
                   setError(null);
                 }}
-                className="min-h-9 min-w-0 rounded-md border border-[#8c959f] px-3 py-2 text-sm font-normal text-[#24292f] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+                className="min-h-9 min-w-0 rounded-md border border-[#97a5b7] px-3 py-2 text-sm font-normal text-[#17233a] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
               />
             </label>
-            <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-[#24292f]">
+            <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-[#17233a]">
               说明
               <textarea
                 aria-label="说明"
@@ -201,13 +201,13 @@ export function ProjectScheduledTaskDialog({
                 maxLength={10_000}
                 rows={2}
                 onChange={(event) => setDescription(event.currentTarget.value)}
-                className="min-h-[58px] min-w-0 resize-y rounded-md border border-[#8c959f] px-3 py-2 text-sm font-normal text-[#24292f] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+                className="min-h-[58px] min-w-0 resize-y rounded-md border border-[#97a5b7] px-3 py-2 text-sm font-normal text-[#17233a] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
               />
             </label>
           </div>
 
           <fieldset className="grid min-w-0 gap-2">
-            <legend className="text-sm font-semibold text-[#24292f]">Loop</legend>
+            <legend className="text-sm font-semibold text-[#17233a]">Loop</legend>
             {unavailableLoop ? (
               <p role="alert" className="rounded-md border border-[#f1aeb5] bg-[#fff5f5] px-3 py-2 text-xs leading-5 text-[#cf222e]">
                 原 Loop“{unavailableLoop.name}”已不再启用或可用，请选择当前启用的 Loop 后再保存。
@@ -218,7 +218,7 @@ export function ProjectScheduledTaskDialog({
             ) : (
               <div className="grid gap-2 sm:grid-cols-2">
                 {enabledLoops.map((option) => (
-                  <label key={option.id} className="flex min-w-0 cursor-pointer items-start gap-2 rounded-md border border-[#d0d7de] px-3 py-2 text-sm text-[#24292f] hover:bg-[#f6f8fa]">
+                  <label key={option.id} className="flex min-w-0 cursor-pointer items-start gap-2 rounded-md border border-[#ccd5e1] px-3 py-2 text-sm text-[#17233a] hover:bg-[#f2f5fa]">
                     <input
                       type="radio"
                       name="scheduled-task-loop"
@@ -232,9 +232,9 @@ export function ProjectScheduledTaskDialog({
                       className="mt-1"
                     />
                     <span className="min-w-0">
-                      <span className="mr-2 rounded-full border border-[#d0d7de] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#57606a]">{scopeLabel(option.scope)}</span>
+                      <span className="mr-2 rounded-full border border-[#ccd5e1] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#5d6b83]">{scopeLabel(option.scope)}</span>
                       <span className="break-words font-semibold">{option.name}</span>
-                      <span className="mt-1 block text-xs text-[#57606a]">v{option.versionNumber}</span>
+                      <span className="mt-1 block text-xs text-[#5d6b83]">v{option.versionNumber}</span>
                     </span>
                   </label>
                 ))}
@@ -243,7 +243,7 @@ export function ProjectScheduledTaskDialog({
           </fieldset>
 
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_180px]">
-            <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-[#24292f]">
+            <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-[#17233a]">
               Cron
               <input
                 aria-label="Cron"
@@ -251,10 +251,10 @@ export function ProjectScheduledTaskDialog({
                 maxLength={191}
                 spellCheck={false}
                 onChange={(event) => setCronExpression(event.currentTarget.value)}
-                className="min-h-9 min-w-0 rounded-md border border-[#8c959f] px-3 py-2 font-mono text-sm font-normal text-[#24292f] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+                className="min-h-9 min-w-0 rounded-md border border-[#97a5b7] px-3 py-2 font-mono text-sm font-normal text-[#17233a] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
               />
             </label>
-            <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-[#24292f]">
+            <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-[#17233a]">
               时区
               <input
                 aria-label="时区"
@@ -262,17 +262,17 @@ export function ProjectScheduledTaskDialog({
                 maxLength={64}
                 spellCheck={false}
                 onChange={(event) => setTimezone(event.currentTarget.value)}
-                className="min-h-9 min-w-0 rounded-md border border-[#8c959f] px-3 py-2 text-sm font-normal text-[#24292f] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+                className="min-h-9 min-w-0 rounded-md border border-[#97a5b7] px-3 py-2 text-sm font-normal text-[#17233a] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
               />
             </label>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[#57606a]">
-            <span className="font-semibold text-[#24292f]">常用示例</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#5d6b83]">
+            <span className="font-semibold text-[#17233a]">常用示例</span>
             {CRON_EXAMPLES.map((example) => (
               <button
                 key={example.expression}
                 type="button"
-                className="rounded border border-[#d0d7de] bg-white px-2 py-1 font-mono hover:bg-[#f6f8fa]"
+                className="rounded border border-[#ccd5e1] bg-white px-2 py-1 font-mono hover:bg-[#f2f5fa]"
                 onClick={() => {
                   setCronExpression(example.expression);
                   setTimezone(example.timezone);
@@ -286,15 +286,15 @@ export function ProjectScheduledTaskDialog({
           </div>
 
           <fieldset className="grid gap-2">
-            <legend className="text-sm font-semibold text-[#24292f]">内容来源</legend>
+            <legend className="text-sm font-semibold text-[#17233a]">内容来源</legend>
             <div className="grid gap-2 sm:grid-cols-2">
-              <label className="flex cursor-pointer items-start gap-2 rounded-md border border-[#d0d7de] px-3 py-2 text-sm text-[#24292f] hover:bg-[#f6f8fa]">
+              <label className="flex cursor-pointer items-start gap-2 rounded-md border border-[#ccd5e1] px-3 py-2 text-sm text-[#17233a] hover:bg-[#f2f5fa]">
                 <input type="radio" name="scheduled-task-content-mode" checked={contentMode === "platform"} onChange={() => changeContentMode("platform")} className="mt-1" />
-                <span><span className="font-semibold">平台维护</span><span className="mt-1 block text-xs leading-5 text-[#57606a]">保存正文并在运行时提供固定快照</span></span>
+                <span><span className="font-semibold">平台维护</span><span className="mt-1 block text-xs leading-5 text-[#5d6b83]">保存正文并在运行时提供固定快照</span></span>
               </label>
-              <label className="flex cursor-pointer items-start gap-2 rounded-md border border-[#d0d7de] px-3 py-2 text-sm text-[#24292f] hover:bg-[#f6f8fa]">
+              <label className="flex cursor-pointer items-start gap-2 rounded-md border border-[#ccd5e1] px-3 py-2 text-sm text-[#17233a] hover:bg-[#f2f5fa]">
                 <input type="radio" name="scheduled-task-content-mode" checked={contentMode === "loop_managed"} onChange={() => changeContentMode("loop_managed")} className="mt-1" />
-                <span><span className="font-semibold">项目自行管理</span><span className="mt-1 block text-xs leading-5 text-[#57606a]">Loop 从项目侧读取内容</span></span>
+                <span><span className="font-semibold">项目自行管理</span><span className="mt-1 block text-xs leading-5 text-[#5d6b83]">Loop 从项目侧读取内容</span></span>
               </label>
             </div>
             <p className="text-xs leading-5 text-[#cf222e]">平台维护：任务正文会上传到 HumanThread，并在每次执行时由 Worker / Local Agent 从平台读取固定快照。请勿填写密码、Token、Cookie、密钥或受监管个人信息。</p>
@@ -302,7 +302,7 @@ export function ProjectScheduledTaskDialog({
           </fieldset>
 
           {contentMode === "platform" ? (
-            <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
+            <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">
               任务正文
               <textarea
                 aria-label="任务正文"
@@ -313,19 +313,19 @@ export function ProjectScheduledTaskDialog({
                   setContentMarkdown(event.currentTarget.value);
                   setError(null);
                 }}
-                className="min-h-36 resize-y rounded-md border border-[#8c959f] px-3 py-2 font-mono text-sm font-normal leading-6 text-[#24292f] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+                className="min-h-36 resize-y rounded-md border border-[#97a5b7] px-3 py-2 font-mono text-sm font-normal leading-6 text-[#17233a] outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
               />
             </label>
           ) : null}
 
           <fieldset className="grid gap-2">
-            <legend className="text-sm font-semibold text-[#24292f]">执行目标</legend>
+            <legend className="text-sm font-semibold text-[#17233a]">执行目标</legend>
             {selectedTargetOptions.length === 0 ? (
               <p className="rounded-md border border-[#d4a72c66] bg-[#fff8c5] px-3 py-2 text-xs leading-5 text-[#7d4e00]">当前 Loop 没有兼容的执行目标。</p>
             ) : (
               <div className="grid gap-2">
                 {selectedTargetOptions.map((option) => (
-                  <label key={targetValue(option)} className="flex min-w-0 cursor-pointer items-start gap-2 rounded-md border border-[#d0d7de] px-3 py-2 text-sm text-[#24292f] hover:bg-[#f6f8fa]">
+                  <label key={targetValue(option)} className="flex min-w-0 cursor-pointer items-start gap-2 rounded-md border border-[#ccd5e1] px-3 py-2 text-sm text-[#17233a] hover:bg-[#f2f5fa]">
                     <input
                       type="radio"
                       name="scheduled-task-execution-target"
@@ -339,7 +339,7 @@ export function ProjectScheduledTaskDialog({
                     />
                     <span className="min-w-0">
                       <span className="break-words font-semibold">{option.displayName}</span>
-                      <span className="mt-1 block text-xs leading-5 text-[#57606a]">{targetTypeLabel(option.type)} · {option.ready ? "当前可用" : option.reason ?? "当前不可用"}</span>
+                      <span className="mt-1 block text-xs leading-5 text-[#5d6b83]">{targetTypeLabel(option.type)} · {option.ready ? "当前可用" : option.reason ?? "当前不可用"}</span>
                     </span>
                   </label>
                 ))}
@@ -349,7 +349,7 @@ export function ProjectScheduledTaskDialog({
 
           {error ? <div role="alert" className="rounded-md border border-[#f1aeb5] bg-[#fff5f5] px-3 py-2 text-sm text-[#cf222e]">{error}</div> : null}
 
-          <div className="flex flex-wrap justify-end gap-2 border-t border-[#d8dee4] pt-4">
+          <div className="flex flex-wrap justify-end gap-2 border-t border-[#dde4ee] pt-4">
             <WorkbenchButton type="button" disabled={pending} onClick={closeDialog}>取消</WorkbenchButton>
             <WorkbenchButton type="submit" variant="primary" disabled={pending || !selectedLoop} className="disabled:cursor-not-allowed disabled:opacity-50">{pending ? "保存中" : "保存任务"}</WorkbenchButton>
           </div>

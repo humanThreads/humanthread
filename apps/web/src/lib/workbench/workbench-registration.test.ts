@@ -17,16 +17,16 @@ describe("registerWorkbenchUser", () => {
       session: { id: "a".repeat(32) },
     });
     const spaceCreate = vi.fn().mockResolvedValue({
-      id: "space:personal:user_1",
+      id: "space:personal:user_20260520102000_alice",
     });
     const projectCreate = vi.fn().mockResolvedValue({
-      id: "project_user_1_personal",
+      id: "project_user_20260520102000_alice_personal",
     });
     const transaction = vi.fn(async (callback) =>
       callback({
         user: {
           create: vi.fn().mockResolvedValue({
-            id: "user_1",
+            id: "user_20260520102000_alice",
             email: "alice@example.com",
             name: "Alice",
           }),
@@ -39,7 +39,7 @@ describe("registerWorkbenchUser", () => {
         },
         projectMember: {
           create: vi.fn().mockResolvedValue({
-            id: "project_user_1_personal:user_1",
+            id: "project_user_20260520102000_alice_personal:user_20260520102000_alice",
           }),
         },
       }),
@@ -84,9 +84,9 @@ describe("registerWorkbenchUser", () => {
     expect(transaction).toHaveBeenCalledTimes(1);
     expect(spaceCreate).toHaveBeenCalledWith({
       data: {
-        id: "space:personal:user_1",
+        id: "space:personal:user_20260520102000_alice",
         type: "personal",
-        ownerUserId: "user_1",
+        ownerUserId: "user_20260520102000_alice",
         companyId: null,
         name: "Alice 的个人空间",
         status: "active",
@@ -96,14 +96,14 @@ describe("registerWorkbenchUser", () => {
     expect(projectCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          spaceId: "space:personal:user_1",
+          spaceId: "space:personal:user_20260520102000_alice",
           ownerType: "personal",
-          ownerUserId: "user_1",
+          ownerUserId: "user_20260520102000_alice",
         }),
       }),
     );
     expect(createSession).toHaveBeenCalledWith({
-      userId: "user_1",
+      userId: "user_20260520102000_alice",
       request: expect.any(Request),
     });
     expect(cookieStore.set).toHaveBeenCalledWith(
@@ -119,8 +119,8 @@ describe("registerWorkbenchUser", () => {
     expect(result).toEqual({
       email: "alice@example.com",
       name: "Alice",
-      userId: "user_1",
-      personalProjectId: "project_user_1_personal",
+      userId: "user_20260520102000_alice",
+      personalProjectId: "project_user_20260520102000_alice_personal",
       companyId: null,
       companySpaceId: null,
     });
@@ -132,17 +132,17 @@ describe("registerWorkbenchUser", () => {
       name: "Acme",
     });
     const companyMemberCreate = vi.fn().mockResolvedValue({
-      id: "company_20260520102000_abcdef12:user_1",
+      id: "company_20260520102000_abcdef12:user_20260520102000_alice",
     });
     const spaceCreate = vi
       .fn()
-      .mockResolvedValueOnce({ id: "space:personal:user_1" })
-      .mockResolvedValueOnce({ id: "space:company:company_1" });
+      .mockResolvedValueOnce({ id: "space:personal:user_20260520102000_alice" })
+      .mockResolvedValueOnce({ id: "space:company:company_20260520102000_abcdef12" });
     const transaction = vi.fn(async (callback) =>
       callback({
         user: {
           create: vi.fn().mockResolvedValue({
-            id: "user_1",
+            id: "user_20260520102000_alice",
             email: "alice@example.com",
             name: "Alice",
           }),
@@ -193,7 +193,7 @@ describe("registerWorkbenchUser", () => {
     expect(companyMemberCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          userId: "user_1",
+          userId: "user_20260520102000_alice",
           role: "owner",
           status: "active",
         }),
@@ -335,7 +335,7 @@ describe("registerWorkbenchUser", () => {
 
   it("keeps generated database ids within schema limits for long email addresses", async () => {
     const userCreate = vi.fn().mockResolvedValue({
-      id: "user_1_very_long_registration_identifier",
+      id: "user_20260520102000_very_long_registration_e_abcdef12",
       email: "very-long-registration-email-local-part@example.com",
       name: "Long Email User",
     });
@@ -380,7 +380,7 @@ describe("registerWorkbenchUser", () => {
             },
             space: {
               create: vi.fn().mockResolvedValue({
-                id: "space:personal:user_1_very_long_registration_identifier",
+                id: "space:personal:user_20260520102000_very_long_registration_e_abcdef12",
               }),
             },
             project: {

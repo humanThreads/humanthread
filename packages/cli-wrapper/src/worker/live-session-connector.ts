@@ -31,6 +31,22 @@ export interface WorkerLiveSessionConnector {
    * can only answer a replay request by asking the execution side for it.
    */
   attachReplayHandler(handler: (request: { requestId: string; afterSequence: number }) => void | Promise<void>): void;
+  /** Handles one page proxy request forwarded by the relay. */
+  attachPageProxyHandler(handler: (request: WorkerPageProxyRequest) => Promise<WorkerPageProxyResponse>): void;
+  /** Receives a human submission forwarded by the platform. */
+  attachPageCallbackHandler(handler: (callback: {
+    interactionId: string;
+    submissionId: string;
+    answers: Record<string, string[]>;
+    body: string;
+    occurredAt: string;
+  }) => void | Promise<void>): void;
+  /** Registers one Worker-hosted page on behalf of the platform. */
+  attachPageRegisterHandler(handler: (request: {
+    interactionId: string;
+    entryPath: string;
+    assets?: readonly string[];
+  }) => Promise<{ entryPath: string }>): void;
   /** Re-emits a historical chunk as part of the single monotonic output stream. */
   publishReplayChunk(chunk: { sequence: number; bytes: Uint8Array }): void;
   /** Reports whether the requested replay range can be served. */
@@ -40,10 +56,42 @@ export interface WorkerLiveSessionConnector {
     firstSequence?: number;
     lastSequence?: number;
   }): void;
+  /** Sends one human submission callback to the waiting TUI. */
+  publishPageCallback(callback: {
+    interactionId: string;
+    submissionId: string;
+    answers: Record<string, string[]>;
+    body: string;
+    occurredAt: Date;
+  }): void;
+  /** Confirms that the TUI accepted the callback. */
+  publishPageCallbackAck(input: {
+    interactionId: string;
+    submissionId: string;
+    accepted: boolean;
+    tuiSessionId: string;
+  }): void;
   close(): Promise<void>;
   state(): "connecting" | "online" | "reconnecting" | "closed";
   /** Bytes held for replay while the relay is offline. Diagnostic surface only. */
   bufferedBytes?(): number;
+}
+
+export interface WorkerPageProxyRequest {
+  requestId: string;
+  interactionId: string;
+  method: "GET" | "HEAD";
+  path: string;
+  headers: Record<string, string>;
+  /** Entry the platform registered for this interaction, used for first-use. */
+  entryPath?: string;
+}
+
+export interface WorkerPageProxyResponse {
+  status: number;
+  contentType: string;
+  bodyBase64: string;
+  checksum: string;
 }
 
 /**
@@ -66,6 +114,12 @@ export function createWorkerLiveSessionConnector(input: {
   attemptNo?: number;
   leaseGeneration?: number;
   connect?: (input: { url: string; headers: Record<string, string> }) => WorkerConnectorSocket;
+  /**
+   * Mints a fresh execution ticket for this session. The ticket a claim hands
+   * out expires after 60 seconds, so every reconnect after that has to ask the
+   * platform again instead of retrying a dead URL forever.
+   */
+  refreshRelayUrl?: () => Promise<{ relayUrl: string; authorization: string }>;
   heartbeatMs: number;
   now(): Date;
   onInput(bytes: Uint8Array): void | Promise<void>;
@@ -117,6 +171,19 @@ export function createWorkerLiveSessionConnector(input: {
     ...(input.onResize ? { onResize: input.onResize } : {}),
   };
   let replayHandler: ((request: { requestId: string; afterSequence: number }) => void | Promise<void>) | null = null;
+  let pageProxyHandler: ((request: WorkerPageProxyRequest) => Promise<WorkerPageProxyResponse>) | null = null;
+  let pageCallbackHandler: ((callback: {
+    interactionId: string;
+    submissionId: string;
+    answers: Record<string, string[]>;
+    body: string;
+    occurredAt: string;
+  }) => void | Promise<void>) | null = null;
+  let pageRegisterHandler: ((request: {
+    interactionId: string;
+    entryPath: string;
+    assets?: readonly string[];
+  }) => Promise<{ entryPath: string }>) | null = null;
   // Terminal bytes produced while the relay handshake or a reconnect is in
   // flight are buffered instead of rejected. A rejected publish surfaces on the
   // app-server notification path where nothing can catch it, which used to take
@@ -224,6 +291,90 @@ export function createWorkerLiveSessionConnector(input: {
         Promise.resolve(replayHandler?.({ requestId: message.requestId, afterSequence }))
           .catch((error) => input.onInputError?.(error));
       }
+      if (message.type === "proxy.request" && typeof message.requestId === "string") {
+        const method = message.method;
+        const interactionId = message.interactionId;
+        const path = message.path;
+        const headers = message.headers;
+        const entryPath = message.entryPath;
+        if (
+          (method === "GET" || method === "HEAD")
+          && typeof interactionId === "string"
+          && typeof path === "string"
+          && headers
+          && typeof headers === "object"
+          && !Array.isArray(headers)
+        ) {
+          const request: WorkerPageProxyRequest = {
+            requestId: message.requestId,
+            interactionId,
+            method,
+            path,
+            headers: headers as Record<string, string>,
+            ...(typeof entryPath === "string" ? { entryPath } : {}),
+          };
+          const handler = pageProxyHandler;
+          if (!handler) return;
+          Promise.resolve(handler(request))
+            .then((response) => {
+              send({
+                type: "execution.proxyResponse",
+                requestId: request.requestId,
+                status: response.status,
+                contentType: response.contentType,
+                bodyBase64: response.bodyBase64,
+                checksum: response.checksum,
+              });
+            })
+            .catch((error) => input.onInputError?.(error));
+        }
+      }
+      if (message.type === "tui.page.callback" && typeof message.interactionId === "string") {
+        const callback = message as unknown as {
+          interactionId: string;
+          submissionId?: unknown;
+          answers?: unknown;
+          body?: unknown;
+          occurredAt?: unknown;
+        };
+        if (
+          typeof callback.submissionId === "string"
+          && callback.answers
+          && typeof callback.answers === "object"
+          && !Array.isArray(callback.answers)
+          && typeof callback.body === "string"
+          && typeof callback.occurredAt === "string"
+        ) {
+          Promise.resolve(pageCallbackHandler?.({
+            interactionId: callback.interactionId,
+            submissionId: callback.submissionId,
+            answers: callback.answers as Record<string, string[]>,
+            body: callback.body,
+            occurredAt: callback.occurredAt,
+          })).catch((error) => input.onInputError?.(error));
+        }
+      }
+      if (message.type === "tui.page.register" && typeof message.interactionId === "string") {
+        const registration = message as unknown as {
+          interactionId: string;
+          entryPath?: unknown;
+          assets?: unknown;
+        };
+        if (typeof registration.entryPath === "string") {
+          const assets = Array.isArray(registration.assets)
+            ? registration.assets.filter((value): value is string => typeof value === "string")
+            : undefined;
+          const registerHandler = pageRegisterHandler;
+          if (!registerHandler) return;
+          Promise.resolve(registerHandler({
+            interactionId: registration.interactionId,
+            entryPath: registration.entryPath,
+            ...(assets === undefined ? {} : { assets }),
+          })).then((registered) => {
+            send({ type: "tui.page.registered", interactionId: registration.interactionId, entryPath: registered.entryPath });
+          }).catch((error) => input.onInputError?.(error));
+        }
+      }
     });
     created.on("close", () => {
       controller = false;
@@ -240,15 +391,38 @@ export function createWorkerLiveSessionConnector(input: {
     });
   };
 
+  /**
+   * The first handshake reuses the URL the claim already paid for; every later
+   * one needs a ticket the platform has not expired yet. A refresh failure is a
+   * normal offline condition and must fall back to the reconnect backoff.
+   */
+  const resolveRelayUrl = async (): Promise<string> => {
+    if (!input.refreshRelayUrl || !connectedAtLeastOnce) return url.toString();
+    const refreshed = await input.refreshRelayUrl();
+    let candidate: URL;
+    try {
+      candidate = new URL(refreshed.relayUrl);
+    } catch {
+      throw connectorError("internal_connector_offline", "Refreshed relay URL is invalid");
+    }
+    if (candidate.protocol !== "wss:") throw connectorError("internal_connector_offline", "Relay must use WSS");
+    url = candidate;
+    return candidate.toString();
+  };
+
+  let connectedAtLeastOnce = false;
+
   const open = async (): Promise<WorkerConnectorSocket> => {
+    const connectUrl = await resolveRelayUrl();
     const created = connect({
-      url: url.toString(),
+      url: connectUrl,
       headers: { "x-worker-pool-session": input.workerPoolSessionToken },
     });
     attach(created);
     if (created.readyState === WebSocket.OPEN) {
       status = "online";
       socket = created;
+      connectedAtLeastOnce = true;
       send({ type: "execution.hello", protocol: 1, sessionId: input.sessionId, at: input.now().toISOString() });
       flushBuffer();
       return created;
@@ -277,6 +451,7 @@ export function createWorkerLiveSessionConnector(input: {
       created.on("error", onFailure);
       created.on("close", onFailure);
     });
+    connectedAtLeastOnce = true;
     return created;
   };
 
@@ -335,6 +510,15 @@ export function createWorkerLiveSessionConnector(input: {
     attachReplayHandler(handler) {
       replayHandler = handler;
     },
+    attachPageProxyHandler(handler) {
+      pageProxyHandler = handler;
+    },
+    attachPageCallbackHandler(handler) {
+      pageCallbackHandler = handler;
+    },
+    attachPageRegisterHandler(handler) {
+      pageRegisterHandler = handler;
+    },
     /**
      * Publishes a replayed chunk while preserving the live output sequence.
      * Replayed bytes are re-emitted as ordinary output frames so the relay and
@@ -351,6 +535,30 @@ export function createWorkerLiveSessionConnector(input: {
     publishReplayState(state: { requestId: string; status: "ready" | "unavailable"; firstSequence?: number; lastSequence?: number }) {
       if (!canSend()) return;
       send({ type: "execution.replayState", ...state });
+    },
+    publishPageCallback(callback: {
+      interactionId: string;
+      submissionId: string;
+      answers: Record<string, string[]>;
+      body: string;
+      occurredAt: Date;
+    }) {
+      send({
+        type: "tui.page.callback",
+        interactionId: callback.interactionId,
+        submissionId: callback.submissionId,
+        answers: callback.answers,
+        body: callback.body,
+        occurredAt: callback.occurredAt.toISOString(),
+      });
+    },
+    publishPageCallbackAck(acknowledgement: {
+      interactionId: string;
+      submissionId: string;
+      accepted: boolean;
+      tuiSessionId: string;
+    }) {
+      send({ type: "tui.page.callbackAck", ...acknowledgement });
     },
     async close() {
       status = "closed";

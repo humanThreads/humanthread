@@ -9,6 +9,7 @@ import {
   bindingMatchesTaskEvent,
   buildLoopTriggerIdentity,
   isLoopGraphEnabled,
+  isSmartTeamControlledTaskScope,
   readLoopGraphFeatureFlags,
   resolvePublishedRunGraphSnapshot,
   resolveLoopTriggerSnapshots,
@@ -51,7 +52,7 @@ const defaultDependencies: LoopTaskTriggerDependencies = {
   now: () => new Date(),
   loadTask: (taskId) => prisma.task.findUnique({
     where: { id: taskId },
-    select: { id: true, projectId: true, milestoneId: true },
+    select: { id: true, projectId: true, milestoneId: true, scopePolicy: true },
   }),
   listEnabledBindings: (projectId) => prisma.projectLoopBinding.findMany({
     where: { projectId, status: "enabled" },
@@ -114,7 +115,7 @@ export async function handleTaskEventForLoopBindings(
   const event = parseTaskTriggerEvent(envelope);
 
   const task = asTaskProject(await dependencies.loadTask(event.aggregateId));
-  if (!task?.projectId || !isLoopGraphEnabled(dependencies.flags)) {
+  if (!task?.projectId || isSmartTeamControlledTaskScope(task.scopePolicy) || !isLoopGraphEnabled(dependencies.flags)) {
     return { matched: 0, triggered: 0 };
   }
 
@@ -210,7 +211,7 @@ function grantSnapshot(grants: unknown[]): { automationGrantIds: string[]; grant
   };
 }
 
-function asTaskProject(value: unknown): { id: string; projectId: string | null; milestoneId: string | null } | null {
+function asTaskProject(value: unknown): { id: string; projectId: string | null; milestoneId: string | null; scopePolicy: unknown } | null {
   if (value === null) return null;
   if (!value || typeof value !== "object") throw validationError("Task trigger state is invalid");
   const task = value as Record<string, unknown>;
@@ -221,7 +222,7 @@ function asTaskProject(value: unknown): { id: string; projectId: string | null; 
   ) {
     throw validationError("Task trigger state is invalid");
   }
-  return { id: task.id, projectId: task.projectId, milestoneId: task.milestoneId ?? null };
+  return { id: task.id, projectId: task.projectId, milestoneId: task.milestoneId ?? null, scopePolicy: task.scopePolicy };
 }
 
 function parseOccurredAt(value: string): Date {

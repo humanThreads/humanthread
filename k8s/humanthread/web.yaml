@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: humanthread-web
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: web
@@ -21,7 +21,7 @@ spec:
         component: web
     spec:
       imagePullSecrets:
-        - name: registry-credentials
+        - name: harbor-registry
       securityContext:
         fsGroup: 1001
       containers:
@@ -83,11 +83,29 @@ spec:
                 secretKeyRef:
                   name: humanthread-secrets
                   key: HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY
+            - name: HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: humanthread-secrets
+                  key: HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY
+            - name: HUMANTHREAD_WORKER_POOL_TOKEN_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: humanthread-secrets
+                  key: HUMANTHREAD_WORKER_POOL_TOKEN_ENCRYPTION_KEY
+            - name: HUMANTHREAD_WORKER_MODEL_SITE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: humanthread-secrets
+                  key: HUMANTHREAD_WORKER_MODEL_SITE_ENCRYPTION_KEY
             - name: HUMANTHREAD_PRIVATE_GIT_HOST_ALLOWLIST
               valueFrom:
                 secretKeyRef:
                   name: humanthread-secrets
                   key: HUMANTHREAD_PRIVATE_GIT_HOST_ALLOWLIST
+            # 纯页面代理：Web 进程按需连 Relay 取 Worker 页面与资源。
+            - name: HUMANTHREAD_LIVE_RELAY_WS_URL
+              value: "ws://humanthread-live-relay:3101/live-session/control"
                   optional: true
             - name: HUMANTHREAD_SMTP_HOST
               valueFrom:
@@ -236,14 +254,14 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: humanthread-web-uploads
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: web
 spec:
   accessModes:
     - ReadWriteMany
-  storageClassName: standard
+  storageClassName: nfs1
   resources:
     requests:
       storage: 1Gi
@@ -252,14 +270,14 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: humanthread-web-downloads
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: web
 spec:
   accessModes:
     - ReadWriteMany
-  storageClassName: standard
+  storageClassName: nfs1
   resources:
     requests:
       storage: 5Gi
@@ -268,14 +286,14 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: humanthread-web-document-attachments
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: web
 spec:
   accessModes:
     - ReadWriteMany
-  storageClassName: standard
+  storageClassName: nfs1
   resources:
     requests:
       storage: 5Gi
@@ -284,14 +302,14 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: humanthread-web-task-attachments
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: web
 spec:
   accessModes:
     - ReadWriteMany
-  storageClassName: standard
+  storageClassName: nfs1
   resources:
     requests:
       storage: 5Gi
@@ -300,14 +318,14 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: humanthread-web-loop-review-artifacts
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: web
 spec:
   accessModes:
     - ReadWriteMany
-  storageClassName: standard
+  storageClassName: nfs1
   resources:
     requests:
       storage: 5Gi
@@ -316,7 +334,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: humanthread-web
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: web
@@ -334,7 +352,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: humanthread-web
-  namespace: humanthread
+  namespace: etl
   labels:
     app: humanthread
     component: web
@@ -344,9 +362,9 @@ metadata:
     nginx.ingress.kubernetes.io/proxy-buffering: "off"
     nginx.ingress.kubernetes.io/websocket-services: humanthread-live-relay
 spec:
-  ingressClassName: nginx
+  ingressClassName: lucky37
   rules:
-    - host: localhost:3000
+    - host: internal.example.com
       http:
         paths:
           - path: /

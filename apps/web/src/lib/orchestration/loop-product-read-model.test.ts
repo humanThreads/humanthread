@@ -58,7 +58,7 @@ function dependencies() {
       localDeviceId: "device_1",
       status: "ready",
       configurationVersion: 2,
-      localDevice: { name: "Alice MacBook" },
+      localDevice: { name: "Caoty MacBook" },
     }]),
   };
 }
@@ -120,7 +120,7 @@ describe("Loop product read models", () => {
         referenceCount: 0,
         references: { versions: 0, bindings: 0, runs: 0, receipts: 0, grants: 0 },
       },
-      platformCaps: { maxStages: 64, maxRepeatCount: 20, maxTransitions: 1024 },
+      platformCaps: { maxStages: 256, maxRepeatCount: 20, maxTransitions: 1024 },
     });
     expect(result?.nodeCatalog.map((node) => node.type)).toEqual([
       "start",
@@ -184,12 +184,13 @@ describe("Loop product read models", () => {
       agentProfiles: [{ id: "profile_codex", spaceId: "space_1", name: "Codex", provider: "codex", status: "active", capabilities: ["structured_result"] }],
       providerReadiness: [
         { provider: "codex", adapterRegistered: true, readyRuntimeCount: 1, available: true, reason: null },
-        { provider: "claude", adapterRegistered: false, readyRuntimeCount: 1, available: false, reason: "尚未注册 Claude 执行适配器" },
+        { provider: "deepseek", adapterRegistered: true, readyRuntimeCount: 0, available: false, reason: "当前用户没有就绪的 DeepSeek 运行时" },
+        { provider: "claude", adapterRegistered: true, readyRuntimeCount: 1, available: true, reason: null },
       ],
       workspaceBindings: [{
         id: "workspace_1",
         deviceId: "device_1",
-        deviceName: "Alice MacBook",
+        deviceName: "Caoty MacBook",
         status: "ready",
         configurationVersion: 2,
       }],
@@ -264,5 +265,67 @@ describe("Loop product read models", () => {
       selectedPresetKeys: ["项目自定义"],
       defaultPresetKey: "项目自定义",
     });
+  });
+
+  it("returns the persisted ResourcePolicy as a normalized, credential-free project summary", async () => {
+    const deps = dependencies();
+    deps.readProject.mockResolvedValue({
+      id: "project_1",
+      spaceId: "space_1",
+      name: "HumanThread",
+      workerPoolId: "a".repeat(32),
+      workerRepositoryUrl: "https://git.example.com/acme/project.git",
+      workerBranchPolicy: { allowedBranches: ["main"] },
+      resourcePolicy: {
+        schemaVersion: 1,
+        allowedWorkerPoolIds: ["b".repeat(32), "a".repeat(32), "a".repeat(32)],
+        allowedPackageVersions: [],
+        limits: {
+          maxConcurrency: 2,
+          maxCpu: 8,
+          maxMemoryMb: 16_384,
+          maxGpu: 1,
+          maxDurationMs: 3_600_000,
+          maxCostUsd: 10,
+        },
+        network: { mode: "none", targets: [] },
+        dataBoundaries: {
+          allowedAssetKinds: ["image", "text", "image"],
+          desktopCrossProjectRead: false,
+          allowedSecretScopes: ["project", "project"],
+        },
+        approval: { requiredForNewPermissions: true, requiredForProduction: true },
+      },
+    });
+
+    const result = await readProjectLoopSettings({ userId: "user_1", projectId: "project_1" }, deps);
+
+    expect(result?.project.workerResource?.resourcePolicy).toMatchObject({
+      schemaVersion: 1,
+      allowedWorkerPoolIds: ["a".repeat(32), "b".repeat(32)],
+      dataBoundaries: { allowedAssetKinds: ["image", "text"] },
+    });
+    expect(JSON.stringify(result?.project.workerResource)).not.toMatch(/password|token|secretValue|databaseUrl/iu);
+  });
+
+  it("does not expose a damaged ResourcePolicy as an executable project summary", async () => {
+    const deps = dependencies();
+    deps.readProject.mockResolvedValue({
+      id: "project_1",
+      spaceId: "space_1",
+      name: "HumanThread",
+      workerPoolId: "a".repeat(32),
+      workerRepositoryUrl: "https://git.example.com/acme/project.git",
+      workerBranchPolicy: { allowedBranches: ["main"] },
+      resourcePolicy: { schemaVersion: 2, unrestrictedPools: true },
+    });
+
+    const result = await readProjectLoopSettings({ userId: "user_1", projectId: "project_1" }, deps);
+
+    expect(result?.project.workerResource).toMatchObject({
+      poolId: "a".repeat(32),
+      repositoryUrl: "https://git.example.com/acme/project.git",
+    });
+    expect(result?.project.workerResource).not.toHaveProperty("resourcePolicy");
   });
 });

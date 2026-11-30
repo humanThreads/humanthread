@@ -142,6 +142,9 @@ export async function executePlatformNode(
       };
     }
     case "platform_action": {
+      if (input.node.executionTarget === "worker") {
+        throw validationError("Worker-owned platform actions cannot execute in the platform runtime");
+      }
       const action = requiredText(input.node.action, "Platform action key", 191);
       if (action === "task_loop.invoke") {
         return invokeChildLoop(input, dependencies);
@@ -175,6 +178,8 @@ export async function executePlatformNode(
       throw policyDenied("Human Gate execution is not enabled in the platform runtime slice");
     case "agent_action":
       throw validationError("Agent actions cannot execute on the platform node executor");
+    case "extension_action":
+      throw validationError("Worker extension actions cannot execute on the platform node executor");
   }
 }
 

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "pageCount",
+    "extractedPages",
+    "truncated",
+    "pages"
+  ],
+  "properties": {
+    "pageCount": {
+      "type": "integer"
+    },
+    "extractedPages": {
+      "type": "integer"
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "pageNumber",
+          "text"
+        ],
+        "properties": {
+          "pageNumber": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

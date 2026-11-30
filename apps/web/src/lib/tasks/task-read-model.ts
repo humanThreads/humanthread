@@ -15,6 +15,9 @@ import type { ParsedTaskQuery, TaskGroup, TaskSort } from "./task-query";
 import { requireUserTaskReads, requireUserTaskWrites } from "./task-rollout";
 import { normalizeTaskFieldRecord } from "./task-business-fields";
 
+import { readTaskDetailCollection, type TaskDetailCollectionDb } from "./task-detail-collections";
+import type { TaskDetailCollections } from "./task-detail-pagination";
+
 const COMPLETED_LOOP_NODE_STATUSES = new Set(["succeeded", "completed", "skipped"]);
 
 const TASK_LOOP_RUN_SELECT = {
@@ -218,6 +221,24 @@ interface TaskCollectionDb {
   };
 }
 
+// Every scope pill needs a collection-level number. These are the relations the
+// task toolbar can select; each one is counted with the same access and filter
+// rules as the list itself, so the badge can never be capped by the page size.
+export const TASK_COLLECTION_SCOPES = [
+  "all",
+  "assigned",
+  "created",
+  "participating",
+  "following",
+  "overdue",
+  "in_review",
+  "blocked",
+  "completed",
+  "archived",
+] as const;
+
+export type TaskCollectionScope = (typeof TASK_COLLECTION_SCOPES)[number];
+
 interface TaskDetailDb {
   task: {
     findFirst<T = TaskDetail>(args: unknown): Promise<T | null>;
@@ -275,7 +296,13 @@ function taskFilters(input: {
   });
   const filters: Prisma.TaskWhereInput[] = [access];
   if (input.query.relation === "archived") filters.push({ archivedAt: { not: null } });
+  // 已完成/已取消属于历史，默认视图不再展示。显式按状态筛选的调用方已经
+  // 指定了自己要的集合，不再叠加排除条件；「已完成」视图另在下文收敛。
+  if (input.query.status.length === 0 && input.query.relation !== "completed") {
+    filters.push({ statusCategory: { notIn: ["completed", "cancelled"] } });
+  }
   if (input.query.relation === "completed") filters.push({ statusCategory: "completed" });
+  if (input.query.relation === "in_review") filters.push({ statusCategory: "in_review" });
   if (input.query.relation === "blocked") filters.push({ blockers: { some: { status: "active" } } });
   if (input.query.status.length) filters.push({ statusCategory: { in: input.query.status } });
   if (input.query.assignee.length) filters.push({ assigneeUserId: { in: input.query.assignee } });
@@ -384,43 +411,39 @@ export async function getTaskCollection(input: {
   const pageSize = Math.min(Math.max(input.pageSize ?? input.take ?? 50, 1), 100);
   const page = Math.max(input.page ?? 1, 1);
   const where = taskFilters({ ...input, now });
-  const rows = await db.task.findMany({
+  const rowsPromise = db.task.findMany({
     where,
     select: TASK_SUMMARY_SELECT,
     orderBy: orderBy(input.query.sort),
     take: pageSize,
     skip: (page - 1) * pageSize,
   });
-  const archivedCount = db.task.count ? await db.task.count({
-    where: {
-      AND: [
-        buildAccessibleTaskWhere({
-          userId: input.userId,
-          ...(input.spaceId ? { spaceId: input.spaceId } : {}),
-          includeArchived: true,
+  const countRows = db.task.count;
+  const countScopes = async (scopes: readonly TaskCollectionScope[]) => {
+    if (!countRows) return Object.fromEntries(scopes.map((scope) => [scope, 0])) as Record<TaskCollectionScope, number>;
+    const entries = await Promise.all(scopes.map(async (scope) => {
+      const count = await countRows({
+        where: taskFilters({
+          ...input,
           now,
+          query: { ...input.query, relation: scope },
         }),
-        { archivedAt: { not: null } },
-      ],
-    },
-  }) : 0;
-  const total = db.task.count ? await db.task.count({ where }) : rows.length;
+      });
+      return [scope, count] as const;
+    }));
+    return Object.fromEntries(entries) as Record<TaskCollectionScope, number>;
+  };
+  const [rows, relationCounts] = await Promise.all([
+    rowsPromise,
+    countScopes(TASK_COLLECTION_SCOPES),
+  ]);
+  const total = countRows ? relationCounts[input.query.relation] : rows.length;
   const listRows = rows.map((task) => normalizeTaskSummary(task, now));
   const groups = new Map<string, typeof listRows>();
   for (const task of listRows) {
     const key = groupKey(task, input.query.group);
     groups.set(key, [...(groups.get(key) ?? []), task]);
   }
-  const relationCounts = {
-    assigned: rows.filter((task) => task.assigneeUserId === input.userId).length,
-    created: rows.filter((task) => task.createdById === input.userId).length,
-    participating: rows.filter((task) => task.members.some((member) => member.userId === input.userId && member.role === "participant")).length,
-    following: rows.filter((task) => task.members.some((member) => member.userId === input.userId && member.role === "follower")).length,
-    overdue: listRows.filter((task) => task.overdue).length,
-    blocked: rows.filter((task) => task.blockers.length > 0).length,
-    completed: rows.filter((task) => task.statusCategory === "completed").length,
-    archived: archivedCount,
-  };
   return {
     listRows,
     boardGroups: [...groups].map(([key, tasks]) => ({ key, tasks })),
@@ -497,6 +520,7 @@ export async function getTaskDetailView(input: {
   shortId?: string;
   spaceId?: string;
   includeArchived?: boolean;
+  detailMode?: "paged-v1";
   db?: TaskDetailDb;
   authorizeGovern?: (input: { userId: string; taskId: string }) => Promise<unknown>;
 }) {
@@ -530,6 +554,7 @@ export async function getTaskDetailView(input: {
     },
     select: {
       ...TASK_DETAIL_SELECT,
+      ...(input.detailMode === "paged-v1" ? { comments: false, activities: false, childTasks: false, predecessorDependencies: false, successorDependencies: false, attachments: false, reminders: false, documentLinks: false } : {}),
       checkDefinitions: {
         ...TASK_DETAIL_SELECT.checkDefinitions,
         select: {
@@ -543,6 +568,18 @@ export async function getTaskDetailView(input: {
     },
   });
   if (!task) return null;
+  let collections: TaskDetailCollections | undefined;
+  if (input.detailMode === "paged-v1") {
+    const pages = await Promise.all((["comments", "activities", "childTasks", "predecessorDependencies", "successorDependencies", "attachments", "reminders", "documentLinks"] as const).map((collection) => readTaskDetailCollection({
+      userId: input.userId, taskId, ...(input.spaceId ? { spaceId: input.spaceId } : {}),
+      includeArchived: input.includeArchived ?? false, collection,
+      ...(input.db ? { db: input.db as unknown as TaskDetailCollectionDb } : {}),
+    })));
+    collections = Object.fromEntries(pages.map((page) => [page.collection, page.pageInfo])) as TaskDetailCollections;
+    // The paged projection intentionally replaces only these collections. Legacy
+    // consumers retain their existing arrays and latest-100 activity window.
+    for (const page of pages) Object.assign(task, { [page.collection]: page.items });
+  }
   let canGovern = false;
   const authorizeGovern = input.authorizeGovern ?? ((authorizationInput) => assertCanGovernTask(authorizationInput));
   try {
@@ -582,6 +619,7 @@ export async function getTaskDetailView(input: {
         byteSize: Number(attachment.byteSize),
       })),
     },
+    ...(collections ? { collections, includeArchived: input.includeArchived ?? false } : {}),
     capabilities: detailCapabilities(task, input.userId, canGovern, Boolean(task.archivedAt)),
   };
 }

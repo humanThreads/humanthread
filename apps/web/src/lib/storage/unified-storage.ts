@@ -46,7 +46,8 @@ export function createStorageDriver(configInput: unknown, dependencies: { object
           await writeFile(localPath(key), object.body);
         } else await requireBackend("put")({ ...object, key });
       } catch { throw Object.assign(new Error("storage backend unavailable"), { code: "storage_backend_unavailable" }); }
-      return { key, provider: config.provider, scanStatus: config.scan === "configured" ? "passed" : "pending_scan" };
+      // A configured scanner is not evidence that this object was scanned.
+      return { key, provider: config.provider, scanStatus: "pending_scan" };
     },
     async get(rawKey: string) {
       const key = normalizeStorageKey(rawKey);

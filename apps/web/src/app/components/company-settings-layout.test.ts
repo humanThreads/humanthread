@@ -63,24 +63,55 @@ describe("company settings layout", () => {
     expect(markup).not.toContain("/companies/company_1/integrations");
   });
 
-  it("adds a company-scoped Worker image catalog entry for company administrators", () => {
+  it("does not expose legacy company Worker or company image management entries", () => {
     const markup = renderToStaticMarkup(
       createElement(
         CompanySettingsLayout,
         {
-          activeKey: "worker-images",
+          activeKey: "gateways",
           context: {
             ...companyContext,
             membership: { ...companyContext.membership, role: "admin", canManageIntegrations: true },
           },
           companies,
         },
-        "镜像正文",
+        "网关正文",
       ),
     );
 
-    expect(markup).toContain("Worker 镜像");
-    expect(markup).toContain("/companies/company_1/worker-images");
+    expect(markup).not.toContain("Linux Worker");
+    expect(markup).not.toContain("Worker 镜像");
+    expect(markup).not.toContain("/companies/company_1/workers");
+    expect(markup).not.toContain("/companies/company_1/worker-images");
+    expect(markup).toContain("执行网关");
+    // 侧栏必须指向真正可写的运维页；旧 /gateways 现在只做只读重定向。
+    expect(markup).toContain("/companies/company_1/gateway-operations");
+    expect(markup).not.toContain("/companies/company_1/gateways");
     expect(markup).toContain("aria-current=\"page\"");
+  });
+
+  it("adds a company gateway entry without exposing it to regular members", () => {
+    const adminMarkup = renderToStaticMarkup(
+      createElement(CompanySettingsLayout, {
+        activeKey: "gateways",
+        context: {
+          ...companyContext,
+          membership: { ...companyContext.membership, role: "admin", canManageIntegrations: true },
+        },
+        companies,
+      }, "网关正文"),
+    );
+    const memberMarkup = renderToStaticMarkup(
+      createElement(CompanySettingsLayout, {
+        activeKey: "overview",
+        context: companyContext,
+        companies,
+      }, "概览正文"),
+    );
+
+    expect(adminMarkup).toContain("执行网关");
+    expect(adminMarkup).toContain("/companies/company_1/gateway-operations");
+    expect(adminMarkup).toContain("网关正文");
+    expect(memberMarkup).not.toContain("/companies/company_1/gateway-operations");
   });
 });

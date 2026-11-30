@@ -178,6 +178,36 @@ export function createLiveRelayServer(input: {
             afterSequence: Math.max(0, Math.floor(afterSequence)),
           });
         }
+        if (message.type === "control.pageProxyRequest") {
+          const request = message as unknown as {
+            requestId?: unknown;
+            interactionId?: unknown;
+            method?: unknown;
+            path?: unknown;
+            entryPath?: unknown;
+            headers?: unknown;
+          };
+          if (
+            typeof request.requestId === "string"
+            && typeof request.interactionId === "string"
+            && (request.method === "GET" || request.method === "HEAD")
+            && typeof request.path === "string"
+            && request.headers
+            && typeof request.headers === "object"
+            && !Array.isArray(request.headers)
+          ) {
+            router.requestPageProxy({
+              sessionId,
+              connectionId,
+              requestId: request.requestId,
+              interactionId: request.interactionId,
+              method: request.method,
+              path: request.path,
+              ...(typeof request.entryPath === "string" ? { entryPath: request.entryPath } : {}),
+              headers: request.headers as Record<string, string>,
+            });
+          }
+        }
       } catch {
         // A viewer that sends a control frame is closed with the same stable
         // code path as any other invalid control frame: it never gains control.
@@ -201,6 +231,17 @@ export function createLiveRelayServer(input: {
     });
     router.attachReplaySender(sessionId, (request) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "control.replay", ...request }));
+    });
+    router.attachPageProxySender(sessionId, (request) => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "proxy.request", ...request }));
+    });
+    router.attachPageCallbackSender(sessionId, (callback) => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(callback));
+    });
+    router.attachPageCallbackAckSender(sessionId, (acknowledgement) => {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "tui.page.callbackAck", ...acknowledgement }));
+      }
     });
     router.attachInputSender(sessionId, (bytes) => {
       if (socket.readyState === WebSocket.OPEN) {
@@ -257,6 +298,50 @@ export function createLiveRelayServer(input: {
               });
             }
           }
+          if (message.type === "execution.proxyResponse") {
+            const response = message as unknown as {
+              requestId?: unknown;
+              status?: unknown;
+              contentType?: unknown;
+              bodyBase64?: unknown;
+              checksum?: unknown;
+            };
+            if (
+              typeof response.requestId === "string"
+              && typeof response.status === "number"
+              && typeof response.bodyBase64 === "string"
+              && typeof response.checksum === "string"
+            ) {
+              router.routePageProxyResponse(sessionId, {
+                requestId: response.requestId,
+                status: response.status,
+                contentType: typeof response.contentType === "string" ? response.contentType : null,
+                bodyBase64: response.bodyBase64,
+                checksum: response.checksum,
+              });
+            }
+          }
+          if (message.type === "tui.page.callbackAck") {
+            const acknowledgement = message as unknown as {
+              interactionId?: unknown;
+              submissionId?: unknown;
+              accepted?: unknown;
+              tuiSessionId?: unknown;
+            };
+            if (
+              typeof acknowledgement.interactionId === "string"
+              && typeof acknowledgement.submissionId === "string"
+              && typeof acknowledgement.accepted === "boolean"
+              && typeof acknowledgement.tuiSessionId === "string"
+            ) {
+              router.publishPageCallbackAcknowledgement(sessionId, {
+                interactionId: acknowledgement.interactionId,
+                submissionId: acknowledgement.submissionId,
+                accepted: acknowledgement.accepted,
+                tuiSessionId: acknowledgement.tuiSessionId,
+              });
+            }
+          }
         } catch {
           // An invalid phase frame is dropped; it must not disrupt the TUI byte
           // stream that shares this connection.
@@ -276,6 +361,9 @@ export function createLiveRelayServer(input: {
       router.attachResizeSender(sessionId, null);
       router.attachControlSender(sessionId, null);
       router.attachReplaySender(sessionId, null);
+      router.attachPageProxySender(sessionId, null);
+      router.attachPageCallbackSender(sessionId, null);
+      router.attachPageCallbackAckSender(sessionId, null);
       router.detachExecution(sessionId, executionConnectionId);
     });
   });

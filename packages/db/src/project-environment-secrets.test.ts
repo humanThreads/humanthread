@@ -60,3 +60,18 @@ describe("project environment secrets", () => {
     expect(listed[0]).not.toHaveProperty("encryptedValue");
   });
 });
+
+  it("reads credentials sealed with the legacy Worker model-site key", async () => {
+    // Older clusters sealed project credentials with the model-site key before
+    // the dedicated project key existed. A missing fallback fails every Worker
+    // claim with an unauthenticated-decrypt error instead of returning the
+    // stored credential.
+    const { encryptWorkerSecret } = await import("./worker-pools");
+    const { decryptProjectSecret } = await import("./project-environment-secrets");
+    const legacy = Buffer.alloc(32, 7).toString("base64");
+    const primary = Buffer.alloc(32, 9).toString("base64");
+    const sealed = encryptWorkerSecret("legacy-secret-value", legacy, "HUMANTHREAD_WORKER_MODEL_SITE_ENCRYPTION_KEY");
+
+    expect(decryptProjectSecret(sealed, primary, [legacy])).toBe("legacy-secret-value");
+    expect(() => decryptProjectSecret(sealed, primary, [])).toThrow();
+  });

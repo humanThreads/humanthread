@@ -156,15 +156,15 @@ export function DocumentTreeDialog({
       if (!open && !pending) onClose();
     }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#1f2328]/45" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#17233a]/45" />
         <Dialog.Content
           aria-busy={pending}
           onEscapeKeyDown={(event) => pending && event.preventDefault()}
           onPointerDownOutside={(event) => pending && event.preventDefault()}
-          className="fixed inset-x-0 bottom-0 z-50 max-h-[92vh] overflow-y-auto border border-[#d0d7de] bg-white shadow-[0_24px_60px_rgba(31,35,40,0.24)] outline-none sm:left-1/2 sm:top-1/2 sm:bottom-auto sm:w-[min(92vw,560px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg"
+          className="fixed inset-x-0 bottom-0 z-50 max-h-[92vh] overflow-y-auto border border-[#ccd5e1] bg-white shadow-[0_24px_60px_rgba(31,35,40,0.24)] outline-none sm:left-1/2 sm:top-1/2 sm:bottom-auto sm:w-[min(92vw,560px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg"
         >
           <form onSubmit={(event) => void submit(event)}>
-            <div className="flex items-start gap-3 border-b border-[#d0d7de] px-5 py-4">
+            <div className="flex items-start gap-3 border-b border-[#ccd5e1] px-5 py-4">
               <div className={meta.destructive
                 ? "grid h-9 w-9 shrink-0 place-items-center rounded-md bg-[#ffebe9] text-[#cf222e]"
                 : "grid h-9 w-9 shrink-0 place-items-center rounded-md bg-[#ddf4ff] text-[#0550ae]"}
@@ -172,10 +172,10 @@ export function DocumentTreeDialog({
                 {meta.icon}
               </div>
               <div className="min-w-0 flex-1">
-                <Dialog.Title className="text-base font-semibold text-[#24292f]">{meta.title}</Dialog.Title>
-                <Dialog.Description className="mt-1 text-sm leading-5 text-[#57606a]">{meta.description}</Dialog.Description>
+                <Dialog.Title className="text-base font-semibold text-[#17233a]">{meta.title}</Dialog.Title>
+                <Dialog.Description className="mt-1 text-sm leading-5 text-[#5d6b83]">{meta.description}</Dialog.Description>
               </div>
-              <button type="button" disabled={pending} onClick={onClose} className="grid h-8 w-8 place-items-center rounded-md text-[#57606a] hover:bg-[#f6f8fa] disabled:opacity-50" aria-label="关闭弹窗"><X size={17} /></button>
+              <button type="button" disabled={pending} onClick={onClose} className="grid h-8 w-8 place-items-center rounded-md text-[#5d6b83] hover:bg-[#f2f5fa] disabled:opacity-50" aria-label="关闭弹窗"><X size={17} /></button>
             </div>
 
             <div className="grid gap-4 px-5 py-5">
@@ -185,7 +185,7 @@ export function DocumentTreeDialog({
               {error ? <div role="alert" className="rounded-md border border-[#f1aeb5] bg-[#fff5f5] px-3 py-2 text-sm text-[#cf222e]">{error.message}</div> : null}
 
               {showNameField ? (
-                <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
+                <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">
                   文件夹名称
                   <input
                     autoFocus
@@ -193,7 +193,7 @@ export function DocumentTreeDialog({
                     value={name}
                     onChange={(event) => { setName(event.target.value); setFieldErrors({}); }}
                     aria-describedby={fieldErrors.name ? nameErrorId : undefined}
-                    className="h-10 rounded-md border border-[#8c959f] px-3 font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+                    className="h-10 rounded-md border border-[#97a5b7] px-3 font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
                   />
                   <FieldError id={nameErrorId}>{fieldErrors.name}</FieldError>
                 </label>
@@ -201,7 +201,7 @@ export function DocumentTreeDialog({
 
               {showDocumentFields ? (
                 <>
-                  <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
+                  <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">
                     文档标题
                     <input
                       autoFocus
@@ -214,33 +214,33 @@ export function DocumentTreeDialog({
                         setFieldErrors({});
                       }}
                       aria-describedby={fieldErrors.title ? titleErrorId : undefined}
-                      className="h-10 rounded-md border border-[#8c959f] px-3 font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+                      className="h-10 rounded-md border border-[#97a5b7] px-3 font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
                     />
                     <FieldError id={titleErrorId}>{fieldErrors.title}</FieldError>
                   </label>
-                  <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
+                  <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">
                     文件名
                     <input
                       aria-label="文件名"
                       value={filename}
                       onChange={(event) => { setFilename(event.target.value); setFilenameEdited(true); setFieldErrors({}); }}
                       aria-describedby={fieldErrors.filename ? filenameErrorId : undefined}
-                      className="h-10 rounded-md border border-[#8c959f] px-3 font-mono text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+                      className="h-10 rounded-md border border-[#97a5b7] px-3 font-mono text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
                     />
                     <FieldError id={filenameErrorId}>{fieldErrors.filename}</FieldError>
                   </label>
-                  <div className="rounded-md border border-[#d0d7de] bg-[#f6f8fa] px-3 py-2 font-mono text-xs text-[#57606a]">{preview}</div>
+                  <div className="rounded-md border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-2 font-mono text-xs text-[#5d6b83]">{preview}</div>
                 </>
               ) : null}
 
               {showMoveField ? (
-                <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
+                <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">
                   {showRestoreFilename ? "恢复到" : "目标位置"}
                   <select
                     aria-label={showRestoreFilename ? "恢复到" : "目标位置"}
                     value={directoryId ?? ""}
                     onChange={(event) => setDirectoryId(event.target.value || null)}
-                    className="h-10 rounded-md border border-[#8c959f] bg-white px-3 font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+                    className="h-10 rounded-md border border-[#97a5b7] bg-white px-3 font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
                   >
                     {legalTargets.map((target) => <option key={target.id ?? "root"} value={target.id ?? ""}>{target.label}</option>)}
                   </select>
@@ -249,31 +249,31 @@ export function DocumentTreeDialog({
 
               {showRestoreFilename ? (
                 <>
-                  <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
+                  <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">
                     文件名
                     <input
                       aria-label="文件名"
                       value={filename}
                       onChange={(event) => { setFilename(event.target.value); setFieldErrors({}); }}
                       aria-describedby={filenameErrorId}
-                      className="h-10 rounded-md border border-[#8c959f] px-3 font-mono text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
+                      className="h-10 rounded-md border border-[#97a5b7] px-3 font-mono text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10"
                     />
                     <FieldError id={filenameErrorId}>{fieldErrors.filename ?? (error?.field === "filename" ? error.message : undefined)}</FieldError>
                   </label>
-                  <div className="rounded-md border border-[#d0d7de] bg-[#f6f8fa] px-3 py-2 font-mono text-xs text-[#57606a]">{preview}</div>
+                  <div className="rounded-md border border-[#ccd5e1] bg-[#f2f5fa] px-3 py-2 font-mono text-xs text-[#5d6b83]">{preview}</div>
                 </>
               ) : null}
 
-              {command.type === "delete-directory" ? <p className="text-sm text-[#57606a]">确认删除“{sourceDirectory?.name ?? "当前文件夹"}”？文件夹必须为空。</p> : null}
-              {command.type === "trash-document" ? <p className="text-sm text-[#57606a]">“{document?.title ?? "当前文档"}”将移入回收站，并保留恢复信息。</p> : null}
-              {command.type === "restore-document" && !showRestoreFilename ? <p className="text-sm text-[#57606a]">“{document?.title ?? "当前文档"}”将恢复到删除前的位置。</p> : null}
+              {command.type === "delete-directory" ? <p className="text-sm text-[#5d6b83]">确认删除“{sourceDirectory?.name ?? "当前文件夹"}”？文件夹必须为空。</p> : null}
+              {command.type === "trash-document" ? <p className="text-sm text-[#5d6b83]">“{document?.title ?? "当前文档"}”将移入回收站，并保留恢复信息。</p> : null}
+              {command.type === "restore-document" && !showRestoreFilename ? <p className="text-sm text-[#5d6b83]">“{document?.title ?? "当前文档"}”将恢复到删除前的位置。</p> : null}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[#d0d7de] bg-[#fbfcfd] px-5 py-3">
-              <button type="button" disabled={pending} onClick={onClose} className="h-9 rounded-md border border-[#d0d7de] bg-white px-3 text-sm font-semibold text-[#24292f] hover:bg-[#f6f8fa] disabled:opacity-50">取消</button>
+            <div className="flex items-center justify-end gap-2 border-t border-[#ccd5e1] bg-[#fbfcfd] px-5 py-3">
+              <button type="button" disabled={pending} onClick={onClose} className="h-9 rounded-md border border-[#ccd5e1] bg-white px-3 text-sm font-semibold text-[#17233a] hover:bg-[#f2f5fa] disabled:opacity-50">取消</button>
               <button type="submit" disabled={pending} className={meta.destructive
                 ? "h-9 rounded-md bg-[#cf222e] px-3 text-sm font-semibold text-white hover:bg-[#a40e26] disabled:opacity-50"
-                : "h-9 rounded-md bg-[#1f883d] px-3 text-sm font-semibold text-white hover:bg-[#1a7f37] disabled:opacity-50"}
+                : "h-9 rounded-md bg-[#0969da] px-3 text-sm font-semibold text-white hover:bg-[#0550ae] disabled:opacity-50"}
               >
                 {pending ? meta.pendingLabel : meta.submitLabel}
               </button>

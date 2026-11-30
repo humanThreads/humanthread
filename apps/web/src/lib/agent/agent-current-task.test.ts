@@ -29,7 +29,7 @@ describe("getAgentCurrentTask", () => {
           id: "project_1",
           name: "HumanThread",
           description: "HumanThread 主项目",
-          localPath: "/Users/alice/IdeaProjects/humanThread",
+          localPath: "/Users/caoty/IdeaProjects/humanThread",
           defaultCommand: "codex",
         },
         toolSession: {
@@ -41,8 +41,8 @@ describe("getAgentCurrentTask", () => {
         },
         assignee: {
           id: "user_owner",
-          name: "alice",
-          email: "alice@example.com",
+          name: "caoty",
+          email: "caoty@example.com",
           status: "active",
           lastSeenAt: null,
         },
@@ -75,7 +75,7 @@ describe("getAgentCurrentTask", () => {
         workflowInstanceId: "workflow_1",
         workflowTitle: "实现任务工作台交互",
         status: "active",
-        localPath: "/Users/alice/IdeaProjects/humanThread",
+        localPath: "/Users/caoty/IdeaProjects/humanThread",
         command: "codex",
         toolSession: {
           id: "tool_session_1",

@@ -211,6 +211,7 @@ describe("workflow interaction commands", () => {
         writes.push("pause");
         return { nodeVersion: 6, loopRunVersion: 8, loopRunProjectionVersion: 12 };
       }),
+      saveLoopReviewArtifact: vi.fn().mockResolvedValue({ artifactId: "a".repeat(32), fileName: "plan.html", checksum: "b".repeat(64) }),
       resolveInteractionNotificationRecipients,
       enqueueInteractionNotifications,
     };
@@ -221,6 +222,7 @@ describe("workflow interaction commands", () => {
       commandId: "interaction-open:1",
       loopNodeRunId: "node_run_1",
       message: { body: "首期是否只支持单项目？", answers: {}, attachmentIds: [], mentionedUserIds: [] },
+      reviewPages: [{ relativePath: "generated/reviews/plan.html", content: "<h1>章节规划</h1>" }],
       occurredAt,
     }, dependencies as never)).resolves.toMatchObject({
       interactionId: "interaction_1",
@@ -229,6 +231,16 @@ describe("workflow interaction commands", () => {
       nodeVersion: 6,
     });
 
+    expect(dependencies.saveLoopReviewArtifact).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: "project_1", taskId: "task_1", agentRunId: "agent_run_1", loopNodeRunId: "node_run_1",
+      relativePath: "generated/reviews/plan.html", content: "<h1>章节规划</h1>",
+    }));
+    expect(dependencies.createWorkflowInteractionRecord).toHaveBeenCalledWith(expect.objectContaining({
+      policySnapshot: expect.objectContaining({
+        kind: "requirement_conversation",
+        reviewPages: [expect.objectContaining({ artifactId: "a".repeat(32), fileName: "plan.html" })],
+      }),
+    }), fixture.tx);
     expect(writes).toEqual(["create", "question", "pause"]);
     expect(dependencies.pauseNodeForRequirementInput).toHaveBeenCalledWith({
       agentRunId: "agent_run_1",
@@ -263,6 +275,18 @@ describe("workflow interaction commands", () => {
       recipientUserIds: ["user_assignee"],
       messageId: "message_1",
     }));
+
+    dependencies.saveLoopReviewArtifact.mockRejectedValueOnce(new Error("review_upload_failed"));
+    dependencies.createWorkflowInteractionRecord.mockClear();
+    dependencies.pauseNodeForRequirementInput.mockClear();
+    await expect(openRequirementConversation({
+      actor: { type: "agent", id: "mcp:user_assignee", runId: "agent_run_1" },
+      actorUserId: "user_assignee", commandId: "interaction-open:failed-upload", loopNodeRunId: "node_run_1",
+      message: { body: "必须先有审阅页", answers: {}, attachmentIds: [], mentionedUserIds: [] },
+      reviewPages: [{ relativePath: "generated/reviews/plan.html", content: "<h1>规划</h1>" }], occurredAt,
+    }, dependencies as never)).rejects.toThrow("review_upload_failed");
+    expect(dependencies.createWorkflowInteractionRecord).not.toHaveBeenCalled();
+    expect(dependencies.pauseNodeForRequirementInput).not.toHaveBeenCalled();
   });
 
   it("lets a current Task collaborator append an immutable reply", async () => {

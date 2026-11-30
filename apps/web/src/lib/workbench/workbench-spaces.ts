@@ -15,6 +15,11 @@ export async function listWorkbenchSpaces(input: {
     ...(input.db ? { db: input.db } : {}),
   });
 
+  return sortWorkbenchSpaces(spaces);
+}
+
+/** 空间展示顺序使用副本，不改变授权列表或公司筛选项顺序。 */
+export function sortWorkbenchSpaces(spaces: readonly WorkbenchSpace[]): WorkbenchSpace[] {
   return [...spaces].sort((left, right) => {
     if (left.type !== right.type) {
       return left.type === "personal" ? -1 : 1;

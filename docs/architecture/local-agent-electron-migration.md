@@ -72,8 +72,9 @@ apps/local-agent/
   `package:macos-dmg` 产出 `HumanThread-<version>-mac-arm64.dmg`（electron-builder）。
 - Windows：`pnpm --filter @humanthread/local-agent electron:build -- --win msi`
   产出 MSI；版本号与根 `package.json` 一致（本次发布 0.1.4），升级标识保持不变。
-- 稳定发布由分发方自行选择上传器；打包脚本只负责在 `main` 干净检出且
-  `HEAD == origin/main` 时产出制品。
+- 稳定发布仍走统一上传器（保持原分发协议）：
+  `scripts/releases/upload-release.mjs --product desktop --platform macos --arch arm64 --version <version> --publish`。
+  Desktop 仍受 `main` 干净检出与 `HEAD == origin/main` 门禁约束，不走 Jenkins。
 
 ## 6. 验证证据（2026-09-12）
 
@@ -86,7 +87,9 @@ apps/local-agent/
   渲染层 `did-finish-load` 标记出现，进程以 0 退出。
 - `electron-builder --mac zip --arm64`：产出 `HumanThread-0.1.3-mac-arm64.zip`
   （约 128 MB，未签名，未配置 Developer ID 时 electron-builder 明确跳过签名）。
-- Windows MSI 需要在 Windows 构建机产出；未配置证书时产物为未签名包。
+- 2026-09-12 0.1.4 正式发布：macOS zip 与 Windows MSI 已上传 OSS 并更新
+  `downloads/releases/latest.json`；Windows MSI 在内网 Windows 构建机产出
+  （产物均未签名，详见 `docs/releases/2026-09-12-desktop-electron-android-release.md`）。
 - `packageMacosDownload` 全流程：electron-builder → 解压 → `xattr -cr` →
   验签（未签名时告警、不伪造成功）→ 写入 README → 重新打包
   `humanthread-local-agent-macos-arm64.zip`。

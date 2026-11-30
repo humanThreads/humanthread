@@ -40,6 +40,42 @@ afterEach(() => {
 });
 
 describe("TaskLoopLauncher", () => {
+  it("sends the managed gateway target selected by the execution-options API", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      ok: true,
+      loops: loopOptions.slice(0, 1),
+      selectedBindingId: "binding_default",
+      options: [{
+        type: "execution_gateway",
+        id: "c".repeat(32),
+        displayName: "执行网关 · HumanThread 内网网关",
+        ready: true,
+        reason: null,
+      }],
+      defaultTarget: {
+        type: "execution_gateway",
+        id: "c".repeat(32),
+        displayName: "执行网关 · HumanThread 内网网关",
+        ready: true,
+        reason: null,
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      ok: true,
+      result: { id: "loop_run_gateway", engineKind: "graph_v1" },
+    }), { status: 201, headers: { "content-type": "application/json" } }));
+
+    render(<TaskLoopLauncher taskId="task_1" canDispatch loopRun={null} />);
+    await user.click(await screen.findByRole("button", { name: "启动 Loop" }));
+
+    const request = vi.mocked(fetch).mock.calls.at(-1)?.[1];
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      command: "start",
+      executionTarget: { type: "execution_gateway" },
+    });
+  });
+
   it("loads the configured Loop candidates and preselects the project default", async () => {
     render(<TaskLoopLauncher taskId="task_1" canDispatch loopRun={null} />);
 
@@ -81,5 +117,32 @@ describe("TaskLoopLauncher", () => {
       executionTarget: { type: "linux_worker_pool", workerPoolId: "a".repeat(32) },
     });
     await waitFor(() => expect(push).toHaveBeenCalledWith("/loop-runs/loop_run_task_selected"));
+  });
+
+  it("starts with the aggressive recommendation adoption disabled by default", async () => {
+    render(<TaskLoopLauncher taskId="task_1" canDispatch loopRun={null} />);
+
+    const checkbox = await screen.findByRole("checkbox", { name: /自动采用推荐方案/ });
+    expect(checkbox).toHaveProperty("checked", false);
+    expect(screen.getByText(/此为激进方式，需谨慎使用/)).toBeTruthy();
+  });
+
+  it("sends the recommendation adoption choice with the start command", async () => {
+    const user = userEvent.setup();
+    render(<TaskLoopLauncher taskId="task_1" canDispatch loopRun={null} />);
+
+    await screen.findByRole("radio", { name: /分支开发 Loop/ });
+    await user.click(screen.getByRole("checkbox", { name: /自动采用推荐方案/ }));
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      ok: true,
+      result: { id: "loop_run_task_auto", engineKind: "graph_v1" },
+    }), { status: 201, headers: { "content-type": "application/json" } }));
+    await user.click(screen.getByRole("button", { name: "启动 Loop" }));
+
+    const request = vi.mocked(fetch).mock.calls.at(-1)?.[1];
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      command: "start",
+      autoAdoptRecommendation: true,
+    });
   });
 });

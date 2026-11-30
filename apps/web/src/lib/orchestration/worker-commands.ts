@@ -1,23 +1,38 @@
-import { createHash } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { Prisma } from "@prisma/client";
 import {
+  appendOrchestrationEvents,
   appendLoopAttemptEvents,
+  acknowledgeTuiPageInteractionCallback,
   buildAccessibleProjectWhere,
   claimAgentRun,
   completeLoopNode,
   fingerprintJsonValue,
   heartbeatAgentRun,
+  isWorkerProcessStillAlive,
   matchesAgentRunCapabilities,
+  readResumedPageHandoff,
   prisma,
+  openTuiPageInteraction,
   requestRuntimeIntervention,
   scheduledTaskProjectDigest,
   resolveProjectEnvironmentSecrets,
   resolveWorkerModelSiteSecret,
   boundedPersistenceId,
+  decryptWorkerSecret,
+  resolveProjectPluginExecutionFacts,
+  gatewayProjectDigest,
+  waitWorkerPluginAttempt,
+  waitForLoopNodeConfiguration,
+  type ConfigurationGateDependencies,
 } from "@humanthread/db";
 import { deriveTaskBranch, readLoopGraphFeatureFlags, validateLease } from "@humanthread/orchestration-core";
+import { liveSessionExpiresAt } from "../live-session/live-session-ttl";
+import type { OrchestrationEventsTx } from "@humanthread/db";
 import {
   agentWorkerCapabilitySnapshotSchema,
+  withWorkerCommunicationLanguage,
+  withWorkerCommunicationContext,
   builtInDecisionRouterContract,
   buildLocalAgentWorkerId,
   loopAgentEventBatchSchema,
@@ -26,13 +41,25 @@ import {
   loopExecutionPhaseSchema,
   loopNodeResultSchema,
   parsePublishedLoopGraph,
+  stableNodeId,
   runGraphSnapshotSchema,
   runGraphSnapshotV2Schema,
   matchesWorkerBranchPattern,
   isValidWorkerBranchName,
   workerExecutionSnapshotSchema,
+  workerExecutionIdentitySchema,
+  type WorkerExecutionIdentity,
   projectRepositoryConfigurationSchema,
+  repositoryConfigurationAllowsRun,
   repositoryCredentialSecretNames,
+  normalizeProjectMcpConfiguration,
+  projectMcpConfigurationAllowsRun,
+  projectMcpRuntimeServers,
+  projectMcpSecretNames,
+  projectResourcePolicyDigest,
+  resolveProjectResourceDecision,
+  type ProjectMcpRuntimeServer,
+  type ProjectResourceDecision,
   type AgentWorkerCapabilitySnapshot,
   type LoopAgentEvent,
   type LoopAssignment,
@@ -40,8 +67,16 @@ import {
   type LoopNodeResult,
   type LocalRouteDecision,
   type WorkerExecutionSnapshot,
+  type WorkerNetworkPolicyObservation,
+  type PluginWorkerCapability,
+  type WorkerPluginArchive,
+  type WorkerResourceObservation,
+  type WorkerPluginWait,
+  workerPluginWaitSchema,
   loopChecklistCreatedPayloadSchema,
   loopChecklistUpdatedPayloadSchema,
+  pluginExecutionResumeSchema,
+  type PluginExecutionResume,
 } from "../../../../../packages/shared/src/index";
 import type { LoopActionAuthorizationResult } from "./loop-action-authorization";
 import { saveLoopReviewArtifact } from "./loop-review-artifacts";
@@ -50,6 +85,11 @@ import {
   registerTemporaryReviewPage,
   TEMPORARY_REVIEW_PAGE_MAX_PER_INTERACTION,
 } from "../workflow-interaction/temporary-review-page";
+import {
+  attemptKeyOf,
+  registerTuiPageInteraction,
+  TUI_PAGE_AWAIT_WINDOW_MS,
+} from "../tui-page-interactions/page-interactions";
 
 type RunRecord = { id: string; taskId: string | null; status: string; workerId: string | null; leaseGeneration: number; leaseExpiresAt: Date | null; lastEventSequence: number };
 type LeaseInput = { runId: string; workerId: string; leaseGeneration: number; now: Date };
@@ -65,7 +105,10 @@ type GraphRunRecord = RunRecord & {
   nodeRunAttemptCount: number;
   attemptVersion: number;
   checkpoint: unknown;
+  inputSnapshot?: unknown;
   linuxWorkerPoolSessionId?: string | null;
+  executionSnapshot?: unknown;
+  node?: unknown;
 };
 
 type WorkerCheckpointEnvelope = {
@@ -84,18 +127,48 @@ type ClaimLoopAssignmentInput = {
   acceptAssignments?: boolean;
   now: Date;
   leaseDurationMs: number;
+  /** Claim only projects bound to an execution gateway and return no credentials. */
+  executionGatewayMode?: boolean;
+  agentRunId?: string;
+  loopRunId?: string;
+  loopNodeRunId?: string;
+  loopNodeAttemptId?: string;
 };
 
 export type ClaimLinuxWorkerAssignmentInput = {
   poolId: string;
   sessionId: string;
   instanceId: string;
+  /**
+   * Process generation recorded by the authenticated session. Stamped onto the
+   * claimed run so a reconnect can be matched to the same process.
+   */
+  processEpoch: string;
   /** Docker workers own an isolated volume; Kubernetes replicas share storage and may switch. */
   runtime?: "docker" | "kubernetes";
+  /** Claim only projects bound to an execution gateway and return no credentials. */
+  executionGatewayMode?: boolean;
+  agentRunId?: string;
+  loopRunId?: string;
+  loopNodeRunId?: string;
+  loopNodeAttemptId?: string;
   ownerType: "personal" | "company";
   ownerUserId: string | null;
   companyId: string | null;
   capabilities: Record<string, unknown>;
+  /**
+   * Session health is resolved from the authenticated Worker session. Missing
+   * observations fail closed rather than pretending the Worker is idle.
+   */
+  health?: "idle" | "running" | "degraded";
+  /** Measurements reported by the authenticated Worker session, never inferred. */
+  resources?: WorkerResourceObservation & {
+    durationMs?: number;
+    costUsd?: number;
+  };
+  networkPolicies?: WorkerNetworkPolicyObservation[];
+  assetKinds?: Array<"text" | "image" | "video" | "node">;
+  secretScopes?: Array<"project" | "company">;
   requestedConcurrency: number;
   maxConcurrentRuns: number;
   resourceLimits: { gpuConcurrency: number; unityBuildConcurrency: number };
@@ -104,10 +177,49 @@ export type ClaimLinuxWorkerAssignmentInput = {
   leaseDurationMs: number;
 };
 
+type WorkerHeartbeatTx = {
+  agentRun: {
+    findUnique(args: unknown): Promise<{
+      taskId: string | null;
+      workerId: string | null;
+      loopNodeAttempt: { id: string; status: string; attempt: number } | null;
+      linuxWorkerPoolSessionId: string | null;
+      workerProcessEpoch: string | null;
+      leaseGeneration: number;
+      leaseExpiresAt: Date | null;
+      status: string;
+      loopNodeRun: { id: string; loopRunId: string; nodeKey: string; status: string; attemptCount: number; loopRun: { engineKind: string | null; status: string } } | null;
+    } | null>;
+    updateMany(args: unknown): Promise<{ count: number }>;
+  };
+  workerPoolSession: {
+    findUnique(args: unknown): Promise<{ id: string; processEpoch: string | null; status: string; revokedAt: Date | null; expiresAt: Date } | null>;
+    updateMany(args: unknown): Promise<{ count: number }>;
+  };
+  workerPool: { updateMany(args: unknown): Promise<{ count: number }> };
+  loopNodeRun: { findFirst(args: unknown): Promise<{ id: string } | null> };
+  liveSession: { updateMany(args: unknown): Promise<{ count: number }> };
+  orchestrationAggregateSequence: {
+    upsert(args: unknown): Promise<{ sequence: number }>;
+  };
+  orchestrationEvent: { createMany(args: unknown): Promise<unknown> };
+  outboxMessage: { createMany(args: unknown): Promise<unknown> };
+};
+
+type WorkerHeartbeatDb = {
+  $transaction<T>(callback: (tx: WorkerHeartbeatTx) => Promise<T>): Promise<T>;
+};
+
 export type HeartbeatLinuxWorkerAssignmentInput = {
   agentRunId: string;
   poolId: string;
   sessionId: string;
+  /**
+   * Process generation the Worker is currently running. The platform compares
+   * it against the session and the run so a reconnect after the lease expired
+   * renews the Attempt instead of orphaning it.
+   */
+  processEpoch: string;
   leaseGeneration: number;
   commandId: string;
   now: Date;
@@ -151,6 +263,51 @@ export type CompleteLinuxWorkerAssignmentInput = {
   now: Date;
 };
 
+export type LinuxWorkerPluginWaitResolution =
+  | { kind: "result"; result: LoopNodeResult }
+  | { kind: "plugin_wait"; wait: WorkerPluginWait };
+
+export function resolveLinuxWorkerPluginWait(result: LoopNodeResult): LinuxWorkerPluginWaitResolution {
+  const output = recordValue(result.output);
+  if (!Object.hasOwn(output, "pluginWait")) return { kind: "result", result };
+  return {
+    kind: "plugin_wait",
+    wait: workerPluginWaitSchema.parse(output.pluginWait),
+  };
+}
+
+function assertLinuxWorkerPluginWaitIdentity(
+  run: GraphRunRecord,
+  input: CompleteLinuxWorkerAssignmentInput,
+): void {
+  const execution = recordValue(run.inputSnapshot);
+  const plugin = recordValue(execution.plugin);
+  const snapshot = recordValue(execution.workerExecutionSnapshot);
+  const frozenPlugin = Object.keys(snapshot).length > 0 ? recordValue(snapshot.plugin) : plugin;
+  const node = recordValue(run.node);
+  if (
+    node.type !== "extension_action"
+    || typeof frozenPlugin.packageId !== "string"
+    || typeof frozenPlugin.version !== "string"
+    || typeof frozenPlugin.digest !== "string"
+    || typeof frozenPlugin.nodeType !== "string"
+    || typeof frozenPlugin.projectGrantId !== "string"
+    || node.packageId !== frozenPlugin.packageId
+    || node.packageVersion !== frozenPlugin.version
+    || node.packageDigest !== frozenPlugin.digest
+    || node.nodeType !== frozenPlugin.nodeType
+    || node.projectGrantId !== frozenPlugin.projectGrantId
+    || input.loopRunId !== run.loopRunId
+    || input.loopNodeRunId !== run.loopNodeRunId
+    || input.loopNodeAttemptId !== run.loopNodeAttemptId
+    || input.attemptNo !== run.attempt
+  ) {
+    throw Object.assign(new Error("Plugin wait is not authorized for this frozen node"), {
+      code: "plugin_wait_forbidden",
+    });
+  }
+}
+
 export type WriteLinuxWorkerChecklistInput = {
   agentRunId: string;
   poolId: string;
@@ -167,6 +324,7 @@ export type RequestLinuxWorkerInterventionInput = {
   commandId: string;
   reason: string;
   evidence?: unknown;
+  suggestedRoute?: string;
   /**
    * Rendered HTML pages the human must read to answer. They are proxied from
    * short-lived process memory, never stored as platform artifacts.
@@ -199,21 +357,29 @@ export type RequestLocalWorkerInterventionInput = {
   commandId: string;
   reason: string;
   evidence?: unknown;
+  suggestedRoute?: string;
   pages?: Array<{ fileName: string; html: string }>;
   now: Date;
 };
 
 type LinuxWorkerClaimCandidate = {
   id: string;
+  createdAt: Date;
   projectId: string | null;
-  project: { ownerType: string; ownerUserId: string | null; companyId: string | null; environmentConfiguration?: unknown; repositoryConfiguration?: unknown } | null;
+  project: { ownerType: string; ownerUserId: string | null; companyId: string | null; environmentConfiguration?: unknown; repositoryConfiguration?: unknown; mcpConfiguration?: unknown } | null;
   attempt: number;
   leaseGeneration: number;
   lastEventSequence: number;
   inputSnapshot: unknown;
-  loopNodeAttempt: { id: string } | null;
+  loopNodeAttempt: {
+    id: string;
+    status: string;
+    attempt: number;
+    version: number;
+    checkpoint: unknown;
+  } | null;
   agentProfile: { id: string; provider: string; status: string; capabilities: unknown };
-  loopNodeRun: { id: string; nodeKey: string } | null;
+  loopNodeRun: { id: string; nodeKey: string; status: string; attemptCount: number; activationNo: number; version: number } | null;
   loopRun: {
     id: string;
     inputSnapshot: unknown;
@@ -228,6 +394,8 @@ type LinuxWorkerClaimCandidate = {
       contentMarkdown: string;
       linuxWorkerPoolId?: string | null;
       linuxWorkerInstanceId?: string | null;
+      assigneeUserId: string | null;
+      createdById: string;
     } | null;
     scheduledTaskRun: {
       id: string;
@@ -244,8 +412,15 @@ type LinuxWorkerClaimCandidate = {
   } | null;
 };
 
+type WorkerScanPosition = { createdAt: string; orderKey: string };
+type WorkerScanRecord = { id: string; version: number; cursor: unknown; highWater: unknown };
+
 export type LinuxWorkerClaimDependencies = {
   tx: {
+    workerClaimScanCursor: {
+      upsert(args: unknown): Promise<WorkerScanRecord>;
+      updateMany(args: unknown): Promise<{ count: number }>;
+    };
     agentRun: {
       count(args: { where: unknown }): Promise<number>;
       findMany(args: unknown): Promise<LinuxWorkerClaimCandidate[]>;
@@ -254,9 +429,25 @@ export type LinuxWorkerClaimDependencies = {
     task: {
       updateMany(args: unknown): Promise<{ count: number }>;
     };
-    loopNodeRun?: {
+    loopNodeRun: {
+      findFirst(args: unknown): Promise<{ id: string } | null>;
+      findMany(args: unknown): Promise<Array<{ id: string; loopRunId: string; nodeKey: string }>>;
+      groupBy(args: unknown): Promise<Array<{ loopRunId: string; nodeKey: string; _max: { activationNo: number | null } }>>;
       updateMany(args: unknown): Promise<{ count: number }>;
     };
+    workflowInteraction: {
+      findMany(args: unknown): Promise<Array<{
+        id: string;
+        version: number;
+        policySnapshot: unknown;
+        /** Closed-intervention resolution, when this row is a runtime intervention. */
+        decision?: unknown;
+      }>>;
+      updateMany(args: unknown): Promise<{ count: number }>;
+    };
+    orchestrationAggregateSequence: { upsert(args: unknown): Promise<{ sequence: number }> };
+    orchestrationEvent: { createMany(args: unknown): Promise<unknown> };
+    outboxMessage: { createMany(args: unknown): Promise<unknown> };
     projectScheduledTaskRun: {
       findUnique(args: unknown): Promise<{
         id: string;
@@ -266,6 +457,9 @@ export type LinuxWorkerClaimDependencies = {
         taskSnapshot: unknown;
         contentSnapshot: string | null;
       } | null>;
+    };
+    gatewayProjectBinding: {
+      findMany(args: unknown): Promise<Array<{ projectDigest: string }>>;
     };
   };
   flags: { graphV1: boolean };
@@ -277,11 +471,64 @@ export type LinuxWorkerClaimDependencies = {
     endpoint: string;
     apiKeyReference: string;
     apiKey: string;
+    routeId?: string;
   }>;
+  resolveModelSiteRoute?(input: {
+    scope: { ownerType: "personal" | "company"; ownerUserId: string | null; companyId: string | null };
+    siteId: string;
+    provider: "codex" | "deepseek" | "claude";
+    model: string;
+  }): Promise<{
+    id: string;
+    provider: "codex" | "deepseek" | "claude";
+    endpoint: string;
+    apiKeyReference: string;
+    apiKey: string;
+    routeId: string;
+  } | null>;
   resolveProjectEnvironmentSecrets(input: {
     projectId: string;
     names: string[];
   }): Promise<Record<string, string>>;
+  resolvePluginExecutionFacts?(input: {
+    companyId: string;
+    projectId: string;
+    packageId: string;
+    version: string;
+    digest: string;
+    nodeType: string;
+    projectGrantId: string;
+    now: Date;
+    expiresAt: Date;
+  }): Promise<{
+    installationId: string;
+    installationVersionId: string;
+    packageVersionId: string;
+    projectId: string;
+    projectGrantId: string;
+    packageId: string;
+    version: string;
+    digest: string;
+    publisherId: string;
+    nodeType: string;
+    entry: string;
+    permissions: string[];
+    credentialScopes: Array<{
+      name: string;
+      purpose: "database" | "git" | "license" | "mcp" | "other";
+    }>;
+    networkPolicy: "none" | "allowlisted" | "internet";
+    resourceRequirements: {
+      cpu?: number;
+      memoryMb?: number;
+      gpu?: boolean;
+      diskMb?: number;
+      network?: "none" | "allowlisted" | "internet";
+      timeoutMs: number;
+    };
+    pluginPackage: WorkerPluginArchive;
+  } | null>;
+  waitForNodeConfiguration?(input: Parameters<typeof waitForLoopNodeConfiguration>[0]): Promise<unknown>;
 };
 
 type ClaimExecutionConfigurationInput = {
@@ -451,15 +698,51 @@ export function buildLoopAssignmentExecutionView(value: unknown): LoopAssignment
   return parsePublishedLoopGraph(value);
 }
 
+function frozenWorkerRunGraph(run: {
+  runGraphSnapshot: unknown;
+  loopVersion: { id: string; loopDefinitionId: string; graph: unknown };
+}): LoopAssignment["graph"] {
+  if (run.runGraphSnapshot === null || run.runGraphSnapshot === undefined) return buildLoopAssignmentExecutionView(run.loopVersion.graph);
+  const v2 = runGraphSnapshotV2Schema.safeParse(run.runGraphSnapshot);
+  const v1 = runGraphSnapshotSchema.safeParse(run.runGraphSnapshot);
+  const snapshot = v2.success ? v2.data : v1.success ? v1.data : null;
+  if (!snapshot) throw configurationRequired();
+  const versions = snapshot.loopVersions.filter((version) => version.loopVersionId === run.loopVersion.id && version.loopDefinitionId === run.loopVersion.loopDefinitionId);
+  if (versions.length !== 1) throw configurationRequired();
+  // Frozen platform graphs own topology and stable node identity. Execution
+  // fields (prompt, action, schemas) live on the referenced published version.
+  const execution = buildLoopAssignmentExecutionView(run.loopVersion.graph);
+  const frozen = versions[0]!.graph;
+  const nodes = frozen.nodes.map((node) => {
+    const definition = execution.nodes.find((candidate) => candidate.key === node.key && candidate.type === node.type);
+    if (!definition) throw configurationRequired();
+    // Project only platform fields supported by the execution contract.
+    return {
+      ...definition,
+      nodeId: node.nodeId,
+      label: node.label,
+      offlinePolicy: node.offlinePolicy,
+      requiredCapabilities: node.requiredCapabilities,
+      workerRequirements: node.workerRequirements,
+    };
+  });
+  return { ...execution, limits: frozen.limits, nodes, edges: frozen.edges };
+}
+
 export function resolveWorkerExecutionSnapshot(input: {
+  builtInAction?: "worker.git.sync";
   workerPoolId: string;
+  resourcePolicyVersion: `sha256:${string}`;
   workerInstanceId?: string;
   repository: {
     url: string;
     branch: string;
+    taskGit?: { taskId: string; shortId: string; baseBranch: string };
+    sync?: { version: 1; remote: "origin"; policy: "merge_source"; branch: string };
     branchPolicy: { allowedBranches: string[] };
-  };
+  } | null;
   stageConfigurations: Record<string, {
+    provider?: "codex" | "deepseek" | "claude";
     siteId: string;
     model: string;
     reasoningEffort: string;
@@ -467,36 +750,116 @@ export function resolveWorkerExecutionSnapshot(input: {
   }>;
   modelSites: Array<{
     id: string;
+    provider?: "codex" | "deepseek" | "claude";
     endpoint: string;
     apiKeyReference: string;
   }>;
   nodeKey: string;
   requiredCapabilities: string[];
+  plugin?: {
+    installationId: string;
+    installationVersionId: string;
+    packageVersionId: string;
+    projectGrantId: string;
+    packageId: string;
+    version: string;
+    digest: string;
+    publisherId: string;
+    nodeType: string;
+    entry: string;
+    permissions: string[];
+    credentialScopes: Array<{
+      name: string;
+      purpose: "database" | "git" | "license" | "mcp" | "other";
+    }>;
+    networkPolicy: "none" | "allowlisted" | "internet";
+    /** 公司策略下发的 remote_connector 端点。 */
+    provisionedBaseUrl?: string;
+    pluginPackage: WorkerPluginArchive;
+  };
   requireGitDelivery: boolean;
   grants: unknown[];
 }): WorkerExecutionSnapshot {
   const stage = input.stageConfigurations[input.nodeKey];
-  if (!stage) throw configurationRequired();
-  const site = input.modelSites.find(({ id }) => id === stage.siteId);
-  if (!site) throw configurationRequired();
+  if (input.plugin) {
+    const parsed = workerExecutionSnapshotSchema.safeParse({
+      version: 1,
+      workerPoolId: input.workerPoolId,
+      resourcePolicyVersion: input.resourcePolicyVersion,
+      ...(input.workerInstanceId === undefined ? {} : { workerInstanceId: input.workerInstanceId }),
+      ...(input.repository === null ? {} : { repository: input.repository }),
+      plugin: {
+        installationId: input.plugin.installationId,
+        installationVersionId: input.plugin.installationVersionId,
+        packageVersionId: input.plugin.packageVersionId,
+        packageId: input.plugin.packageId,
+        version: input.plugin.version,
+        digest: input.plugin.digest,
+        publisherId: input.plugin.publisherId,
+        nodeType: input.plugin.nodeType,
+        entry: input.plugin.entry,
+        permissions: input.plugin.permissions,
+        credentialScopes: input.plugin.credentialScopes,
+        projectGrantId: input.plugin.projectGrantId,
+        networkPolicy: input.plugin.networkPolicy,
+        // 策略下发的 remote_connector 端点：漏掉会让执行期永远拿不到策略地址。
+        ...(input.plugin.provisionedBaseUrl === undefined ? {} : { provisionedBaseUrl: input.plugin.provisionedBaseUrl }),
+        package: input.plugin.pluginPackage,
+      },
+      resources: {
+        gpu: input.requiredCapabilities.includes("gpu"),
+        unityBuild: input.requiredCapabilities.includes("unity") || input.requiredCapabilities.includes("unity_build"),
+      },
+      deliveryPolicy: { requireGitDelivery: false },
+      grants: input.grants,
+      logPolicy: { redactCredentials: true },
+    });
+    if (!parsed.success) throw configurationRequired();
+    return parsed.data;
+  }
+  if (!stage) {
+    if (input.builtInAction !== "worker.git.sync") throw configurationRequired();
+    const parsed = workerExecutionSnapshotSchema.safeParse({
+      version: 1,
+      workerPoolId: input.workerPoolId,
+      resourcePolicyVersion: input.resourcePolicyVersion,
+      ...(input.workerInstanceId === undefined ? {} : { workerInstanceId: input.workerInstanceId }),
+      repository: input.repository,
+      resources: {
+        gpu: input.requiredCapabilities.includes("gpu"),
+        unityBuild: input.requiredCapabilities.includes("unity") || input.requiredCapabilities.includes("unity_build"),
+      },
+      deliveryPolicy: { requireGitDelivery: false },
+      grants: input.grants,
+      logPolicy: { redactCredentials: true },
+    });
+    if (!parsed.success) throw configurationRequired();
+    return parsed.data;
+  }
+  const site = stage ? input.modelSites.find(({ id }) => id === stage.siteId) : undefined;
+  const provider = stage?.provider ?? site?.provider ?? "codex";
+  if (stage && (!site || (site.provider !== undefined && site.provider !== provider))) throw configurationRequired();
   const parsed = workerExecutionSnapshotSchema.safeParse({
     version: 1,
     workerPoolId: input.workerPoolId,
+    resourcePolicyVersion: input.resourcePolicyVersion,
     ...(input.workerInstanceId === undefined ? {} : { workerInstanceId: input.workerInstanceId }),
     repository: input.repository,
-    model: {
-      provider: "codex",
-      siteId: site.id,
-      endpoint: site.endpoint,
-      apiKeyReference: site.apiKeyReference,
-      model: stage.model,
-      reasoningEffort: stage.reasoningEffort,
-    },
+    ...(stage && site ? {
+      model: {
+        provider,
+        siteId: site.id,
+        endpoint: site.endpoint,
+        apiKeyReference: site.apiKeyReference,
+        model: stage.model,
+        reasoningEffort: stage.reasoningEffort,
+      },
+    } : {}),
     resources: {
       gpu: input.requiredCapabilities.includes("gpu"),
       unityBuild: input.requiredCapabilities.includes("unity") || input.requiredCapabilities.includes("unity_build"),
     },
-    deliveryPolicy: { requireGitDelivery: input.requireGitDelivery },
+    deliveryPolicy: { requireGitDelivery: stage ? input.requireGitDelivery : false },
     grants: input.grants,
     logPolicy: { redactCredentials: true },
   });
@@ -628,7 +991,7 @@ export function buildClaimExecutionConfiguration(
   const provider = input.agentProfile.provider;
   if (
     input.agentProfile.status !== "active"
-    || (provider !== "codex" && provider !== "claude")
+    || (provider !== "codex" && provider !== "deepseek" && provider !== "claude")
     || input.worker.id !== input.command.workerId
     || input.worker.localDeviceId !== input.command.deviceId
     || input.worker.status !== "online"
@@ -707,6 +1070,7 @@ export async function heartbeatLinuxWorkerAssignment(
 ): Promise<{ leaseExpiresAt: string; leaseDurationMs: number }> {
   assertLinuxWorkerLeaseIdentity(input.poolId, input.sessionId);
   assertCommandId(input.commandId);
+  if (!/^[a-f0-9]{32}$/u.test(input.processEpoch)) throw staleLeaseError();
   if (!Number.isInteger(input.leaseGeneration) || input.leaseGeneration <= 0) throw staleLeaseError();
   const result = await dependencies.heartbeat(input);
   return {
@@ -826,6 +1190,24 @@ export async function completeLinuxWorkerAssignment(
       result: LoopNodeResult;
       routeDecision?: LocalRouteDecision;
     }): Promise<unknown>;
+    waitPlugin?(input: {
+      loopRunId: string;
+      nodeRunId: string;
+      nodeRunVersion: number;
+      attemptId: string;
+      attemptNo: number;
+      attemptVersion: number;
+      agentRunId: string;
+      linuxWorkerPoolSessionId: string;
+      leaseGeneration: number;
+      resumeToken: string;
+      reason: string;
+      wakeAt: Date;
+      state: unknown;
+      occurredAt: Date;
+      correlationId: string;
+      actor: { type: "worker"; id: string };
+    }): Promise<unknown>;
     executeIdempotent(input: {
       commandId: string;
       aggregateType: "loop_node";
@@ -844,9 +1226,39 @@ export async function completeLinuxWorkerAssignment(
     || run.linuxWorkerPoolSessionId !== input.sessionId
     || run.leaseGeneration !== input.leaseGeneration
     || !run.leaseExpiresAt
-    || run.leaseExpiresAt <= input.now
   ) throw staleLeaseError();
+  if (run.leaseExpiresAt <= input.now && !["failed", "orphaned", "cancelled", "completed"].includes(run.status)) {
+    throw staleLeaseError();
+  }
   assertGraphRunIdentity(run, input);
+  const resolution = resolveLinuxWorkerPluginWait(result);
+  if (resolution.kind === "plugin_wait") {
+    assertLinuxWorkerPluginWaitIdentity(run, input);
+    if (!dependencies.waitPlugin) {
+      throw Object.assign(new Error("Plugin wait persistence is not configured"), {
+        code: "executor_not_configured",
+      });
+    }
+    await dependencies.waitPlugin({
+      loopRunId: input.loopRunId,
+      nodeRunId: input.loopNodeRunId,
+      nodeRunVersion: run.nodeRunVersion,
+      attemptId: input.loopNodeAttemptId,
+      attemptNo: input.attemptNo,
+      attemptVersion: run.attemptVersion,
+      agentRunId: input.agentRunId,
+      linuxWorkerPoolSessionId: input.sessionId,
+      leaseGeneration: input.leaseGeneration,
+      resumeToken: resolution.wait.resumeToken,
+      reason: resolution.wait.reason,
+      wakeAt: new Date(resolution.wait.wakeAt),
+      state: resolution.wait.state,
+      occurredAt: input.now,
+      correlationId: `loop:${input.loopRunId}`,
+      actor: { type: "worker", id: `linux-worker:${input.sessionId}` },
+    });
+    return { completed: false, duplicate: false };
+  }
   if (
     input.routeDecision !== undefined
     && (run.status === "succeeded" || run.status === "failed")
@@ -1010,7 +1422,7 @@ export async function claimLoopAssignmentWithPrisma(
             project: { is: buildAccessibleProjectWhere({ userId: command.userId }) },
             taskId: null,
             loopNodeRunId: { not: null },
-            status: { in: ["claimed", "starting", "running", "waiting_approval"] },
+            status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
             leaseExpiresAt: { gt: command.now },
             worker: {
               localDeviceId: command.deviceId,
@@ -1212,13 +1624,13 @@ export async function claimLoopAssignmentWithPrisma(
           stageRef: {
             loopDefinitionId: row.loopRun.loopVersion.loopDefinitionId,
             loopVersionId: row.loopRun.loopVersion.id,
-            nodeId: row.loopNodeRun.nodeKey,
-            subloopId: row.loopNodeRun.nodeKey,
+            nodeId: stableNodeId(node),
+            subloopId: stableNodeId(node),
           },
           node,
           graph,
           inputSnapshot: withScheduledTaskExecutionContext(
-            withTaskExecutionContext(row.inputSnapshot, row.loopRun.task),
+            withTaskExecutionContext(withWorkerCommunicationContext(row.inputSnapshot, row.loopRun.inputSnapshot), row.loopRun.task),
             scheduledTaskRunExecutionContext(scheduledTaskRun),
           ),
           policySnapshot: row.loopRun.policySnapshot,
@@ -1237,6 +1649,26 @@ export async function claimLoopAssignmentWithPrisma(
   });
 }
 
+function workerScanPosition(value: unknown): WorkerScanPosition | null {
+  if (value === null || value === undefined) return null;
+  const position = recordValue(value);
+  if (typeof position.createdAt !== "string" || !Number.isFinite(Date.parse(position.createdAt))
+    || typeof position.orderKey !== "string" || !position.orderKey || position.orderKey.length > 96) {
+    throw new Error("Invalid Worker claim scan cursor");
+  }
+  return { createdAt: position.createdAt, orderKey: position.orderKey };
+}
+
+function scanPositionOf(row: { id: string; createdAt: Date }): WorkerScanPosition {
+  return { createdAt: row.createdAt.toISOString(), orderKey: row.id };
+}
+
+function scanDigest(value: unknown): string {
+  return createHash("md5").update(JSON.stringify(value)).digest("hex");
+}
+
+export { cleanupWorkerClaimScanCursors } from "../../../../../packages/db/src/worker-claim-scan-cursor-cleanup";
+
 export async function claimLinuxWorkerAssignmentWithPrisma(
   input: ClaimLinuxWorkerAssignmentInput,
 ): Promise<{ assignment: LinuxWorkerAssignment | null; leaseDurationMs?: number }> {
@@ -1246,6 +1678,23 @@ export async function claimLinuxWorkerAssignmentWithPrisma(
     flags,
     resolveModelSiteSecret: resolveWorkerModelSiteSecret,
     resolveProjectEnvironmentSecrets: async ({ projectId, names }) => resolveProjectEnvironmentSecrets({ projectId, names }),
+    resolvePluginExecutionFacts: resolveProjectPluginExecutionFacts,
+    waitForNodeConfiguration: (waitInput) => waitForLoopNodeConfiguration(waitInput, {
+      db: { $transaction: <T>(callback: (transaction: typeof tx) => Promise<T>) => callback(tx) },
+      loadNodeRun: ({ nodeRunId }: { nodeRunId: string }) => tx.loopNodeRun.findUnique({
+        where: { id: nodeRunId },
+        select: {
+          id: true,
+          loopRunId: true,
+          nodeKey: true,
+          activationNo: true,
+          status: true,
+          version: true,
+          waitingReason: true,
+          readinessEvidence: true,
+        },
+      }),
+    } as unknown as ConfigurationGateDependencies),
   }), { isolationLevel: "Serializable" });
 }
 
@@ -1262,57 +1711,117 @@ export async function claimLinuxWorkerAssignment(
   if (!input.instanceId.trim() || input.instanceId.length > 191) {
     throw configurationRequired();
   }
+  if (!/^[a-f0-9]{32}$/u.test(input.processEpoch)) throw staleLeaseError();
+  if (input.health === "degraded") return { assignment: null };
   const advertisedCapabilities = enabledLinuxCapabilities(input.capabilities);
   const fixedInstance = input.runtime !== "kubernetes";
   const tx = dependencies.tx;
-    const sessionActiveCount = await tx.agentRun.count({
-      where: {
-        linuxWorkerPoolSessionId: input.sessionId,
-        status: { in: ["claimed", "starting", "running", "waiting_approval"] },
-        leaseExpiresAt: { gt: input.now },
-      },
-    });
-    if (sessionActiveCount >= input.requestedConcurrency) return { assignment: null };
-    const poolActiveCount = await tx.agentRun.count({
-      where: {
-        linuxWorkerPoolSession: { workerPoolId: input.poolId },
-        status: { in: ["claimed", "starting", "running", "waiting_approval"] },
-        leaseExpiresAt: { gt: input.now },
-      },
-    });
-    if (poolActiveCount >= input.maxConcurrentRuns) return { assignment: null };
-    const candidates = await tx.agentRun.findMany({
-      where: {
-        status: "queued",
-        workerId: null,
-        linuxWorkerPoolSessionId: null,
-        taskId: null,
-        project: {
-          is: {
-            ownerType: input.ownerType,
-            ownerUserId: input.ownerUserId,
-            companyId: input.companyId,
-          },
+  const sessionActiveCount = await tx.agentRun.count({
+    where: {
+      linuxWorkerPoolSessionId: input.sessionId,
+      status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
+      leaseExpiresAt: { gt: input.now },
+    },
+  });
+  if (sessionActiveCount >= input.requestedConcurrency) return { assignment: null };
+  const poolActiveCount = await tx.agentRun.count({
+    where: {
+      linuxWorkerPoolSession: { workerPoolId: input.poolId },
+      status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
+      leaseExpiresAt: { gt: input.now },
+    },
+  });
+  if (poolActiveCount >= input.maxConcurrentRuns) return { assignment: null };
+  // 一个 scope 一份 CODEX_HOME（内存与状态都在其中的 SQLite 里），并发写会互相
+  // 踩锁：先把还被占用的 scope 读出来，在候选筛选中跳过。
+  const occupiedScopes = new Set((await tx.agentRun.findMany({
+    where: {
+      memoryScopeKey: { not: null },
+      status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
+      leaseExpiresAt: { gt: input.now },
+    },
+    select: { memoryScopeKey: true },
+  }) as Array<{ memoryScopeKey?: string | null }>).map((row) => row.memoryScopeKey)
+    .filter((scope): scope is string => typeof scope === "string"));
+  const scanStartedAt = Date.now();
+  const exactScan = Boolean(input.agentRunId);
+  const selectorDigest = scanDigest([input.loopRunId ?? null, input.loopNodeRunId ?? null, input.loopNodeAttemptId ?? null]);
+  const scanId = scanDigest(["worker-claim-scan/v1", input.ownerType, input.ownerUserId, input.companyId, input.poolId, input.instanceId, Boolean(input.executionGatewayMode), selectorDigest]);
+  const filterDigest = scanDigest([input.runtime ?? "docker", Object.keys(input.capabilities).sort().map((key) => [key, input.capabilities[key]])]);
+  const scanState = exactScan ? null : await tx.workerClaimScanCursor.upsert({
+    where: { id: scanId },
+    create: { id: scanId, sessionDigest: scanDigest(input.sessionId), filterDigest, version: 0 },
+    update: {},
+  });
+  const after = workerScanPosition(scanState?.cursor);
+  let highWater = workerScanPosition(scanState?.highWater);
+  const candidateWhere = {
+      ...(input.agentRunId ? { id: input.agentRunId } : {}),
+      ...(input.loopRunId ? { loopRunId: input.loopRunId } : {}),
+      ...(input.loopNodeAttemptId ? { loopNodeAttemptId: input.loopNodeAttemptId } : {}),
+      status: "queued",
+      workerId: null,
+      linuxWorkerPoolSessionId: null,
+      taskId: null,
+      project: {
+        is: {
+          ownerType: input.ownerType,
+          ownerUserId: input.ownerUserId,
+          companyId: input.companyId,
         },
-        loopNodeRunId: { not: null },
-        loopRun: { engineKind: "graph_v1", status: "running" },
       },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      take: 25,
-      select: {
+      loopNodeRunId: input.loopNodeRunId ?? { not: null },
+      loopRun: {
+        engineKind: "graph_v1", status: "running",
+        ...(fixedInstance ? { OR: [
+          { task: null },
+          { task: { linuxWorkerPoolId: null, linuxWorkerInstanceId: null } },
+          { task: { linuxWorkerPoolId: input.poolId, linuxWorkerInstanceId: input.instanceId } },
+        ] } : {}),
+      },
+      loopNodeAttempt: { status: "running", loopNodeRun: { status: "running" } },
+  };
+  if (!highWater) {
+    const newest = (await tx.agentRun.findMany({
+      where: candidateWhere, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 1, select: { id: true, createdAt: true },
+    }))[0];
+    highWater = newest ? scanPositionOf(newest) : null;
+  }
+  const candidateRows = highWater ? await tx.agentRun.findMany({
+    where: {
+      ...candidateWhere,
+      AND: [
+        ...(after ? [{ OR: [
+          { createdAt: { gt: new Date(after.createdAt) } },
+          { createdAt: new Date(after.createdAt), id: { gt: after.orderKey } },
+        ] }] : []),
+        { OR: [
+          { createdAt: { lt: new Date(highWater.createdAt) } },
+          { createdAt: new Date(highWater.createdAt), id: { lte: highWater.orderKey } },
+        ] },
+      ],
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: 100,
+    select: {
         id: true,
+        createdAt: true,
         projectId: true,
-        project: { select: { ownerType: true, ownerUserId: true, companyId: true, environmentConfiguration: true, repositoryConfiguration: true } },
+        project: { select: { ownerType: true, ownerUserId: true, companyId: true, environmentConfiguration: true, repositoryConfiguration: true, mcpConfiguration: true } },
         attempt: true,
         leaseGeneration: true,
         lastEventSequence: true,
         inputSnapshot: true,
-        loopNodeAttempt: { select: { id: true } },
+        loopNodeAttempt: { select: { id: true, status: true, attempt: true } },
         agentProfile: { select: { id: true, provider: true, status: true, capabilities: true } },
-        loopNodeRun: { select: { id: true, nodeKey: true } },
+        loopNodeRun: {
+          select: { id: true, nodeKey: true, status: true, attemptCount: true, activationNo: true, version: true },
+        },
         loopRun: {
           select: {
             id: true,
+            inputSnapshot: true,
             bindingSnapshot: true,
             executionSnapshot: true,
             grantSnapshot: true,
@@ -1331,6 +1840,8 @@ export async function claimLinuxWorkerAssignment(
                 contentMarkdown: true,
                 linuxWorkerPoolId: true,
                 linuxWorkerInstanceId: true,
+                assigneeUserId: true,
+                createdById: true,
                 project: { select: { productionBranch: true, stagingBranch: true } },
               },
             },
@@ -1344,11 +1855,11 @@ export async function claimLinuxWorkerAssignment(
           },
         },
       },
-    });
+    }) : [];
     const activeAssignments = await tx.agentRun.findMany({
       where: {
         linuxWorkerPoolSessionId: input.sessionId,
-        status: { in: ["claimed", "starting", "running", "waiting_approval"] },
+        status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
         leaseExpiresAt: { gt: input.now },
       },
       select: { inputSnapshot: true },
@@ -1359,8 +1870,60 @@ export async function claimLinuxWorkerAssignment(
       if (recordValue(resources).unityBuild === true) total.unityBuild += 1;
       return total;
     }, { gpu: 0, unityBuild: 0 });
-    const candidate = candidates.find((row) => {
+    const candidateProjectDigests = [...new Set(candidateRows.flatMap((row) => row.projectId ? [gatewayProjectDigest(row.projectId)] : []))];
+    const gatewayBoundProjectDigests = new Set(candidateProjectDigests.length === 0
+      ? []
+      : (await tx.gatewayProjectBinding.findMany({
+        where: {
+          projectDigest: { in: candidateProjectDigests },
+          status: "active",
+        },
+        select: { projectDigest: true },
+      })).map((binding) => binding.projectDigest));
+  const candidates = candidateRows.filter((row) => {
+      const gatewayBound = Boolean(row.projectId && gatewayBoundProjectDigests.has(gatewayProjectDigest(row.projectId)));
+      const scopeMatches = input.agentRunId === undefined || row.id === input.agentRunId;
+      return scopeMatches && (input.executionGatewayMode ? gatewayBound : !gatewayBound);
+    });
+    const activationPairs = [...new Map(candidates.flatMap((row) => row.loopRun && row.loopNodeRun
+      ? [[JSON.stringify([row.loopRun.id, row.loopNodeRun.nodeKey]), { loopRunId: row.loopRun.id, nodeKey: row.loopNodeRun.nodeKey }] as const]
+      : [])).values()];
+    const activationMaxima = activationPairs.length ? await tx.loopNodeRun.groupBy({
+      by: ["loopRunId", "nodeKey"], where: { OR: activationPairs }, _max: { activationNo: true },
+    }) : [];
+    const latestTriples = activationMaxima.flatMap((row) => row._max.activationNo === null ? [] : [{
+      loopRunId: row.loopRunId, nodeKey: row.nodeKey, activationNo: row._max.activationNo,
+    }]);
+    // schema唯一约束(loopRunId,nodeKey,activationNo)：每pair最多取回一行，不拉全历史做客户端distinct。
+    const latestActivations = latestTriples.length ? await tx.loopNodeRun.findMany({
+      where: { OR: latestTriples },
+      select: { id: true, loopRunId: true, nodeKey: true },
+    }) : [];
+    const latestByPair = new Map(latestActivations.map((row) => [JSON.stringify([row.loopRunId, row.nodeKey]), row.id]));
+    const currentActivations = new Set(candidates.filter((row) => row.loopRun && row.loopNodeRun
+      && latestByPair.get(JSON.stringify([row.loopRun.id, row.loopNodeRun.nodeKey])) === row.loopNodeRun.id).map((row) => row.id));
+    const health = input.health ?? (sessionActiveCount > 0 ? "running" : "idle");
+    const blockedCandidates = new Map<string, ProjectResourceDecision>();
+    const pluginFactsByCandidate = new Map<string, NonNullable<Awaited<ReturnType<NonNullable<LinuxWorkerClaimDependencies["resolvePluginExecutionFacts"]>>>>>();
+    const pluginUnavailableCandidates = new Set<string>();
+    const pluginScanPendingCandidates = new Set<string>();
+    const pluginResourceBlockedCandidates = new Map<string, ProjectResourceDecision>();
+    const evaluateCandidate = async (row: LinuxWorkerClaimCandidate) => {
+      if (!currentActivations.has(row.id)) return false;
+      if (input.loopRunId !== undefined && row.loopRun?.id !== input.loopRunId) return false;
+      if (input.loopNodeRunId !== undefined && row.loopNodeRun?.id !== input.loopNodeRunId) return false;
+      if (input.loopNodeAttemptId !== undefined && row.loopNodeAttempt?.id !== input.loopNodeAttemptId) return false;
+      if (row.loopNodeAttempt?.status !== "running" || row.loopNodeRun?.status !== "running"
+        || row.loopNodeAttempt.attempt !== row.loopNodeRun.attemptCount
+        || row.attempt !== row.loopNodeAttempt.attempt) return false;
       const task = row.loopRun?.task;
+      const rowScope = memoryScopeKeyOf({
+        taskId: task?.id ?? null,
+        loopVersionId: row.loopRun?.loopVersion?.id ?? null,
+        projectId: row.projectId,
+        agentRunId: row.id,
+      });
+      if (occupiedScopes.has(rowScope)) return false;
       if (task && fixedInstance) {
         const boundPoolId = task.linuxWorkerPoolId ?? null;
         const boundInstanceId = task.linuxWorkerInstanceId ?? null;
@@ -1371,27 +1934,228 @@ export async function claimLinuxWorkerAssignment(
           if (boundPoolId !== input.poolId || boundInstanceId !== input.instanceId) return false;
         }
       }
-      if (!matchesLinuxWorkerCandidate({ row, poolId: input.poolId, scope: workerResourceScope(input), advertisedCapabilities })) return false;
-      const graph = row.loopRun?.loopVersion ? buildLoopAssignmentExecutionView(row.loopRun.loopVersion.graph) : null;
+      const graph = row.loopRun?.loopVersion ? frozenWorkerRunGraph({
+        runGraphSnapshot: row.loopRun.runGraphSnapshot,
+        loopVersion: row.loopRun.loopVersion,
+      }) : null;
       const node = graph?.nodes.find(({ key }) => key === row.loopNodeRun?.nodeKey);
-      if (!node || node.type !== "agent_action") return false;
+      if (!node || !isWorkerOwnedNode(node)) return false;
+      if (node.type === "extension_action" && pluginCapabilityForNode(input.capabilities, node) === null) {
+        return null;
+      }
+      const policy = frozenResourcePolicy(row.loopRun?.bindingSnapshot);
+      const pluginFacts = node.type === "extension_action"
+        ? await resolvePolicyPluginFacts(row, node, input, dependencies)
+        : null;
+      if (pluginFacts) pluginFactsByCandidate.set(row.id, pluginFacts);
+      if (node.type === "extension_action" && pluginFacts === null) {
+        pluginUnavailableCandidates.add(row.id);
+        return null;
+      }
+      if (node.type === "extension_action" && pluginFacts?.pluginPackage.scanStatus !== "passed") {
+        pluginScanPendingCandidates.add(row.id);
+        return null;
+      }
+      const decision = evaluateWorkerResourcePolicy({
+        row,
+        node,
+        poolId: input.poolId,
+        input,
+        policy,
+        pluginFacts,
+        health,
+      });
+      if (!decision.allowed) {
+        if (node.type === "extension_action") {
+          pluginResourceBlockedCandidates.set(row.id, decision);
+        } else {
+          blockedCandidates.set(row.id, decision);
+        }
+        return null;
+      }
+      if (node.type === "extension_action") {
+        return row.project?.ownerType === input.ownerType
+          && row.project.ownerUserId === input.ownerUserId
+          && row.project.companyId === input.companyId
+          ? row
+          : null;
+      }
+      if (!matchesLinuxWorkerCandidate({ row, poolId: input.poolId, scope: workerResourceScope(input), capabilities: input.capabilities, advertisedCapabilities })) return null;
       const requiresGpu = node.requiredCapabilities?.includes("gpu") === true;
       const requiresUnity = node.requiredCapabilities?.includes("unity") === true || node.requiredCapabilities?.includes("unity_build") === true;
       return (!requiresGpu || activeResources.gpu < input.resourceLimits.gpuConcurrency)
-        && (!requiresUnity || activeResources.unityBuild < input.resourceLimits.unityBuildConcurrency);
+        && (!requiresUnity || activeResources.unityBuild < input.resourceLimits.unityBuildConcurrency)
+        ? row
+        : null;
+    };
+    let candidate: LinuxWorkerClaimCandidate | null = null;
+    let examined: LinuxWorkerClaimCandidate | null = null;
+    const evaluatedCandidateIds = new Set<string>();
+    // 最多100项；至少处理一项，超出预算在下一项前停止，跨请求续扫而不回队头。
+    for (const row of candidateRows) {
+      if (examined && Date.now() - scanStartedAt >= 200) break;
+      if (candidates.includes(row)) {
+        evaluatedCandidateIds.add(row.id);
+        const matched = await evaluateCandidate(row);
+        if (matched) candidate = matched;
+      }
+      examined = row;
+      if (candidate) break;
+    }
+    if (scanState) {
+      const last = examined ? scanPositionOf(examined) : after;
+      const exhausted = candidateRows.length === 0 || (examined === candidateRows.at(-1)
+        && (candidateRows.length < 100 || (last?.createdAt === highWater?.createdAt && last?.orderKey === highWater?.orderKey)));
+      const advanced = await tx.workerClaimScanCursor.updateMany({
+        where: { id: scanId, version: scanState.version },
+        data: {
+          sessionDigest: scanDigest(input.sessionId), filterDigest,
+          version: { increment: 1 }, updatedAt: input.now,
+          cursor: exhausted || !last ? Prisma.DbNull : last,
+          highWater: exhausted || !highWater ? Prisma.DbNull : highWater,
+        },
+      });
+      if (advanced.count !== 1) throw staleLeaseError();
+    }
+    const consideredCandidates = candidates.filter((row) => evaluatedCandidateIds.has(row.id));
+    const blockedCandidate = consideredCandidates.find((row) => blockedCandidates.has(row.id));
+    if (!candidate && blockedCandidate) {
+      const decision = blockedCandidates.get(blockedCandidate.id);
+      if (decision) await moveLinuxWorkerNodeToConfigurationWait(blockedCandidate, input, dependencies, decision);
+      return { assignment: null };
+    }
+    const pluginResourceBlockedCandidate = consideredCandidates.find((row) => pluginResourceBlockedCandidates.has(row.id));
+    if (!candidate && pluginResourceBlockedCandidate) {
+      const decision = pluginResourceBlockedCandidates.get(pluginResourceBlockedCandidate.id);
+      if (decision) await moveLinuxWorkerNodeToConfigurationWait(pluginResourceBlockedCandidate, input, dependencies, decision);
+      return { assignment: null };
+    }
+    const missingInstallationCandidate = consideredCandidates.find((row) => {
+      if (!currentActivations.has(row.id) || !row.loopRun?.loopVersion || !row.loopNodeRun) return false;
+      const graph = frozenWorkerRunGraph({
+        runGraphSnapshot: row.loopRun.runGraphSnapshot,
+        loopVersion: row.loopRun.loopVersion,
+      });
+      const node = graph.nodes.find(({ key }) => key === row.loopNodeRun?.nodeKey);
+      return node?.type === "extension_action"
+        && pluginCapabilityForNode(input.capabilities, node) !== null
+        && pluginUnavailableCandidates.has(row.id);
     });
+    if (!candidate && missingInstallationCandidate) {
+      await moveLinuxWorkerNodeToConfigurationWait(missingInstallationCandidate, input, dependencies);
+      return { assignment: null };
+    }
+    const scanPendingCandidate = consideredCandidates.find((row) => pluginScanPendingCandidates.has(row.id)) ?? null;
+    if (!candidate && scanPendingCandidate) {
+      await moveLinuxWorkerNodeToConfigurationWait(scanPendingCandidate, input, dependencies);
+      return { assignment: null };
+    }
+    const missingCapabilityCandidate = consideredCandidates.find((row) => {
+      if (!currentActivations.has(row.id) || !row.loopRun?.loopVersion || !row.loopNodeRun) return false;
+      const graph = frozenWorkerRunGraph({
+        runGraphSnapshot: row.loopRun.runGraphSnapshot,
+        loopVersion: row.loopRun.loopVersion,
+      });
+      const node = graph.nodes.find(({ key }) => key === row.loopNodeRun?.nodeKey);
+      return node?.type === "extension_action" && pluginCapabilityForNode(input.capabilities, node) === null;
+    });
+    if (!candidate && missingCapabilityCandidate) {
+      await moveLinuxWorkerNodeToConfigurationWait(missingCapabilityCandidate, input, dependencies);
+      return { assignment: null };
+    }
+    const waitingCandidate = consideredCandidates.find((row) => {
+      if (
+        !currentActivations.has(row.id)
+        || row.loopNodeAttempt?.status !== "running"
+        || row.loopNodeRun?.status !== "running"
+        || row.loopNodeAttempt.attempt !== row.loopNodeRun.attemptCount
+        || row.attempt !== row.loopNodeAttempt.attempt
+        || !row.loopRun?.loopVersion
+      ) return false;
+      const graph = frozenWorkerRunGraph({
+        runGraphSnapshot: row.loopRun.runGraphSnapshot,
+        loopVersion: row.loopRun.loopVersion,
+      });
+      const node = graph.nodes.find(({ key }) => key === row.loopNodeRun?.nodeKey);
+      return node?.type === "extension_action";
+    }) ?? null;
+    if (candidate && candidate.loopRun?.loopVersion && candidate.loopNodeRun && candidate.loopNodeAttempt) {
+      const graph = frozenWorkerRunGraph({
+        runGraphSnapshot: candidate.loopRun.runGraphSnapshot,
+        loopVersion: candidate.loopRun.loopVersion,
+      });
+      const node = graph.nodes.find(({ key }) => key === candidate.loopNodeRun?.nodeKey);
+      if (node?.type === "extension_action") {
+        try {
+          await resolveClaimedPluginCapability({
+            node,
+            candidate,
+            input,
+            dependencies,
+            expiresAt: new Date(input.now.getTime() + input.leaseDurationMs),
+          });
+        } catch (error) {
+          const code = error && typeof error === "object" ? Reflect.get(error, "code") : null;
+          if (code === "plugin_scan_pending" || code === "plugin_grant_missing") {
+            await moveLinuxWorkerNodeToConfigurationWait(candidate, input, dependencies);
+            return { assignment: null };
+          }
+          throw error;
+        }
+      }
+    }
     if (!candidate || !candidate.loopRun || !candidate.loopRun.loopVersion || !candidate.loopNodeRun || !candidate.loopNodeAttempt) {
+      if (waitingCandidate && !matchesPluginOwnedCandidate({
+        row: waitingCandidate,
+        poolId: input.poolId,
+        scope: workerResourceScope(input),
+        capabilities: input.capabilities,
+      })) {
+        await moveLinuxWorkerNodeToConfigurationWait(waitingCandidate, input, dependencies);
+      }
       return { assignment: null };
     }
     if (!candidate.projectId) throw staleLeaseError();
     const workerConfig = parseLinuxWorkerBinding(candidate.loopRun.executionSnapshot, candidate.loopRun.bindingSnapshot);
-    const stage = workerConfig.stageConfigurations[candidate.loopNodeRun.nodeKey];
-    if (!stage) throw configurationRequired();
-    const graph = buildLoopAssignmentExecutionView(candidate.loopRun.loopVersion.graph);
+    const graph = frozenWorkerRunGraph({
+      runGraphSnapshot: candidate.loopRun.runGraphSnapshot,
+      loopVersion: candidate.loopRun.loopVersion,
+    });
     const node = graph.nodes.find(({ key }) => key === candidate.loopNodeRun?.nodeKey);
-    if (!node || node.type !== "agent_action") throw staleLeaseError();
-    const branch = resolveLinuxWorkerBranch(candidate.loopRun.task?.taskBranch ?? null, workerConfig.branchPolicy);
+    if (!node || !isWorkerOwnedNode(node)) throw staleLeaseError();
+    const builtInExecution = node.type === "platform_action" && node.executionTarget === "worker";
+    const pluginExecution = node.type === "extension_action";
+    const stage = builtInExecution
+      ? null
+      : pluginExecution
+        ? null
+        : workerConfig.stageConfigurations[candidate.loopNodeRun.nodeKey] ?? null;
+    if (!builtInExecution && !pluginExecution && !stage) throw configurationRequired();
+    const plugin = pluginExecution
+      ? pluginFactsByCandidate.get(candidate.id) ?? await resolveClaimedPluginCapability({
+        node,
+        candidate,
+        input,
+        dependencies,
+        expiresAt: new Date(input.now.getTime() + input.leaseDurationMs),
+      })
+      : null;
     const task = candidate.loopRun.task;
+    if (task && (
+      typeof task.shortId !== "string"
+      || !/^[A-Z][A-Z0-9]{1,31}\d+$/u.test(task.shortId)
+    )) throw Object.assign(new Error("Task Git identity is incomplete"), { code: "task_git_identity_invalid" });
+    const branch = task ? `task/${task.shortId}` : resolveLinuxWorkerBranch(null, workerConfig.branchPolicy);
+    if (!workerConfig.branchPolicy.allowedBranches.some((pattern) => matchesWorkerBranchPattern(branch, pattern))) {
+      throw Object.assign(new Error("Canonical Task Git branch is blocked by the Worker branch policy"), { code: "task_git_branch_blocked" });
+    }
+    const taskGit = task ? { taskId: task.id, shortId: task.shortId!, baseBranch: "main" } : undefined;
+    const syncSourceBranch = workerGitSyncBranch({
+      inputSnapshot: candidate.inputSnapshot,
+      task,
+      branchPolicy: workerConfig.branchPolicy,
+      required: builtInExecution,
+    });
     const scheduledTaskRun = scheduledTaskRunExecutionContext(await resolveScheduledTaskRunForClaim({
       projectId: candidate.projectId,
       direct: candidate.loopRun.scheduledTaskRun,
@@ -1412,20 +2176,38 @@ export async function claimLinuxWorkerAssignment(
       },
     }));
     const workerInputSnapshot = withScheduledTaskExecutionContext(
-      candidate.inputSnapshot,
+      withWorkerCommunicationContext(candidate.inputSnapshot, candidate.loopRun.inputSnapshot),
       scheduledTaskRun,
     );
     const assignmentInputSnapshot = sanitizeWorkerInputSnapshot(
       withTaskExecutionContext(workerInputSnapshot, task),
     );
+    const executionIdentity = workerExecutionIdentitySchema.parse({
+      loopRunId: candidate.loopRun.id,
+      loopVersionId: candidate.loopRun.loopVersion.id,
+      taskId: taskGit?.taskId ?? null,
+      shortId: taskGit?.shortId ?? null,
+      taskBranch: branch,
+      progressPath: resolveWorkerProgressPath(candidate.loopRun.inputSnapshot, task?.contentMarkdown),
+    });
+    const authoritativeTaskInputSnapshot = {
+      ...recordValue(assignmentInputSnapshot),
+      _loopContinuation: recordValue(candidate.loopRun.inputSnapshot)._loopContinuation ?? null,
+      ...executionIdentity,
+      TASK_PROGRESS_PATH: executionIdentity.progressPath,
+    };
     const rawRepositoryConfiguration = candidate.project?.repositoryConfiguration;
     const repositoryConfiguration = projectRepositoryConfigurationSchema.safeParse(rawRepositoryConfiguration);
-    if (
-      (rawRepositoryConfiguration !== null && rawRepositoryConfiguration !== undefined && !repositoryConfiguration.success)
-      || (repositoryConfiguration.success && repositoryConfiguration.data.verification.status !== "passed")
-    ) {
+    if (!pluginExecution && !repositoryConfigurationAllowsRun(rawRepositoryConfiguration)) {
       throw repositoryCredentialUnverified();
     }
+    const rawMcpConfiguration = builtInExecution || pluginExecution ? null : candidate.project?.mcpConfiguration;
+    const hasMcpConfiguration = rawMcpConfiguration !== null && rawMcpConfiguration !== undefined;
+    if (hasMcpConfiguration && !projectMcpConfigurationAllowsRun(rawMcpConfiguration)) {
+      throw Object.assign(new Error("项目 MCP 配置无法解析"), { code: "mcp_configuration_invalid" });
+    }
+    const normalizedMcpConfiguration = hasMcpConfiguration ? normalizeProjectMcpConfiguration(rawMcpConfiguration) : null;
+    const projectMcpSecretReferences = normalizedMcpConfiguration ? projectMcpSecretNames(normalizedMcpConfiguration) : [];
     if (task && fixedInstance && task.linuxWorkerPoolId == null && task.linuxWorkerInstanceId == null) {
       const bound = await tx.task.updateMany({
         where: { id: task.id, linuxWorkerPoolId: null, linuxWorkerInstanceId: null },
@@ -1441,28 +2223,100 @@ export async function claimLinuxWorkerAssignment(
     const repositorySecretNames = repositoryConfiguration.success
       ? repositoryCredentialSecretNames(repositoryConfiguration.data.authMode)
       : [];
-    const requestedSecretNames = [...new Set([...projectSecretNames, ...repositorySecretNames])].sort();
-    const resolvedProjectEnvironment = requestedSecretNames.length > 0
-      ? await dependencies.resolveProjectEnvironmentSecrets({ projectId: candidate.projectId ?? "", names: requestedSecretNames })
-      : {};
+    const requestedSecretNames = [...new Set([...projectSecretNames, ...repositorySecretNames, ...projectMcpSecretReferences])].sort();
+    const resolvedProjectEnvironment = input.executionGatewayMode
+      ? {}
+      : requestedSecretNames.length > 0
+        ? await dependencies.resolveProjectEnvironmentSecrets({ projectId: candidate.projectId ?? "", names: requestedSecretNames })
+        : {};
     const projectEnvironment = repositoryConfiguration.success
       ? repositoryCredentialEnvironment(repositoryConfiguration.data.authMode, resolvedProjectEnvironment)
       : resolvedProjectEnvironment;
-    const modelSite = await dependencies.resolveModelSiteSecret({
-      scope: workerResourceScope(input),
-      siteId: stage.siteId,
-    });
+    const projectMcp = input.executionGatewayMode || normalizedMcpConfiguration === null
+      ? { servers: [] as ProjectMcpRuntimeServer[], environment: {} }
+      : await assembleProjectMcpRuntimeServers({
+          mcpConfiguration: normalizedMcpConfiguration,
+          resolveProjectEnvironmentSecrets: async (names) => Object.fromEntries(names.map((name) => [name, resolvedProjectEnvironment[name] ?? ""])),
+        });
+    const modelSite = stage === null
+      ? null
+      : input.executionGatewayMode
+        ? await dependencies.resolveModelSiteRoute?.({
+            scope: workerResourceScope(input),
+            siteId: stage.siteId,
+            provider: stage.provider ?? "codex",
+            model: stage.model,
+          }) ?? null
+        : await dependencies.resolveModelSiteSecret({
+            scope: workerResourceScope(input),
+            siteId: stage.siteId,
+          });
+    if (input.executionGatewayMode && stage !== null && (!modelSite || !("routeId" in modelSite) || !modelSite.routeId)) {
+      throw Object.assign(new Error("Execution gateway model route is unavailable"), {
+        code: "configuration_required",
+      });
+    }
     const executionSnapshot = resolveWorkerExecutionSnapshot({
+      ...(builtInExecution ? { builtInAction: "worker.git.sync" as const } : {}),
       workerPoolId: input.poolId,
+      resourcePolicyVersion: resourcePolicyVersionOf(candidate.loopRun.bindingSnapshot),
       ...(fixedInstance ? { workerInstanceId: input.instanceId } : {}),
-      repository: { url: workerConfig.repositoryUrl, branch, branchPolicy: workerConfig.branchPolicy },
-      stageConfigurations: workerConfig.stageConfigurations,
-      modelSites: [modelSite],
+      repository: pluginExecution ? null : {
+        url: workerConfig.repositoryUrl,
+        branch,
+        ...(taskGit === undefined ? {} : { taskGit }),
+        ...(syncSourceBranch === null ? {} : {
+          sync: {
+            version: 1 as const,
+            remote: "origin" as const,
+            policy: "merge_source" as const,
+            branch: syncSourceBranch,
+          },
+        }),
+        branchPolicy: workerConfig.branchPolicy,
+      },
+      ...(plugin === null ? {} : { plugin }),
+      stageConfigurations: stage === null ? {} : workerConfig.stageConfigurations,
+      modelSites: modelSite === null ? [] : [modelSite],
       nodeKey: candidate.loopNodeRun.nodeKey,
       requiredCapabilities: node.requiredCapabilities ?? [],
-      requireGitDelivery: stage.requireGitDelivery ?? /(?:开发|实现|测试|build|code)/iu.test(node.label),
+      requireGitDelivery: stage?.requireGitDelivery
+        ?? (!builtInExecution && /(?:开发|实现|测试|build|code)/iu.test(node.label)),
       grants: readGrantSnapshots(candidate.loopRun.grantSnapshot),
     });
+    // 同一个 node run 重跑时，人已经提交的答案随新 Attempt 一起下达，模型不必
+    // 为同一个决定第二次开口。
+    const memoryScopeKey = memoryScopeKeyOf({
+      taskId: task?.id ?? null,
+      loopVersionId: candidate.loopRun.loopVersion.id,
+      projectId: candidate.projectId,
+      agentRunId: candidate.id,
+    });
+    const memoryScopeSource = memoryScopeSourceOf({
+      taskId: task?.id ?? null,
+      loopVersionId: candidate.loopRun.loopVersion.id,
+      projectId: candidate.projectId,
+      agentRunId: candidate.id,
+    });
+    const resumedPageAnswer = await consumeResumedPageHandoff(tx, {
+      loopNodeRunId: candidate.loopNodeRun.id,
+      loopRunId: candidate.loopRun.id,
+      attemptKey: attemptKeyOf(candidate.loopNodeAttempt.id),
+      occurredAt: input.now,
+    });
+    // A node re-armed by a human intervention must carry that decision into the
+    // new Attempt; otherwise the model sees the original prompt only and asks
+    // the same question again.
+    const interventionDecision = await consumeInterventionDecisionHandoff(tx, {
+      loopNodeRunId: candidate.loopNodeRun.id,
+      loopRunId: candidate.loopRun.id,
+      attemptKey: attemptKeyOf(candidate.loopNodeAttempt.id),
+      occurredAt: input.now,
+    });
+    const pluginWaitResume = resolvePluginWaitResume(candidate.loopNodeAttempt, input.now);
+    if (pluginWaitResume === null && pluginWaitNotDue(candidate.loopNodeAttempt, input.now)) {
+      return { assignment: null };
+    }
     const nextGeneration = candidate.leaseGeneration + 1;
     const leaseExpiresAt = new Date(input.now.getTime() + input.leaseDurationMs);
     const claimed = await tx.agentRun.updateMany({
@@ -1476,10 +2330,20 @@ export async function claimLinuxWorkerAssignment(
       data: {
         status: "claimed",
         linuxWorkerPoolSessionId: input.sessionId,
+        workerProcessEpoch: input.processEpoch,
+        memoryScopeKey,
         leaseGeneration: nextGeneration,
         leaseExpiresAt,
         lastHeartbeatAt: input.now,
-        inputSnapshot: normalizePrismaJson(withLinuxExecutionSnapshot(candidate.inputSnapshot, executionSnapshot)),
+        inputSnapshot: normalizePrismaJson(withLinuxExecutionSnapshot(
+          withInterventionDecision(
+            resumedPageAnswer === null
+              ? candidate.inputSnapshot
+              : { ...recordValue(candidate.inputSnapshot), resumedPageAnswer },
+            interventionDecision,
+          ),
+          executionSnapshot,
+        )),
         version: { increment: 1 },
       },
     });
@@ -1511,34 +2375,107 @@ export async function claimLinuxWorkerAssignment(
         stageRef: {
           loopDefinitionId: candidate.loopRun.loopVersion.loopDefinitionId,
           loopVersionId: candidate.loopRun.loopVersion.id,
-          nodeId: candidate.loopNodeRun.nodeKey,
-          subloopId: candidate.loopNodeRun.nodeKey,
+          nodeId: stableNodeId(node),
+          subloopId: stableNodeId(node),
         },
         node,
         graph,
-        inputSnapshot: assignmentInputSnapshot,
+        inputSnapshot: authoritativeTaskInputSnapshot,
+        executionIdentity,
+        stagePackageRequired: !builtInExecution && !pluginExecution,
+        runGraphSnapshot: candidate.loopRun.runGraphSnapshot,
+        ...(resumedPageAnswer === null ? {} : { resumedPageAnswer }),
+        ...(interventionDecision === null ? {} : { interventionDecision }),
+        ...(pluginWaitResume === null ? {} : { pluginWaitResume }),
+        memoryScopeKey,
+        memoryScopeSource,
         policySnapshot: candidate.loopRun.policySnapshot,
         grantSnapshot: candidate.loopRun.grantSnapshot ?? {},
-        prompt: buildLinuxWorkerStagePrompt({
-          task: task ?? scheduledTaskPromptTask(scheduledTaskRun),
-          node,
-          taskBranch: branch,
-          requireGitDelivery: executionSnapshot.deliveryPolicy.requireGitDelivery,
-          inputSnapshot: assignmentInputSnapshot,
-        }),
+        prompt: builtInExecution
+          ? "Synchronize the platform Worker Git rules."
+          : pluginExecution
+            ? ""
+            : buildLinuxWorkerStagePrompt({
+              task: task ?? scheduledTaskPromptTask(scheduledTaskRun),
+              node: requireAgentActionNode(node),
+              taskBranch: branch,
+              requireGitDelivery: executionSnapshot.deliveryPolicy.requireGitDelivery,
+              inputSnapshot: authoritativeTaskInputSnapshot,
+            }),
         resultSchemaPath: `.humanthread/loop/results/${candidate.loopNodeAttempt.id}.schema.json`,
         executionSnapshot,
-        executionCredentials: {
-          apiKey: modelSite.apiKey,
-          ...(Object.keys(projectEnvironment).length > 0 ? { environment: projectEnvironment } : {}),
-        },
+        executionCredentials: input.executionGatewayMode
+          ? { apiKey: "" }
+          : {
+              apiKey: "apiKey" in (modelSite ?? {}) ? modelSite?.apiKey ?? "" : "",
+              ...(Object.keys(projectEnvironment).length > 0 ? { environment: projectEnvironment } : {}),
+            },
+        ...(input.executionGatewayMode ? {
+          credentialRequirements: gatewayCredentialRequirements(candidate.project?.environmentConfiguration),
+        } : {}),
+        ...(!builtInExecution && !pluginExecution && projectMcp.servers.length > 0 ? { projectMcp: { servers: projectMcp.servers } } : {}),
       },
       leaseDurationMs: input.leaseDurationMs,
     };
 }
 
+/**
+ * Stable scope for one Codex home. The same task retry must land in the same
+ * directory so memory is inherited, while different work must never share the
+ * SQLite files behind it. Fallback order: task -> loop version -> project ->
+ * the run itself.
+ */
+export function memoryScopeSourceOf(input: {
+  taskId?: string | null;
+  loopVersionId?: string | null;
+  projectId?: string | null;
+  agentRunId: string;
+}): "task" | "loop_version" | "project" | "agent_run" {
+  if (input.taskId) return "task";
+  if (input.loopVersionId) return "loop_version";
+  if (input.projectId) return "project";
+  return "agent_run";
+}
+
+export function memoryScopeKeyOf(input: {
+  taskId?: string | null;
+  loopVersionId?: string | null;
+  projectId?: string | null;
+  agentRunId: string;
+}): string {
+  const source = memoryScopeSourceOf(input);
+  const value = source === "task"
+    ? input.taskId
+    : source === "loop_version"
+      ? input.loopVersionId
+      : source === "project"
+        ? input.projectId
+        : input.agentRunId;
+  return createHash("md5").update([source, value ?? ""].join("\0")).digest("hex");
+}
+
+export type ResumedPageAnswer = {
+  interactionId: string;
+  submissionId: string;
+  answers: Record<string, unknown>;
+  body: string;
+  submittedAt: string;
+};
+
+/** One human resolution of a runtime intervention, as delivered to the next Attempt. */
+export type InterventionDecisionHandoff = {
+  interactionId: string;
+  action: "resume_checkpoint" | "route_upstream";
+  reason: string;
+  actorUserId: string;
+  decidedAt: string;
+};
+
 export type LinuxWorkerAssignment = {
   workerKind: "linux";
+  executionIdentity: WorkerExecutionIdentity;
+  stagePackageRequired: boolean;
+  runGraphSnapshot: unknown;
   agentRunId: string;
   loopRunId: string;
   loopNodeRunId: string;
@@ -1547,6 +2484,23 @@ export type LinuxWorkerAssignment = {
   leaseGeneration: number;
   leaseExpiresAt: string;
   acceptedThroughSequence: number;
+  /**
+   * Answer a human already submitted for this node before the previous Attempt
+   * died. The stage must continue from it instead of asking the same question
+   * again (spec 7.2).
+   */
+  resumedPageAnswer?: ResumedPageAnswer;
+  /**
+   * The human's resolution of the runtime intervention that paused this node.
+   * Without it the re-armed Attempt re-asks a question the human already
+   * answered, because the decision only lives in the platform database.
+   */
+  interventionDecision?: InterventionDecisionHandoff;
+  pluginWaitResume?: PluginExecutionResume;
+  /** Codex home scope for this attempt; stable across retries of one task. */
+  memoryScopeKey: string;
+  /** `agent_run` means every broader scope was missing. */
+  memoryScopeSource: "task" | "loop_version" | "project" | "agent_run";
   stageRef: {
     loopDefinitionId: string;
     loopVersionId: string;
@@ -1561,8 +2515,14 @@ export type LinuxWorkerAssignment = {
   prompt: string;
   resultSchemaPath: string;
   executionSnapshot: WorkerExecutionSnapshot;
+  credentialRequirements?: Array<{
+    name: string;
+    purpose: "database" | "git" | "license" | "mcp" | "other";
+    version: number;
+  }>;
   executionCredentials: { apiKey: string; environment?: Record<string, string> };
   checklistMcp?: { url: string };
+  projectMcp?: { servers: ProjectMcpRuntimeServer[] };
   liveSession?: {
     sessionId: string;
     relayUrl: string;
@@ -1571,6 +2531,266 @@ export type LinuxWorkerAssignment = {
     initialRows: number;
   };
 };
+
+/**
+ * Reads and consumes the one-shot answer handoff for the Attempt that is being
+ * claimed. The consumption marker is written in the same transaction as the
+ * claim, so an answer is delivered to exactly one Attempt.
+ */
+async function consumeResumedPageHandoff(
+  tx: LinuxWorkerClaimDependencies["tx"],
+  input: { loopNodeRunId: string; loopRunId: string; attemptKey: string; occurredAt: Date },
+): Promise<ResumedPageAnswer | null> {
+  const rows = await tx.workflowInteraction.findMany({
+    where: {
+      loopNodeRunId: input.loopNodeRunId,
+      kind: "tui_page_interaction",
+      status: "submitted",
+    },
+    orderBy: [{ closedAt: "desc" }, { id: "desc" }],
+    select: { id: true, version: true, policySnapshot: true },
+  });
+  const pending = rows
+    .map((row) => ({ row, handoff: readResumedPageHandoff(row.id, row.policySnapshot) }))
+    // The answer is sticky for the node: if the Attempt that inherited it dies
+    // before using it, the next retry must receive it again instead of asking
+    // the human the same question twice. Only the recorded owner never gets a
+    // second copy.
+    .find((entry) => entry.handoff !== null && entry.handoff.consumedByAttemptKey !== input.attemptKey);
+  if (!pending || pending.handoff === null) return null;
+
+  const policy = recordValue(pending.row.policySnapshot);
+  const consumed = await tx.workflowInteraction.updateMany({
+    where: { id: pending.row.id, status: "submitted", version: pending.row.version },
+    data: {
+      policySnapshot: {
+        ...policy,
+        resumedHandoff: {
+          ...recordValue(policy.resumedHandoff),
+          // First consumer wins: re-delivery keeps the original attribution.
+          consumedByAttemptKey: pending.handoff.consumedByAttemptKey ?? input.attemptKey,
+        },
+      },
+      version: { increment: 1 },
+    },
+  });
+  if (consumed.count !== 1) throw staleLeaseError();
+
+  await appendOrchestrationEvents(tx as unknown as OrchestrationEventsTx, [{
+    id: boundedPersistenceId("tui-page-answer-handoff", [pending.row.id, input.attemptKey]),
+    eventType: "loop.node.tui_page_interaction.handed_off",
+    aggregateType: "loop_node",
+    aggregateId: input.loopNodeRunId,
+    aggregateVersion: 1,
+    sequence: 1,
+    correlationId: `loop:${input.loopRunId}`,
+    // Namespaced by interaction and Attempt so one handoff cannot be recorded
+    // twice under the global (commandId, eventType) idempotency key. The id is
+    // bounded because OrchestrationEvent.commandId is varchar(128) and a
+    // workflow-interaction id alone is already 85 characters.
+    commandId: boundedPersistenceId("tui-page-handoff", [pending.row.id, input.attemptKey], 128),
+    actorType: "system",
+    actorId: "loop-recovery",
+    occurredAt: input.occurredAt,
+    // The event records who received which decision, never the answer text.
+    payload: {
+      loopRunId: input.loopRunId,
+      interactionId: pending.row.id,
+      submissionId: pending.handoff.submissionId,
+      attemptKey: input.attemptKey,
+    },
+  }]);
+
+  return {
+    interactionId: pending.row.id,
+    submissionId: pending.handoff.submissionId,
+    answers: pending.handoff.answers,
+    body: pending.handoff.body,
+    submittedAt: pending.handoff.submittedAt,
+  };
+}
+
+/**
+ * Reads and consumes the human's resolution of the runtime intervention that
+ * re-armed this node. Like the page-answer handoff it is sticky for the node and
+ * delivered to exactly one Attempt, so a Retry that dies before using it does
+ * not lose the decision and does not re-ask the human.
+ */
+async function consumeInterventionDecisionHandoff(
+  tx: LinuxWorkerClaimDependencies["tx"],
+  input: { loopNodeRunId: string; loopRunId: string; attemptKey: string; occurredAt: Date },
+): Promise<InterventionDecisionHandoff | null> {
+  const rows = await tx.workflowInteraction.findMany({
+    where: {
+      loopNodeRunId: input.loopNodeRunId,
+      kind: "runtime_intervention",
+      status: "confirmed",
+    },
+    orderBy: [{ closedAt: "desc" }, { id: "desc" }],
+    select: { id: true, version: true, policySnapshot: true, decision: true },
+  });
+  const pending = rows
+    .map((row) => ({ row, handoff: readInterventionDecision(row) }))
+    .find((entry) => entry.handoff !== null && entry.handoff.consumedByAttemptKey !== input.attemptKey);
+  if (!pending || pending.handoff === null) return null;
+
+  const policy = recordValue(pending.row.policySnapshot);
+  const consumed = await tx.workflowInteraction.updateMany({
+    where: { id: pending.row.id, status: "confirmed", version: pending.row.version },
+    data: {
+      policySnapshot: {
+        ...policy,
+        interventionHandoff: {
+          ...recordValue(policy.interventionHandoff),
+          consumedByAttemptKey: pending.handoff.consumedByAttemptKey ?? input.attemptKey,
+        },
+      },
+      version: { increment: 1 },
+    },
+  });
+  if (consumed.count !== 1) throw staleLeaseError();
+
+  await appendOrchestrationEvents(tx as unknown as OrchestrationEventsTx, [{
+    id: boundedPersistenceId("intervention-decision-handoff", [pending.row.id, input.attemptKey]),
+    eventType: "loop.node.intervention_decision.handed_off",
+    aggregateType: "loop_node",
+    aggregateId: input.loopNodeRunId,
+    aggregateVersion: 1,
+    sequence: 1,
+    correlationId: `loop:${input.loopRunId}`,
+    // commandId 落到 OrchestrationEvent.commandId varchar(128)：交互 id 是
+    // workflow-interaction:<64 hex>，直接拼接会到 139 字符，生产 claim 事务
+    // 会因 column too long 整体回滚。
+    commandId: boundedPersistenceId("intervention-handoff", [pending.row.id, input.attemptKey], 128),
+    actorType: "system",
+    actorId: "loop-recovery",
+    occurredAt: input.occurredAt,
+    // The decision text itself stays out of the event stream; only the handoff
+    // identity is recorded.
+    payload: {
+      loopRunId: input.loopRunId,
+      interactionId: pending.row.id,
+      action: pending.handoff.action,
+      attemptKey: input.attemptKey,
+    },
+  }]);
+
+  return {
+    interactionId: pending.row.id,
+    action: pending.handoff.action,
+    reason: pending.handoff.reason,
+    actorUserId: pending.handoff.actorUserId,
+    decidedAt: pending.handoff.decidedAt,
+  };
+}
+
+/**
+ * Shapes one closed intervention into a handoff, or null when the row is not a
+ * usable decision.
+ *
+ * Only `resume_checkpoint` reaches a Worker here: it re-arms this same node run,
+ * so the decision belongs in that node's next Attempt. `terminate` ends the Run
+ * and `route_upstream` re-arms a different node run, whose own row is what the
+ * next claim reads.
+ */
+function readInterventionDecision(row: {
+  id: string;
+  policySnapshot: unknown;
+  decision?: unknown;
+}): (InterventionDecisionHandoff & { consumedByAttemptKey: string | null }) | null {
+  const decision = recordValue(row.decision);
+  const action = decision.selectedEdgeId;
+  // `terminate` ends the Run, so it never re-arms a node and must not be handed
+  // to an Attempt as a continuation instruction.
+  if (action !== "resume_checkpoint" && action !== "route_upstream") return null;
+  const decidedAt = decision.createdAt;
+  if (!(decidedAt instanceof Date) && typeof decidedAt !== "string") return null;
+  const handoff = recordValue(recordValue(row.policySnapshot).interventionHandoff);
+  return {
+    interactionId: row.id,
+    action,
+    reason: typeof decision.reason === "string" ? decision.reason : "",
+    actorUserId: typeof decision.actorUserId === "string" ? decision.actorUserId : "",
+    decidedAt: new Date(decidedAt).toISOString(),
+    consumedByAttemptKey: typeof handoff.consumedByAttemptKey === "string" ? handoff.consumedByAttemptKey : null,
+  };
+}
+
+/** Merges a pending intervention decision into the Attempt's input snapshot. */
+function withInterventionDecision(
+  inputSnapshot: unknown,
+  decision: InterventionDecisionHandoff | null,
+): unknown {
+  if (decision === null) return inputSnapshot;
+  return { ...recordValue(inputSnapshot), interventionDecision: decision };
+}
+
+export async function readLinuxWorkerPageAnswerWithPrisma(input: {
+  agentRunId: string;
+  poolId: string;
+  sessionId: string;
+  now: Date;
+}): Promise<{
+  status: "none" | "available";
+  interactionId?: string;
+  submissionId?: string;
+  answers?: Record<string, unknown>;
+  body?: string;
+  submittedAt?: string;
+  consumedByAttemptKey?: string | null;
+  receipt?: PageSubmissionReceipt;
+}> {
+  const agentRun = await prisma.agentRun.findUnique({
+    where: { id: input.agentRunId },
+    select: {
+      id: true,
+      status: true,
+      loopRunId: true,
+      loopNodeRunId: true,
+      leaseExpiresAt: true,
+      linuxWorkerPoolSessionId: true,
+      loopNodeAttempt: { select: { id: true } },
+    },
+  });
+  if (
+    !agentRun
+    || !agentRun.loopRunId
+    || !agentRun.loopNodeRunId
+    || agentRun.linuxWorkerPoolSessionId !== input.sessionId
+    || !agentRun.leaseExpiresAt
+    || agentRun.leaseExpiresAt <= input.now
+    || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(agentRun.status)
+  ) throw staleLeaseError();
+  const rows = await prisma.workflowInteraction.findMany({
+    where: {
+      loopNodeRunId: agentRun.loopNodeRunId,
+      kind: "tui_page_interaction",
+      status: "submitted",
+    },
+    orderBy: [{ closedAt: "desc" }, { id: "desc" }],
+    select: { id: true, policySnapshot: true },
+  });
+  for (const row of rows) {
+    const handoff = readResumedPageHandoff(row.id, row.policySnapshot);
+    if (!handoff) continue;
+    return {
+      status: "available",
+      interactionId: handoff.interactionId,
+      submissionId: handoff.submissionId,
+      answers: handoff.answers,
+      body: handoff.body,
+      submittedAt: handoff.submittedAt,
+      consumedByAttemptKey: handoff.consumedByAttemptKey,
+      ...(typeof recordValue(row.policySnapshot).submissionActorUserId === "string"
+        && typeof recordValue(row.policySnapshot).submissionDigest === "string" ? {receipt: {
+          actorUserId: recordValue(row.policySnapshot).submissionActorUserId as string,
+          submissionDigest: recordValue(row.policySnapshot).submissionDigest as string,
+          submittedAt: handoff.submittedAt,
+        }} : {}),
+    };
+  }
+  return { status: "none" };
+}
 
 function matchesLinuxWorkerCandidate(input: {
   row: {
@@ -1581,6 +2801,7 @@ function matchesLinuxWorkerCandidate(input: {
   };
   poolId: string;
   scope: { ownerType: "personal" | "company"; ownerUserId: string | null; companyId: string | null };
+  capabilities: Record<string, unknown>;
   advertisedCapabilities: string[];
 }): boolean {
   if (!hasLinuxWorkerExecution(input.row.loopRun?.executionSnapshot, input.row.loopRun?.bindingSnapshot)) return false;
@@ -1592,7 +2813,8 @@ function matchesLinuxWorkerCandidate(input: {
   const node = graph?.nodes.find(({ key }) => key === input.row.loopNodeRun?.nodeKey);
   return Boolean(
     node
-    && node.type === "agent_action"
+    && isWorkerOwnedNode(node)
+    && (node.type !== "extension_action" || pluginCapabilityForNode(input.capabilities, node) !== null)
     && matchesAgentRunCapabilities({
       workerCapabilities: input.advertisedCapabilities,
       advertisedCapabilities: input.advertisedCapabilities,
@@ -1606,11 +2828,322 @@ function matchesLinuxWorkerCandidate(input: {
   );
 }
 
+function frozenResourcePolicy(bindingSnapshot: unknown): unknown {
+  return recordValue(recordValue(bindingSnapshot).workerExecution).resourcePolicy;
+}
+
+async function resolvePolicyPluginFacts(
+  row: LinuxWorkerClaimCandidate,
+  node: Extract<LoopAssignment["graph"]["nodes"][number], { type: "extension_action" }>,
+  input: ClaimLinuxWorkerAssignmentInput,
+  dependencies: LinuxWorkerClaimDependencies,
+) {
+  if (input.ownerType !== "company" || !input.companyId || !row.projectId) return null;
+  const resolveFacts = dependencies.resolvePluginExecutionFacts ?? resolveProjectPluginExecutionFacts;
+  return resolveFacts({
+    companyId: input.companyId,
+    projectId: row.projectId,
+    packageId: node.packageId,
+    version: node.packageVersion,
+    digest: node.packageDigest,
+    nodeType: node.nodeType,
+    projectGrantId: node.projectGrantId,
+    now: input.now,
+    expiresAt: new Date(input.now.getTime() + input.leaseDurationMs),
+  });
+}
+
+function resourcePolicyVersionOf(bindingSnapshot: unknown): `sha256:${string}` {
+  return projectResourcePolicyDigest(frozenResourcePolicy(bindingSnapshot));
+}
+
+function evaluateWorkerResourcePolicy(input: {
+  row: LinuxWorkerClaimCandidate;
+  node: LoopAssignment["graph"]["nodes"][number];
+  poolId: string;
+  input: ClaimLinuxWorkerAssignmentInput;
+  policy: unknown;
+  pluginFacts?: Awaited<ReturnType<NonNullable<LinuxWorkerClaimDependencies["resolvePluginExecutionFacts"]>>> | null;
+  health: "idle" | "running";
+}): ProjectResourceDecision {
+  const declaredRequirements = input.node.workerRequirements;
+  const pluginResources = input.pluginFacts?.resourceRequirements;
+  const requiredPluginPackage = input.node.type === "extension_action"
+    ? [{
+        packageId: input.node.packageId,
+        version: input.node.packageVersion,
+        digest: input.node.packageDigest,
+        nodeType: input.node.nodeType,
+        protocolVersion: 1 as const,
+      }]
+    : [];
+  // Network policies are observations of what this Worker can reach. The node
+  // requirement must come from frozen node/plugin facts, otherwise a reachable
+  // endpoint would be mistaken for required access and the Worker would block
+  // itself.
+  const requiresUnconstrainedNetwork = input.pluginFacts?.networkPolicy === "internet";
+  const pluginNeedsDeclaredTargets = input.pluginFacts?.networkPolicy === "allowlisted"
+    && (declaredRequirements?.networkTargets.length ?? 0) === 0;
+  if (requiresUnconstrainedNetwork || pluginNeedsDeclaredTargets) {
+    return {
+      allowed: false,
+      reason: "network_not_allowed",
+      repairAction: requiresUnconstrainedNetwork
+        ? "项目不允许无限制互联网访问，请改用可声明目标的插件网络策略"
+        : "为插件节点声明具体网络目标并加入项目白名单",
+    };
+  }
+  const requiredAssetKinds = declaredRequirements?.assetKinds ?? [];
+  const requiredNetworkTargets = declaredRequirements?.networkTargets ?? [];
+  return resolveProjectResourceDecision({
+    workerPoolId: input.poolId,
+    workerCompanyId: input.input.companyId ?? "",
+    projectCompanyId: input.row.project?.companyId ?? "",
+    worker: {
+      status: "active",
+      health: input.health,
+      processEpoch: input.input.processEpoch,
+      concurrency: input.input.requestedConcurrency,
+      cpu: input.input.resources?.cpu ?? 0,
+      memoryMb: input.input.resources?.memoryMb ?? 0,
+      gpu: input.input.resources?.gpu ?? 0,
+      diskMb: input.input.resources?.diskMb ?? 0,
+      assetKinds: input.input.assetKinds ?? [],
+      secretScopes: input.input.secretScopes ?? [],
+      networkTargets: input.input.networkPolicies?.flatMap(({ targets }) => targets) ?? [],
+      packages: input.pluginFacts
+        ? [{
+            packageId: input.pluginFacts.packageId,
+            version: input.pluginFacts.version,
+            digest: input.pluginFacts.digest,
+            nodeType: input.pluginFacts.nodeType,
+            protocolVersion: 1 as const,
+          }]
+        : [],
+    },
+    required: {
+      concurrency: 1,
+      cpu: declaredRequirements?.cpu ?? pluginResources?.cpu ?? 0,
+      memoryMb: declaredRequirements?.memoryMb ?? pluginResources?.memoryMb ?? 0,
+      gpu: declaredRequirements?.gpu ?? (pluginResources?.gpu === true || input.node.requiredCapabilities?.includes("gpu") ? 1 : 0),
+      diskMb: declaredRequirements?.diskMb ?? pluginResources?.diskMb ?? 0,
+      durationMs: declaredRequirements?.durationMs ?? pluginResources?.timeoutMs ?? 0,
+      costUsd: declaredRequirements?.costUsd ?? 0,
+      assetKinds: requiredAssetKinds,
+      secretScopes: declaredRequirements?.secretScopes ?? [],
+      networkTargets: requiredNetworkTargets,
+      packages: requiredPluginPackage,
+    },
+  }, input.policy);
+}
+
+function isWorkerOwnedNode(node: LoopAssignment["graph"]["nodes"][number]): boolean {
+  return node.type === "agent_action"
+    || (node.type === "platform_action" && node.executionTarget === "worker")
+    || node.type === "extension_action";
+}
+
+function pluginCapabilityForNode(
+  capabilities: Record<string, unknown>,
+  node: {
+    packageId: string;
+    packageVersion: string;
+    packageDigest: string;
+    nodeType: string;
+  },
+): PluginWorkerCapability | null {
+  const raw = capabilities.pluginCapabilities;
+  if (!Array.isArray(raw)) return null;
+  return raw.find((value): value is PluginWorkerCapability => (
+    Boolean(value && typeof value === "object" && !Array.isArray(value))
+    && value.packageId === node.packageId
+    && value.version === node.packageVersion
+    && value.digest === node.packageDigest
+    && value.nodeType === node.nodeType
+    && value.protocolVersion === 1
+    && value.healthy === true
+  )) ?? null;
+}
+
+async function resolveClaimedPluginCapability(input: {
+  node: Extract<LoopAssignment["graph"]["nodes"][number], { type: "extension_action" }>;
+  candidate: LinuxWorkerClaimCandidate;
+  input: ClaimLinuxWorkerAssignmentInput;
+  dependencies: LinuxWorkerClaimDependencies;
+  expiresAt: Date;
+}) {
+  const { node, candidate } = input;
+  if (!pluginCapabilityForNode(input.input.capabilities, node)) throw staleLeaseError();
+  if (input.input.ownerType !== "company" || !input.input.companyId || !candidate.projectId) {
+    throw Object.assign(new Error("Plugin execution requires company-scoped project authorization"), {
+      code: "plugin_grant_missing",
+    });
+  }
+  const facts = input.dependencies.resolvePluginExecutionFacts
+    ? await input.dependencies.resolvePluginExecutionFacts({
+        companyId: input.input.companyId,
+        projectId: candidate.projectId,
+        packageId: node.packageId,
+        version: node.packageVersion,
+        digest: node.packageDigest,
+        nodeType: node.nodeType,
+        projectGrantId: node.projectGrantId,
+        now: input.input.now,
+        expiresAt: input.expiresAt,
+      })
+    : null;
+  if (
+    !facts
+    || facts.projectId !== candidate.projectId
+    || facts.projectGrantId !== node.projectGrantId
+    || facts.packageId !== node.packageId
+    || facts.version !== node.packageVersion
+    || facts.digest !== node.packageDigest
+    || facts.nodeType !== node.nodeType
+  ) {
+    throw Object.assign(new Error("Plugin installation or project grant is unavailable"), {
+      code: "plugin_grant_missing",
+    });
+  }
+  if (facts.pluginPackage.scanStatus !== "passed") {
+    throw Object.assign(new Error("Plugin package scan is still pending"), {
+      code: "plugin_scan_pending",
+    });
+  }
+  return {
+    installationId: facts.installationId,
+    installationVersionId: facts.installationVersionId,
+    packageVersionId: facts.packageVersionId,
+    projectGrantId: facts.projectGrantId,
+    packageId: facts.packageId,
+    version: facts.version,
+    digest: facts.digest,
+    publisherId: facts.publisherId,
+    nodeType: facts.nodeType,
+    entry: facts.entry,
+    permissions: facts.permissions,
+    credentialScopes: facts.credentialScopes,
+    networkPolicy: facts.networkPolicy,
+    pluginPackage: facts.pluginPackage,
+  };
+}
+
+function matchesPluginOwnedCandidate(input: {
+  row: LinuxWorkerClaimCandidate;
+  poolId: string;
+  scope: { ownerType: "personal" | "company"; ownerUserId: string | null; companyId: string | null };
+  capabilities: Record<string, unknown>;
+}): boolean {
+  if (!input.row.loopRun?.loopVersion || !input.row.loopNodeRun) return false;
+  if (!hasLinuxWorkerExecution(input.row.loopRun.executionSnapshot, input.row.loopRun.bindingSnapshot)) return false;
+  const binding = parseLinuxWorkerBinding(input.row.loopRun.executionSnapshot, input.row.loopRun.bindingSnapshot);
+  if (binding.poolId !== input.poolId || !sameWorkerResourceScope(input.row.project, input.scope)) return false;
+  const graph = frozenWorkerRunGraph({
+    runGraphSnapshot: input.row.loopRun.runGraphSnapshot,
+    loopVersion: input.row.loopRun.loopVersion,
+  });
+  const node = graph.nodes.find(({ key }) => key === input.row.loopNodeRun?.nodeKey);
+  return node?.type === "extension_action" && pluginCapabilityForNode(input.capabilities, node) !== null;
+}
+
+async function moveLinuxWorkerNodeToConfigurationWait(
+  row: LinuxWorkerClaimCandidate,
+  input: ClaimLinuxWorkerAssignmentInput,
+  dependencies: LinuxWorkerClaimDependencies,
+  decision?: ProjectResourceDecision,
+): Promise<void> {
+  if (!row.loopRun || !row.loopNodeRun) return;
+  const graph = row.loopRun.loopVersion
+    ? frozenWorkerRunGraph({
+        runGraphSnapshot: row.loopRun.runGraphSnapshot,
+        loopVersion: row.loopRun.loopVersion,
+      })
+    : null;
+  const node = graph?.nodes.find(({ key }) => key === row.loopNodeRun?.nodeKey);
+  if (!node) return;
+  let waitingReason: Parameters<typeof waitForLoopNodeConfiguration>[0]["waitingReason"] = "plugin_capability_missing";
+  if (decision && !decision.allowed) {
+    waitingReason = decision.reason;
+  } else {
+    if (node.type !== "extension_action") return;
+    const capability = pluginCapabilityForNode(input.capabilities, node);
+    if (capability && input.ownerType === "company" && input.companyId) {
+      const resolveFacts = dependencies.resolvePluginExecutionFacts ?? resolveProjectPluginExecutionFacts;
+      const facts = await resolveFacts({
+        companyId: input.companyId,
+        projectId: row.projectId ?? "",
+        packageId: node.packageId,
+        version: node.packageVersion,
+        digest: node.packageDigest,
+        nodeType: node.nodeType,
+        projectGrantId: node.projectGrantId,
+        now: input.now,
+        expiresAt: new Date(input.now.getTime() + input.leaseDurationMs),
+      });
+      if (!facts
+        || facts.projectGrantId !== node.projectGrantId
+        || facts.packageId !== node.packageId
+        || facts.version !== node.packageVersion
+        || facts.digest !== node.packageDigest
+        || facts.nodeType !== node.nodeType) {
+        waitingReason = "plugin_installation_unavailable";
+      } else if (facts.pluginPackage.scanStatus !== "passed") {
+        waitingReason = "plugin_scan_pending";
+      }
+    }
+  }
+  const waitForNodeConfiguration = dependencies.waitForNodeConfiguration
+    ?? ((waitInput) => waitForLoopNodeConfiguration(waitInput));
+  await waitForNodeConfiguration({
+    loopRunId: row.loopRun.id,
+    nodeRunId: row.loopNodeRun.id,
+    nodeRunVersion: row.loopNodeRun.version,
+    projectId: row.projectId ?? "",
+    recipientUserId: row.loopRun.task?.assigneeUserId
+      ?? row.loopRun.task?.createdById
+      ?? recordValue(row.loopRun.bindingSnapshot).createdByUserId as string,
+    waitingReason,
+    configurationVersion: resourcePolicyVersionOf(row.loopRun.bindingSnapshot),
+    evidence: {
+      bindingId: String(recordValue(row.loopRun.bindingSnapshot).id ?? ""),
+      bindingVersion: Number(recordValue(row.loopRun.bindingSnapshot).version ?? 1),
+      agentProfileId: row.agentProfile.id,
+      provider: row.agentProfile.provider,
+      workerId: `linux-pool:${input.poolId}`,
+      workerVersion: null,
+      deviceId: null,
+      runtimeProfileId: null,
+      runtimeVersion: null,
+      workspaceBindingId: null,
+      workspaceConfigurationVersion: null,
+      automationGrantId: null,
+      automationGrantVersion: null,
+    },
+    resumeStatus: "running",
+    occurredAt: input.now,
+    correlationId: `loop:${row.loopRun.id}`,
+    actor: { type: "system", id: "worker-claim" },
+  });
+}
+
+function requireAgentActionNode(
+  node: LoopAssignment["graph"]["nodes"][number],
+): Extract<LoopAssignment["graph"]["nodes"][number], { type: "agent_action" }> {
+  if (node.type !== "agent_action") throw staleLeaseError();
+  return node;
+}
+
 function parseLinuxWorkerBinding(executionSnapshot: unknown, bindingSnapshot: unknown): {
   poolId: string;
   repositoryUrl: string;
   branchPolicy: { allowedBranches: string[] };
-  stageConfigurations: Record<string, { siteId: string; model: string; reasoningEffort: string; requireGitDelivery?: boolean }>;
+  stageConfigurations: Record<string, {
+    provider?: "codex" | "deepseek" | "claude";
+    siteId: string;
+    model: string;
+    reasoningEffort: string;
+    requireGitDelivery?: boolean;
+  }>;
 } {
   const execution = recordValue(recordValue(executionSnapshot).workerExecution);
   const legacyExecution = recordValue(recordValue(bindingSnapshot).workerExecution);
@@ -1621,12 +3154,50 @@ function parseLinuxWorkerBinding(executionSnapshot: unknown, bindingSnapshot: un
   const allowedBranches = stringArray(branchPolicy.allowedBranches);
   const stageConfigurations = Object.fromEntries(Object.entries(recordValue(source.workerStageConfigurations)).flatMap(([nodeKey, raw]) => {
     const stage = recordValue(raw);
+    const provider: "deepseek" | "claude" | undefined = stage.provider === "deepseek" || stage.provider === "claude"
+      ? stage.provider
+      : undefined;
     return typeof stage.siteId === "string" && typeof stage.model === "string" && typeof stage.reasoningEffort === "string"
       && (stage.requireGitDelivery === undefined || typeof stage.requireGitDelivery === "boolean")
-      ? [[nodeKey, { siteId: stage.siteId, model: stage.model, reasoningEffort: stage.reasoningEffort, ...(typeof stage.requireGitDelivery === "boolean" ? { requireGitDelivery: stage.requireGitDelivery } : {}) }]]
+      && (stage.provider === undefined || stage.provider === "codex" || stage.provider === "deepseek" || stage.provider === "claude")
+      ? [[nodeKey, {
+          ...(provider ? { provider } : {}),
+          siteId: stage.siteId,
+          model: stage.model,
+          reasoningEffort: stage.reasoningEffort,
+          ...(typeof stage.requireGitDelivery === "boolean" ? { requireGitDelivery: stage.requireGitDelivery } : {}),
+        }]]
       : [];
   }));
   return { poolId, repositoryUrl, branchPolicy: { allowedBranches }, stageConfigurations };
+}
+
+/**
+ * Shared by Loop claims and task-free Worker sessions. The returned servers
+ * contain Secret *names* only; referenced values are returned separately so
+ * the caller can place them in the Codex child environment without ever
+ * persisting them next to the server configuration.
+ */
+export async function assembleProjectMcpRuntimeServers(input: {
+  mcpConfiguration: unknown;
+  resolveProjectEnvironmentSecrets: (names: string[]) => Promise<Record<string, string>>;
+}): Promise<{ servers: ProjectMcpRuntimeServer[]; environment: Record<string, string> }> {
+  if (input.mcpConfiguration === null || input.mcpConfiguration === undefined) return { servers: [], environment: {} };
+  if (!projectMcpConfigurationAllowsRun(input.mcpConfiguration)) {
+    throw Object.assign(new Error("项目 MCP 配置无法解析"), { code: "mcp_configuration_invalid" });
+  }
+  const configuration = normalizeProjectMcpConfiguration(input.mcpConfiguration);
+  const servers = projectMcpRuntimeServers(configuration);
+  const names = projectMcpSecretNames(configuration);
+  const resolved = names.length > 0 ? await input.resolveProjectEnvironmentSecrets(names) : {};
+  const missing = names.filter((name) => !resolved[name]?.trim());
+  if (missing.length > 0) {
+    throw Object.assign(new Error("项目 MCP 配置引用的凭证不存在或已撤销"), { code: "mcp_secret_missing" });
+  }
+  return {
+    servers,
+    environment: Object.fromEntries(names.map((name) => [name, resolved[name] ?? ""])),
+  };
 }
 
 function projectEnvironmentSecretNames(value: unknown): string[] {
@@ -1643,6 +3214,33 @@ function projectEnvironmentSecretNames(value: unknown): string[] {
       ? [name]
       : [];
   }))].sort();
+}
+
+function gatewayCredentialRequirements(value: unknown): NonNullable<LinuxWorkerAssignment["credentialRequirements"]> {
+  const configuration = recordValue(value);
+  const entries = Array.isArray(configuration.entries) ? configuration.entries : [];
+  return entries.flatMap((entry) => {
+    const candidate = recordValue(entry);
+    const name = typeof candidate.name === "string" ? candidate.name.trim().toUpperCase() : "";
+    const purpose = candidate.purpose;
+    const version = candidate.revision;
+    const targets = stringArray(candidate.executionTargets);
+    const validPurpose = purpose === "database"
+      || purpose === "git"
+      || purpose === "license"
+      || purpose === "mcp"
+      || purpose === "other";
+    return candidate.sourceType === "humanthread"
+      && candidate.status === "configured"
+      && targets.includes("worker")
+      && /^[A-Z][A-Z0-9_]*$/u.test(name)
+      && validPurpose
+      && typeof version === "number"
+      && Number.isInteger(version)
+      && version > 0
+      ? [{ name, purpose, version }]
+      : [];
+  });
 }
 
 function repositoryCredentialEnvironment(
@@ -1701,13 +3299,61 @@ export function resolveLinuxWorkerBranch(taskBranch: string | null, policy: { al
   return branch;
 }
 
+function resolveWorkerProgressPath(runInput: unknown, taskMarkdown?: string): string | null {
+  const input = recordValue(runInput);
+  const candidates = [input.progressPath, input.TASK_PROGRESS_PATH, input.taskProgressPath]
+    .filter((path): path is string => typeof path === "string" && path.trim() !== "");
+  if (candidates.length === 0 && taskMarkdown) {
+    for (const match of taskMarkdown.matchAll(/(?:TASK_PROGRESS_PATH|Progress file|progressPath)\s*[:：]\s*`?([^`\s]+)`?/giu)) {
+      candidates.push(match[1]!);
+    }
+  }
+  if (new Set(candidates).size > 1) {
+    throw Object.assign(new Error("任务进度路径存在歧义"), { code: "worker_execution_identity_invalid" });
+  }
+  return candidates[0] ?? null;
+}
+
+function workerGitSyncBranch(input: {
+  inputSnapshot: unknown;
+  task: { project: { productionBranch: string | null; stagingBranch: string | null } | null } | null;
+  branchPolicy: { allowedBranches: string[] };
+  required?: boolean;
+}): string | null {
+  const snapshot = recordValue(input.inputSnapshot);
+  const directive = recordValue(snapshot.workerGitSync);
+  if (!input.required && (
+    directive.version !== 1
+    || directive.remote !== "origin"
+    || directive.policy !== "merge_source"
+  )) return null;
+  const candidates = [
+    typeof snapshot.sourceBranch === "string" ? snapshot.sourceBranch : null,
+    input.task?.project?.stagingBranch,
+    typeof snapshot.stagingBranch === "string" ? snapshot.stagingBranch : null,
+    input.task?.project?.productionBranch,
+    typeof snapshot.productionBranch === "string" ? snapshot.productionBranch : null,
+    ...(input.required ? input.branchPolicy.allowedBranches.filter(isValidWorkerBranchName) : []),
+  ];
+  const branch = candidates.find((candidate): candidate is string => (
+    typeof candidate === "string"
+    && isValidWorkerBranchName(candidate)
+    && input.branchPolicy.allowedBranches.some((pattern) => matchesWorkerBranchPattern(candidate, pattern))
+  ));
+  if (!branch) throw configurationRequired();
+  return branch;
+}
+
 function readGrantSnapshots(value: unknown): unknown[] {
   const snapshot = recordValue(value);
   return Array.isArray(snapshot.grants) ? snapshot.grants : [];
 }
 
 function withLinuxExecutionSnapshot(input: unknown, executionSnapshot: WorkerExecutionSnapshot): unknown {
-  return { ...recordValue(input), workerExecutionSnapshot: executionSnapshot };
+  return {
+    ...recordValue(input),
+    workerExecutionSnapshot: executionSnapshot,
+  };
 }
 
 type TaskExecutionContext = {
@@ -1789,7 +3435,7 @@ export function buildLinuxWorkerStagePrompt(input: {
     : "Complete only this stage. Do not make or push unrelated code changes unless the stage explicitly requires it.";
   const scopeInstruction = "Keep the work within the assigned stage and its declared execution scope.";
 
-  return [
+  return withWorkerCommunicationLanguage([
     "You are executing one bounded HumanThread Loop stage in an isolated task worktree.",
     "Use the Run input below as execution context. Before acting, inspect repository-local instructions and Stage Package when present; follow those local rules as authoritative for this stage.",
     "",
@@ -1800,7 +3446,7 @@ export function buildLinuxWorkerStagePrompt(input: {
     "Task description:",
     boundedPromptText(taskDescription),
     ...(taskContent ? ["", "Task details and acceptance criteria:", boundedPromptText(taskContent)] : []),
-    ...(input.inputSnapshot === undefined ? [] : ["", "Run input (credentials redacted):", serializeWorkerPromptInput(input.inputSnapshot)]),
+    ...(input.inputSnapshot === undefined ? [] : ["", "Run input (credentials redacted):", serializeWorkerPromptInput(withWorkerCommunicationContext(input.inputSnapshot, input.inputSnapshot))]),
     "",
     "Stage instructions:",
     boundedPromptText(input.node.promptTemplate || "Complete the stage described above.", 4_000),
@@ -1808,7 +3454,10 @@ export function buildLinuxWorkerStagePrompt(input: {
     "Delivery contract:",
     deliveryRequirement,
     `${scopeInstruction} Report concrete results and any blockers through the Loop checklist protocol.`,
-  ].join("\n");
+    "If you can prove the Run must redo work at another node, return a non-SUCCESS Stage result "
+      + "with a `suggestedRoute` naming that node instead of asking a person to choose. The platform "
+      + "routes to any node in this Run; the drawn edges are only the default path.",
+  ].join("\n"), input.inputSnapshot);
 }
 
 export function withTaskExecutionContext(
@@ -1951,7 +3600,7 @@ export async function heartbeatLoopAssignmentWithPrisma(
         || run.leaseGeneration !== command.leaseGeneration
         || !run.leaseExpiresAt
         || run.leaseExpiresAt <= command.now
-        || !["claimed", "starting", "running", "waiting_approval"].includes(run.status)
+        || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(run.status)
         || run.worker?.localDeviceId !== command.deviceId
         || run.worker.status !== "online"
         || run.loopNodeRun?.loopRun.engineKind !== "graph_v1"
@@ -2013,19 +3662,22 @@ export async function heartbeatLoopAssignmentWithPrisma(
 
 export async function heartbeatLinuxWorkerAssignmentWithPrisma(
   input: HeartbeatLinuxWorkerAssignmentInput,
+  db: WorkerHeartbeatDb = prisma as unknown as WorkerHeartbeatDb,
 ) {
   return heartbeatLinuxWorkerAssignment(input, {
-    heartbeat: (command) => prisma.$transaction(async (tx) => {
+    heartbeat: (command) => db.$transaction(async (tx) => {
       const run = await tx.agentRun.findUnique({
         where: { id: command.agentRunId },
         select: {
           taskId: true,
           workerId: true,
+        loopNodeAttempt: { select: { id: true, status: true, attempt: true, version: true, checkpoint: true } },
           linuxWorkerPoolSessionId: true,
+          workerProcessEpoch: true,
           leaseGeneration: true,
           leaseExpiresAt: true,
           status: true,
-          loopNodeRun: { select: { loopRun: { select: { engineKind: true } } } },
+          loopNodeRun: { select: { id: true, loopRunId: true, nodeKey: true, status: true, attemptCount: true, loopRun: { select: { engineKind: true, status: true } } } },
         },
       });
       if (
@@ -2035,12 +3687,49 @@ export async function heartbeatLinuxWorkerAssignmentWithPrisma(
         || run.linuxWorkerPoolSessionId !== command.sessionId
         || run.leaseGeneration !== command.leaseGeneration
         || !run.leaseExpiresAt
-        || run.leaseExpiresAt <= command.now
-        || !["claimed", "starting", "running", "waiting_approval"].includes(run.status)
+        || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(run.status)
         || run.loopNodeRun?.loopRun.engineKind !== "graph_v1"
+        || !run.loopNodeAttempt || !["running", "waiting_tui_interaction", "waiting_approval"].includes(run.loopNodeAttempt.status)
+        || run.loopNodeAttempt.attempt !== run.loopNodeRun.attemptCount
+        || !["running", "waiting_tui_interaction", "waiting_approval"].includes(run.loopNodeRun.status)
+        || !["running", "waiting"].includes(run.loopNodeRun.loopRun.status)
       ) throw staleLeaseError();
 
-      const [session, pool] = await Promise.all([
+      const currentActivation = await tx.loopNodeRun.findFirst({
+        where: { loopRunId: run.loopNodeRun.loopRunId, nodeKey: run.loopNodeRun.nodeKey },
+        orderBy: [{ activationNo: "desc" }, { id: "desc" }], select: { id: true },
+      });
+      if (currentActivation?.id !== run.loopNodeRun.id) throw staleLeaseError();
+      const session = await tx.workerPoolSession.findUnique({
+        where: { id: command.sessionId },
+        select: { id: true, processEpoch: true, status: true, revokedAt: true, expiresAt: true },
+      });
+      if (
+        !session
+        || session.processEpoch === null
+        || session.processEpoch !== command.processEpoch
+        || run.workerProcessEpoch !== command.processEpoch
+      ) throw staleLeaseError();
+
+      /**
+       * The lease expiring only means the platform stopped hearing from this
+       * Worker. The same process generation coming back proves the Attempt is
+       * still alive, so the lease is renewed instead of leaving a waiting
+       * interaction stranded.
+       */
+      const leaseExpired = run.leaseExpiresAt <= command.now;
+      if (leaseExpired && !isWorkerProcessStillAlive({
+        run: {
+          linuxWorkerPoolSessionId: run.linuxWorkerPoolSessionId,
+          workerProcessEpoch: run.workerProcessEpoch,
+          status: run.status,
+        },
+        session,
+        processEpoch: command.processEpoch,
+        now: command.now,
+      })) throw staleLeaseError();
+
+      const [renewedSession, pool] = await Promise.all([
         tx.workerPoolSession.updateMany({
           where: {
             id: command.sessionId,
@@ -2056,7 +3745,7 @@ export async function heartbeatLinuxWorkerAssignmentWithPrisma(
           data: { lastSeenAt: command.now },
         }),
       ]);
-      if (session.count !== 1 || pool.count !== 1) throw staleLeaseError();
+      if (renewedSession.count !== 1 || pool.count !== 1) throw staleLeaseError();
 
       const leaseExpiresAt = new Date(command.now.getTime() + command.leaseDurationMs);
       const updated = await tx.agentRun.updateMany({
@@ -2066,8 +3755,7 @@ export async function heartbeatLinuxWorkerAssignmentWithPrisma(
           workerId: null,
           linuxWorkerPoolSessionId: command.sessionId,
           leaseGeneration: command.leaseGeneration,
-          status: { in: ["claimed", "starting", "running", "waiting_approval"] },
-          leaseExpiresAt: { gt: command.now },
+          status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
         },
         data: {
           lastHeartbeatAt: command.now,
@@ -2076,6 +3764,52 @@ export async function heartbeatLinuxWorkerAssignmentWithPrisma(
         },
       });
       if (updated.count !== 1) throw staleLeaseError();
+
+      /**
+       * The member's page link is resolved through this session, and a page
+       * interaction deliberately has no business timeout. Renewing the session
+       * here keeps the link usable for exactly as long as an execution target is
+       * alive; when the Worker dies the heartbeats stop and the existing
+       * process-gone recovery converges the interaction.
+       */
+      const attemptId = run.loopNodeAttempt?.id ?? null;
+      if (attemptId !== null) {
+        await tx.liveSession.updateMany({
+          where: {
+            loopNodeAttemptId: attemptId,
+            leaseGeneration: command.leaseGeneration,
+            autoCreated: true,
+            status: { in: ["starting", "running", "detached"] },
+          },
+          data: { expiresAt: liveSessionExpiresAt(command.now), lastTargetHeartbeatAt: command.now },
+        });
+      }
+
+      if (leaseExpired) {
+        // The heartbeat transaction carries only the event-append surface; the
+        // command-receipt member of the shared interface is unused here.
+        await appendOrchestrationEvents(tx as unknown as OrchestrationEventsTx, [{
+          id: boundedPersistenceId("worker-process-reconnected", [command.sessionId, command.processEpoch, String(command.now.getTime())]),
+          eventType: "worker.process.reconnected",
+          aggregateType: "worker_pool_session",
+          aggregateId: command.sessionId,
+          aggregateVersion: 1,
+          sequence: 1,
+          correlationId: `worker-session:${command.sessionId}`,
+          // Namespaced by session and generation so the same reconnect cannot
+          // be recorded twice under the global (commandId, eventType) key.
+          commandId: `worker-process-reconnected:${command.sessionId}:${command.processEpoch}`,
+          actorType: "agent",
+          actorId: "worker:heartbeat",
+          occurredAt: command.now,
+          payload: {
+            sessionId: command.sessionId,
+            poolId: command.poolId,
+            agentRunId: command.agentRunId,
+            processEpoch: command.processEpoch,
+          },
+        }]);
+      }
       return { leaseExpiresAt };
     }),
   });
@@ -2166,7 +3900,7 @@ export async function requestLinuxWorkerInterventionWithPrisma(
     || agentRun.linuxWorkerPoolSessionId !== input.sessionId
     || !agentRun.leaseExpiresAt
     || agentRun.leaseExpiresAt <= input.now
-    || !["claimed", "starting", "running", "waiting_approval"].includes(agentRun.status)
+    || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(agentRun.status)
   ) throw staleLeaseError();
   const pages = registerInterventionPages(input.pages);
   const result = await requestRuntimeIntervention({
@@ -2175,6 +3909,7 @@ export async function requestLinuxWorkerInterventionWithPrisma(
     commandId: input.commandId,
     reason: input.reason,
     ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+    ...(input.suggestedRoute === undefined ? {} : { suggestedRoute: input.suggestedRoute }),
     ...(pages.length === 0 ? {} : { reviewPages: pages }),
     occurredAt: input.now,
     correlationId: `loop:${agentRun.loopRunId}`,
@@ -2217,6 +3952,278 @@ function registerInterventionPages(
  * learn the human's answer; without it the Agent would re-ask the same
  * question and the Loop would stall in a request/answer cycle.
  */
+export async function openLinuxWorkerPageInteraction(
+  input: {
+    agentRunId: string;
+    poolId: string;
+    sessionId: string;
+    commandId: string;
+    title: string;
+    entryPath: string;
+    assetDigest: string;
+  },
+  dependencies: {
+    register(input: {
+      agentRunId: string;
+      commandId: string;
+      title: string;
+      entryPath: string;
+      assetDigest: string;
+    }): Promise<{ interactionId: string; publicPath: string; status: "open" | "submitted" }>;
+    openWaiting(input: {
+      agentRunId: string;
+      poolSessionId: string;
+      commandId: string;
+      interactionId: string;
+      occurredAt: Date;
+    }): Promise<{ status: "waiting_tui_interaction"; loopRunId: string; loopNodeRunId: string }>;
+    now(): Date;
+  },
+): Promise<{
+  interactionId: string;
+  publicPath: string;
+  status: "waiting_tui_interaction" | "submitted";
+  loopRunId?: string;
+  loopNodeRunId?: string;
+}> {
+  if (!input.sessionId.trim()) throw staleLeaseError();
+  const registered = await dependencies.register({
+    agentRunId: input.agentRunId,
+    commandId: input.commandId,
+    title: input.title,
+    entryPath: input.entryPath,
+    assetDigest: input.assetDigest,
+  }).catch((error: unknown) => {
+    // 原始唯一键冲突对模型毫无意义，还会被它转述成正文里的「被阻塞」。
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    throw code === "P2002"
+      ? Object.assign(new Error("TUI page interaction registration conflicted"), { code: "tui_page_conflict" })
+      : error;
+  });
+  if (registered.status === "submitted") return {
+    interactionId: registered.interactionId,
+    publicPath: registered.publicPath,
+    status: "submitted",
+  };
+  const waiting = await dependencies.openWaiting({
+    agentRunId: input.agentRunId,
+    poolSessionId: input.sessionId,
+    commandId: input.commandId,
+    interactionId: registered.interactionId,
+    occurredAt: dependencies.now(),
+  });
+  return {
+    interactionId: registered.interactionId,
+    publicPath: registered.publicPath,
+    status: waiting.status,
+    loopRunId: waiting.loopRunId,
+    loopNodeRunId: waiting.loopNodeRunId,
+  };
+}
+
+type PageSubmissionReceipt = import("../tui-page-interactions/page-interactions").TuiPageSubmissionReceipt;
+
+export async function awaitLinuxWorkerPageInteraction(
+  input: { agentRunId: string; poolId: string; sessionId: string },
+  dependencies: {
+    read(input: { agentRunId: string; poolId: string; sessionId: string; now: Date; windowMs: number }): Promise<
+      | { status: "pending"; interactionId: string }
+      | {
+          status: "submitted";
+          interactionId: string;
+          submissionId: string;
+          leaseGeneration: number;
+          answers: Record<string, unknown>;
+          body: string;
+          receipt?: PageSubmissionReceipt;
+        }
+    >;
+    /**
+     * Restores the paused Attempt. This runs inside the waiting tool call, so
+     * the provider thread that opened the interaction is the same one that
+     * confirms it; the platform never resumes a page interaction on its own.
+     */
+    acknowledge(input: {
+      agentRunId: string;
+      interactionId: string;
+      submissionId: string;
+      leaseGeneration: number;
+      occurredAt: Date;
+    }): Promise<{ status: "running" | "duplicate"; loopRunId: string; loopNodeRunId: string }>;
+    now(): Date;
+  },
+): Promise<{
+  interactionId: string;
+  submissionId: string | null;
+  status: "running" | "duplicate" | "pending";
+  answers: Record<string, unknown>;
+  body: string;
+  receipt?: PageSubmissionReceipt;
+}> {
+  if (!input.sessionId.trim()) throw staleLeaseError();
+  const read = await dependencies.read({
+    ...input,
+    now: dependencies.now(),
+    windowMs: TUI_PAGE_AWAIT_WINDOW_MS,
+  });
+  if (read.status === "pending") {
+    return {
+      interactionId: read.interactionId,
+      submissionId: null,
+      status: "pending",
+      answers: {},
+      body: "",
+    };
+  }
+  const acknowledged = await dependencies.acknowledge({
+    agentRunId: input.agentRunId,
+    interactionId: read.interactionId,
+    submissionId: read.submissionId,
+    leaseGeneration: read.leaseGeneration,
+    occurredAt: dependencies.now(),
+  });
+  return {
+    interactionId: read.interactionId,
+    submissionId: read.submissionId,
+    status: acknowledged.status,
+    answers: read.answers,
+    body: read.body,
+    ...(read.receipt ? { receipt: read.receipt } : {}),
+  };
+}
+
+export async function openLinuxWorkerPageInteractionWithPrisma(input: {
+  agentRunId: string;
+  poolId: string;
+  sessionId: string;
+  commandId: string;
+  title: string;
+  entryPath: string;
+  assetDigest: string;
+  now: Date;
+}) {
+  return openLinuxWorkerPageInteraction(input, {
+    register: (registration) => registerTuiPageInteraction(registration),
+    openWaiting: (waiting) => openTuiPageInteraction(waiting),
+    now: () => input.now,
+  });
+}
+
+export async function awaitLinuxWorkerPageInteractionWithPrisma(input: {
+  agentRunId: string;
+  poolId: string;
+  sessionId: string;
+  now: Date;
+  timeoutMs?: number;
+  pollMs?: number;
+}) {
+  // The wait window is one tool call, not the interaction lifetime: the Agent
+  // re-enters the wait while the Attempt stays leased indefinitely.
+  const windowMs = input.timeoutMs ?? TUI_PAGE_AWAIT_WINDOW_MS;
+  const deadline = input.now.getTime() + windowMs;
+  const pollMs = input.pollMs ?? 2_000;
+  return awaitLinuxWorkerPageInteraction(input, {
+    read: async (request) => {
+      // The wait is intentionally unbounded by business time: the Worker keeps
+      // heartbeating while the human reads the page, and only an explicit
+      // submission or cancellation ends the wait.
+      for (;;) {
+        const agentRun = await prisma.agentRun.findUnique({
+          where: { id: request.agentRunId },
+          select: {
+            id: true,
+            status: true,
+            loopRunId: true,
+            loopNodeRunId: true,
+            leaseGeneration: true,
+            leaseExpiresAt: true,
+            linuxWorkerPoolSessionId: true,
+          },
+        });
+        if (
+          !agentRun
+          || !agentRun.loopRunId
+          || !agentRun.loopNodeRunId
+          || agentRun.linuxWorkerPoolSessionId !== request.sessionId
+          || !agentRun.leaseExpiresAt
+          || agentRun.leaseExpiresAt <= request.now
+          || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(agentRun.status)
+        ) throw staleLeaseError();
+        const interaction = await prisma.workflowInteraction.findFirst({
+          where: {
+            loopRunId: agentRun.loopRunId,
+            loopNodeRunId: agentRun.loopNodeRunId,
+            kind: "tui_page_interaction",
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { id: true, status: true, policySnapshot: true },
+        });
+        if (!interaction) throw Object.assign(new Error("TUI page interaction is unavailable"), { code: "not_found" });
+        const policy = recordValue(interaction.policySnapshot) ?? {};
+        const submissionId = typeof policy.submissionId === "string" ? policy.submissionId : "";
+        if (submissionId) {
+          const payload = recordValue(policy.submissionPayload ?? policy.resumedHandoff);
+          return {
+            status: "submitted" as const,
+            interactionId: interaction.id,
+            submissionId,
+            leaseGeneration: agentRun.leaseGeneration,
+            answers: recordValue(payload.answers),
+            body: typeof payload.body === "string" ? payload.body : "",
+            ...(typeof policy.submissionActorUserId === "string"
+              && typeof policy.submittedAt === "string"
+              && typeof policy.submissionDigest === "string" ? {
+              receipt: {
+                actorUserId: policy.submissionActorUserId,
+                submittedAt: policy.submittedAt,
+                submissionDigest: policy.submissionDigest,
+              },
+            } : {}),
+          };
+        }
+        // Returning `pending` keeps one MCP tool call inside the Agent client's
+        // own timeout; the Agent immediately re-enters the wait. The platform
+        // itself never expires this interaction.
+        if (Date.now() >= deadline) return { status: "pending" as const, interactionId: interaction.id };
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+      }
+    },
+    acknowledge: (acknowledgement) => acknowledgeTuiPageInteractionCallback(acknowledgement),
+    now: () => input.now,
+  });
+}
+
+export async function acknowledgeLinuxWorkerPageCallbackWithPrisma(input: {
+  agentRunId: string;
+  poolId: string;
+  sessionId: string;
+  interactionId: string;
+  submissionId: string;
+  leaseGeneration: number;
+  now: Date;
+}) {
+  const agentRun = await prisma.agentRun.findUnique({
+    where: { id: input.agentRunId },
+    select: { id: true, linuxWorkerPoolSessionId: true },
+  });
+  if (
+    !agentRun
+    || agentRun.linuxWorkerPoolSessionId !== input.sessionId
+  ) throw staleLeaseError();
+  const resumed = await acknowledgeTuiPageInteractionCallback({
+    interactionId: input.interactionId,
+    submissionId: input.submissionId,
+    agentRunId: input.agentRunId,
+    leaseGeneration: input.leaseGeneration,
+    occurredAt: input.now,
+  });
+  return {
+    status: resumed.status,
+    loopRunId: resumed.loopRunId,
+    loopNodeRunId: resumed.loopNodeRunId,
+  };
+}
+
 export async function readLinuxWorkerInterventionWithPrisma(
   input: { agentRunId: string; poolId: string; sessionId: string; now: Date },
 ): Promise<{ interactionId: string | null; status: string | null; decision: unknown; messages: unknown[] }> {
@@ -2241,7 +4248,7 @@ export async function readLinuxWorkerInterventionWithPrisma(
     || agentRun.linuxWorkerPoolSessionId !== input.sessionId
     || !agentRun.leaseExpiresAt
     || agentRun.leaseExpiresAt <= input.now
-    || !["claimed", "starting", "running", "waiting_approval"].includes(agentRun.status)
+    || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(agentRun.status)
   ) throw staleLeaseError();
   const interaction = await prisma.workflowInteraction.findFirst({
     where: {
@@ -2297,7 +4304,7 @@ async function writeLinuxWorkerChecklistOnce(
     || agentRun.linuxWorkerPoolSessionId !== input.sessionId
     || !agentRun.leaseExpiresAt
     || agentRun.leaseExpiresAt <= input.now
-    || !["claimed", "starting", "running", "waiting_approval"].includes(agentRun.status)
+    || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(agentRun.status)
   ) throw staleLeaseError();
   const sequence = agentRun.lastEventSequence + 1;
   const candidatePayload = {
@@ -2320,7 +4327,7 @@ async function writeLinuxWorkerChecklistOnce(
     leaseGeneration: agentRun.leaseGeneration,
     commandId: `checklist:${fingerprint}`,
     loopNodeAttemptId: agentRun.loopNodeAttempt.id,
-    events: [{
+    events: [await readChecklistEventForRedelivery({
       eventId: boundedPersistenceId("checklist", [agentRun.id, agentRun.loopNodeAttempt.id, input.operation, fingerprint]),
       loopRunId: agentRun.loopRunId,
       loopNodeRunId: agentRun.loopNodeRunId,
@@ -2332,10 +4339,10 @@ async function writeLinuxWorkerChecklistOnce(
       occurredAt: input.now.toISOString(),
       payloadSummary: boundPayload,
       artifactRefs: [],
-    }],
+    })],
     now: input.now,
   });
-  return { acceptedThroughSequence: sequence };
+  return readLinuxWorkerAssignmentSequenceWithPrisma(input);
 }
 
 export async function readLinuxWorkerAssignmentSequenceWithPrisma(
@@ -2350,7 +4357,7 @@ export async function readLinuxWorkerAssignmentSequenceWithPrisma(
     || run.linuxWorkerPoolSessionId !== input.sessionId
     || !run.leaseExpiresAt
     || run.leaseExpiresAt <= input.now
-    || !["claimed", "starting", "running", "waiting_approval"].includes(run.status)
+    || !["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"].includes(run.status)
   ) throw staleLeaseError();
   return { acceptedThroughSequence: run.lastEventSequence };
 }
@@ -2387,6 +4394,7 @@ export async function requestLocalWorkerInterventionWithPrisma(
     commandId: input.commandId,
     reason: input.reason,
     ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+    ...(input.suggestedRoute === undefined ? {} : { suggestedRoute: input.suggestedRoute }),
     ...(pages.length === 0 ? {} : { reviewPages: pages }),
     occurredAt: input.now,
     correlationId: `loop:${run.loopRunId}`,
@@ -2483,7 +4491,7 @@ async function writeLocalWorkerChecklistOnce(
     leaseGeneration: input.leaseGeneration,
     commandId: `checklist:${fingerprint}`,
     loopNodeAttemptId,
-    events: [{
+    events: [await readChecklistEventForRedelivery({
       eventId: boundedPersistenceId("checklist", [run.id, loopNodeAttemptId, input.operation, fingerprint]),
       loopRunId,
       loopNodeRunId,
@@ -2495,16 +4503,39 @@ async function writeLocalWorkerChecklistOnce(
       occurredAt: input.now.toISOString(),
       payloadSummary: payload,
       artifactRefs: [],
-    }],
+    })],
     now: input.now,
   });
-  return { acceptedThroughSequence: sequence };
+  return readLocalWorkerAssignmentSequenceWithPrisma(input);
+}
+
+/**
+ * Payload-derived checklist IDs survive MCP retries, while their sequence and
+ * timestamp must stay those of the accepted event. Replay through the normal
+ * append path so the current lease and the complete fingerprint are checked.
+ */
+async function readChecklistEventForRedelivery(event: LoopAgentEvent): Promise<LoopAgentEvent> {
+  const existing = await prisma.orchestrationEvent.findUnique({
+    where: { id: boundedPersistenceId("agent-event", [event.eventId]) },
+    select: { occurredAt: true, payload: true },
+  });
+  if (!existing) return event;
+  // OrchestrationEvent.sequence belongs to the node aggregate; the Worker
+  // sequence used in the immutable event fingerprint lives in clientSequence.
+  const sequence = recordValue(existing.payload).clientSequence;
+  if (typeof sequence !== "number" || !Number.isSafeInteger(sequence) || sequence <= 0) {
+    throw Object.assign(new Error("Accepted checklist event has an invalid client sequence"), {
+      code: "validation_failed",
+    });
+  }
+  return { ...event, sequence, occurredAt: existing.occurredAt.toISOString() };
 }
 
 /**
  * App Server MCP calls can overlap a normal lifecycle write. Both paths are
- * lease-fenced, so retry just once after a sequence CAS loss; a real lease
- * loss is still rejected by the fresh read in the next attempt.
+ * lease-fenced, so retry just once after a sequence CAS loss or an event that
+ * became visible after the redelivery read. The next append still rejects a
+ * real lease loss or a conflicting immutable fingerprint.
  */
 async function writeChecklistWithSequenceRetry(
   write: () => Promise<{ acceptedThroughSequence: number }>,
@@ -2512,7 +4543,13 @@ async function writeChecklistWithSequenceRetry(
   try {
     return await write();
   } catch (error) {
-    if (!(error && typeof error === "object" && Reflect.get(error, "code") === "stale_lease")) throw error;
+    if (!error || typeof error !== "object") throw error;
+    const code = Reflect.get(error, "code");
+    const message = Reflect.get(error, "message");
+    const acceptedDuringRead = code === "validation_failed"
+      && typeof message === "string"
+      && message.startsWith("eventId was already accepted with different content: checklist:");
+    if (code !== "stale_lease" && !acceptedDuringRead) throw error;
     return write();
   }
 }
@@ -2546,7 +4583,7 @@ export async function saveLoopAssignmentCheckpointWithPrisma(
           attempt: command.attemptNo,
           workerId: command.workerId,
           leaseGeneration: command.leaseGeneration,
-          status: { in: ["claimed", "starting", "running", "waiting_approval"] },
+          status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
           leaseExpiresAt: { gt: command.now },
         },
         data: { checkpoint, version: { increment: 1 } },
@@ -2585,7 +4622,7 @@ export async function saveLinuxWorkerAssignmentCheckpointWithPrisma(
           workerId: null,
           linuxWorkerPoolSessionId: command.sessionId,
           leaseGeneration: command.leaseGeneration,
-          status: { in: ["claimed", "starting", "running", "waiting_approval"] },
+          status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
           leaseExpiresAt: { gt: command.now },
         },
         data: { checkpoint, version: { increment: 1 } },
@@ -2726,6 +4763,7 @@ export async function completeLinuxWorkerAssignmentWithPrisma(
       correlationId: `loop:${command.loopRunId}`,
       actor: { type: "worker", id: `linux-worker:${command.sessionId}` },
     }),
+    waitPlugin: (input) => waitWorkerPluginAttempt(input),
   });
 }
 
@@ -2746,18 +4784,92 @@ async function loadGraphRun(runId: string): Promise<GraphRunRecord | null> {
       leaseExpiresAt: true,
       lastEventSequence: true,
       checkpoint: true,
-      loopNodeRun: { select: { version: true, attemptCount: true } },
+      inputSnapshot: true,
+      loopRun: {
+        select: {
+          executionSnapshot: true,
+          runGraphSnapshot: true,
+          loopVersion: { select: { graph: true } },
+        },
+      },
+      loopNodeRun: { select: { nodeKey: true, version: true, attemptCount: true } },
       loopNodeAttempt: { select: { id: true, version: true } },
     },
   });
   if (!run || !run.loopNodeRun || !run.loopNodeAttempt) return null;
+  const graph = run.loopRun?.loopVersion?.graph;
+  if (graph === undefined || graph === null) return null;
+  const nodeKey = run.loopNodeRun
+    ? parsePublishedLoopGraph(graph).nodes.find((candidate) => candidate.key === run.loopNodeRun?.nodeKey)
+    : undefined;
   return {
     ...run,
     loopNodeAttemptId: run.loopNodeAttempt.id,
     nodeRunVersion: run.loopNodeRun.version,
     nodeRunAttemptCount: run.loopNodeRun.attemptCount,
     attemptVersion: run.loopNodeAttempt.version,
+    executionSnapshot: run.loopRun?.executionSnapshot,
+    node: nodeKey,
   };
+}
+
+const PLUGIN_WAIT_ENCRYPTION_KEY_NAME = "HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY";
+
+function resolvePluginWaitResume(
+  attempt: NonNullable<LinuxWorkerClaimCandidate["loopNodeAttempt"]>,
+  now: Date,
+): PluginExecutionResume | null {
+  const checkpoint = recordValue(attempt.checkpoint);
+  if (checkpoint.waitingReason !== "plugin_wait") return null;
+  const wakeAt = parsePluginWaitDate(checkpoint.wakeAt);
+  if (wakeAt === null || wakeAt > now) return null;
+  const encrypted = checkpoint.resumeTokenEncrypted;
+  const expectedHash = checkpoint.resumeTokenHash;
+  if (
+    typeof encrypted !== "string"
+    || encrypted.length === 0
+    || typeof expectedHash !== "string"
+    || !/^[a-f0-9]{64}$/u.test(expectedHash)
+  ) throw pluginWaitRecoveryError();
+  let resumeToken: string;
+  try {
+    resumeToken = decryptWorkerSecret(
+      encrypted,
+      process.env.HUMANTHREAD_PLUGIN_WAIT_ENCRYPTION_KEY ?? "",
+      PLUGIN_WAIT_ENCRYPTION_KEY_NAME,
+    );
+  } catch {
+    throw pluginWaitRecoveryError();
+  }
+  const actualHash = createHash("sha256").update(resumeToken).digest();
+  if (!timingSafeEqual(actualHash, Buffer.from(expectedHash, "hex"))) {
+    throw pluginWaitRecoveryError();
+  }
+  return pluginExecutionResumeSchema.parse({
+    resumeToken,
+    reason: checkpoint.reason,
+    wakeAt: wakeAt.toISOString(),
+    state: checkpoint.state,
+  });
+}
+
+function pluginWaitNotDue(attempt: NonNullable<LinuxWorkerClaimCandidate["loopNodeAttempt"]>, now: Date): boolean {
+  const checkpoint = recordValue(attempt.checkpoint);
+  if (checkpoint.waitingReason !== "plugin_wait") return false;
+  const wakeAt = parsePluginWaitDate(checkpoint.wakeAt);
+  return wakeAt !== null && wakeAt > now;
+}
+
+function parsePluginWaitDate(value: unknown): Date | null {
+  if (typeof value !== "string") return null;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
+function pluginWaitRecoveryError(): Error {
+  return Object.assign(new Error("Plugin wait recovery ticket cannot be authenticated"), {
+    code: "validation_failed",
+  });
 }
 
 function staleLeaseError(): Error {

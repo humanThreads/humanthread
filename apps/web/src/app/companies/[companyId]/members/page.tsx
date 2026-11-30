@@ -77,13 +77,13 @@ export default async function CompanyMemberPage({ params }: CompanyMemberPagePro
       {...getWorkbenchShellLoginProps(session)}
     >
       <CompanySettingsLayout activeKey="members" context={context} companies={settingsContext.companies}>
-        <div className="mx-auto max-w-5xl">
+        <>
           <SettingsSection
             title="成员与角色"
             description={`当前角色：${context.membership.role}。成员关系只作用于 ${context.company.name}。`}
             action={
               <div className="flex flex-wrap items-center justify-end gap-3">
-                <span className="text-xs font-semibold text-[#57606a]">{members.length} / {memberLimit}</span>
+                <span className="text-xs font-semibold text-[#5d6b83]">{members.length} / {memberLimit}</span>
                 {context.membership.canManageMembers ? (
                   <CompanyMemberActionsDialogs
                     companyId={companyId}
@@ -97,35 +97,29 @@ export default async function CompanyMemberPage({ params }: CompanyMemberPagePro
             }
           >
             {members.length > 0 ? (
-              <div className="overflow-x-auto border-y border-[#d8dee4]">
-                <table className="w-full min-w-[680px] border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-[#d8dee4] text-left text-[#57606a]">
-                      <th className="py-2 pr-3 font-semibold">成员</th>
-                      <th className="py-2 pr-3 font-semibold">邮箱</th>
-                      <th className="py-2 pr-3 font-semibold">角色</th>
-                      <th className="py-2 pr-3 font-semibold">状态</th>
-                      <th className="py-2 font-semibold">最近活跃</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {members.map((member) => (
-                      <tr key={member.id} className="border-b border-[#d8dee4] last:border-b-0">
-                        <td className="py-3 pr-3 font-semibold text-[#24292f]">{member.user.name}</td>
-                        <td className="py-3 pr-3 text-[#57606a]">{member.user.email ?? "未绑定"}</td>
-                        <td className="py-3 pr-3 text-[#57606a]">{member.role}</td>
-                        <td className="py-3 pr-3"><StatusPill tone="success">{member.status}</StatusPill></td>
-                        <td className="py-3 text-[#57606a]">{formatWorkbenchDateTime(member.user.lastSeenAt)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="dashboard-settings-table" role="table" aria-label="公司成员列表">
+                <div className="dashboard-settings-table__head" role="row">
+                  <span role="columnheader">成员</span>
+                  <span role="columnheader">邮箱</span>
+                  <span role="columnheader">角色</span>
+                  <span role="columnheader">状态</span>
+                  <span role="columnheader">最近活跃</span>
+                </div>
+                {members.map((member) => (
+                  <div key={member.id} className="dashboard-settings-table__row" role="row">
+                    <span role="cell"><strong>{member.user.name}</strong></span>
+                    <span role="cell">{member.user.email ?? "未绑定"}</span>
+                    <span role="cell">{member.role}</span>
+                    <span role="cell"><StatusPill tone="success">{member.status}</StatusPill></span>
+                    <span role="cell">{formatWorkbenchDateTime(member.user.lastSeenAt)}</span>
+                  </div>
+                ))}
               </div>
             ) : (
               <EmptyState title="暂无成员" description="这个公司还没有可显示的有效成员。" />
             )}
           </SettingsSection>
-        </div>
+        </>
       </CompanySettingsLayout>
     </WorkbenchShell>
   );

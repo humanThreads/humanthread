@@ -12,6 +12,7 @@ export type AgentRouteCounters = {
   transitions: number;
   repeats: number;
   edgeTraversals: Record<string, number>;
+  progressFingerprints?: Record<string, string>;
 };
 
 export type AgentRouteState = {
@@ -154,7 +155,14 @@ export async function completeLoopAssignmentAndRoute(
     const targetNode = graph.nodes.find((node) => stableNodeId(node) === validated.nextNodeId);
     const edge = targetNode && graph.edges.find((candidate) => candidate.source === sourceNode.key && candidate.target === targetNode.key);
     if (!targetNode) throw routeDecisionInvalid("Route target is absent from the persisted graph");
-    const nextCounters = applyBudget(state.counters, targetNode.key, edge, state.limits, state.targetActivations);
+    const nextCounters = applyBudget(
+      state.counters,
+      targetNode.key,
+      edge,
+      state.limits,
+      state.targetActivations,
+      progressFingerprintForRoute({ decision: validated, result: command.result }),
+    );
     const activationNo = (state.targetActivations[targetNode.key] ?? 0) + 1;
     const targetNodeRunId = boundedPersistenceId("loop-node", [state.loopRunId, targetNode.key, String(activationNo)], 96);
     const status: AgentRouteResult["status"] = nextCounters.status;
@@ -197,27 +205,74 @@ function applyBudget(
   edge: { id: string; maxTraversals?: number | undefined; kind: string } | undefined,
   limits: AgentRouteState["limits"],
   targetActivations: Record<string, number>,
+  progressFingerprint?: string,
 ): { status: "routed" | "exhausted"; counters: AgentRouteCounters } {
   if (counters.transitions >= limits.maxTransitions) return { status: "exhausted", counters };
   const decisionKey = edge?.id ?? `decision:${targetNodeKey}`;
   const edgeTraversals = counters.edgeTraversals[decisionKey] ?? 0;
   const repeatedActivation = (targetActivations[targetNodeKey] ?? 0) > 0;
-  if (edge?.maxTraversals !== undefined && edgeTraversals >= edge.maxTraversals) return { status: "exhausted", counters };
-  if (repeatedActivation && (targetActivations[targetNodeKey] ?? 0) >= limits.maxRepeatCount) {
+  const priorProgress = counters.progressFingerprints?.[decisionKey];
+  // Legacy runs predate progress fingerprints. Their persisted repeat count
+  // remains authoritative so deploying this change cannot silently raise the
+  // already-consumed budget of an in-flight graph.
+  const legacyRepeatBudget = counters.progressFingerprints === undefined;
+  const noProgress = progressFingerprint !== undefined
+    && (legacyRepeatBudget || (priorProgress !== undefined && priorProgress === progressFingerprint));
+  if (
+    edge?.maxTraversals !== undefined
+    && edgeTraversals >= edge.maxTraversals
+    && (legacyRepeatBudget || progressFingerprint === undefined || noProgress)
+  ) return { status: "exhausted", counters };
+  if (
+    repeatedActivation
+    && (targetActivations[targetNodeKey] ?? 0) >= limits.maxRepeatCount
+    && (legacyRepeatBudget || progressFingerprint === undefined || noProgress)
+  ) {
     return { status: "exhausted", counters };
   }
   return {
     status: "routed",
     counters: {
       transitions: counters.transitions + 1,
-      repeats: counters.repeats + (repeatedActivation ? 1 : 0),
+      repeats: counters.repeats + (repeatedActivation
+        && (legacyRepeatBudget || progressFingerprint === undefined || noProgress) ? 1 : 0),
       edgeTraversals: { ...counters.edgeTraversals, [decisionKey]: edgeTraversals + 1 },
+      ...(progressFingerprint === undefined
+        ? (counters.progressFingerprints === undefined
+            ? {}
+            : { progressFingerprints: { ...counters.progressFingerprints } })
+        : {
+            progressFingerprints: {
+              ...counters.progressFingerprints,
+              [decisionKey]: progressFingerprint,
+            },
+          }),
     },
   };
 }
 
 export function fingerprintAgentRouteDecision(input: { decision: unknown; result: unknown }): string {
   return stableFingerprint({ decision: input.decision, result: input.result });
+}
+
+/**
+ * Progress is a property of what the decision changed, not of how often the
+ * edge was traversed. Routing target, decision reason/summary and the stage
+ * result all participate, so a retry that produced different evidence is a
+ * real optimization step and is not charged against the repeat budget.
+ */
+export function progressFingerprintForRoute(input: {
+  decision: LocalRouteDecision;
+  result: LoopNodeResult;
+}): string {
+  return stableFingerprint({
+    targetNodeId: input.decision.nextNodeId,
+    reasonCode: input.decision.reasonCode,
+    summary: input.decision.summary,
+    confidence: input.decision.confidence,
+    output: input.result.output,
+    failure: input.result.failure ?? null,
+  });
 }
 
 function stableFingerprint(value: unknown): string {

@@ -1,5 +1,7 @@
 export const MAX_OUTPUT_QUEUE_BYTES = 4 * 1024 * 1024;
 export const MAX_PHASE_FRAME_BYTES = 16 * 1024;
+export const MAX_PAGE_PROXY_BODY_BYTES = 512 * 1024;
+export const MAX_PAGE_CALLBACK_BYTES = 512 * 1024;
 
 const MAX_PHASE_TEXT_LENGTH = 64;
 const MAX_PHASE_SUMMARY_LENGTH = 512;
@@ -106,6 +108,140 @@ function positiveInteger(value: unknown, label: string): number {
   return Number(value);
 }
 
+export interface RelayProxyRequestFrame {
+  requestId: string;
+  interactionId: string;
+  method: "GET" | "HEAD";
+  path: string;
+  /**
+   * Entry the platform registered for this interaction. The Worker serves only
+   * files inside its own workspace, but it cannot guess which one the member is
+   * asking for, so the first fetch has to carry it.
+   */
+  entryPath?: string;
+  headers: Record<string, string>;
+}
+
+export interface RelayPageCallbackFrame {
+  interactionId: string;
+  submissionId: string;
+  answers: Record<string, string[]>;
+  body: string;
+  occurredAt: string;
+}
+
+export interface RelayPageCallbackAcknowledgement {
+  interactionId: string;
+  submissionId: string;
+  accepted: boolean;
+  tuiSessionId: string;
+}
+
+const PROXY_REQUEST_KEYS = new Set(["requestId", "interactionId", "method", "path", "entryPath", "headers"]);
+const PAGE_CALLBACK_KEYS = new Set(["interactionId", "submissionId", "answers", "body", "occurredAt"]);
+
+export function parseProxyRequestFrame(value: unknown): RelayProxyRequestFrame {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw relayError("live_session_invalid", "Proxy request must be an object");
+  }
+  const candidate = value as Record<string, unknown>;
+  for (const key of Object.keys(candidate)) {
+    if (!PROXY_REQUEST_KEYS.has(key)) throw relayError("live_session_invalid", "Proxy request contains unknown fields");
+  }
+  const requestId = boundedPhaseText(candidate.requestId, 128, "Proxy request id");
+  const interactionId = boundedPhaseText(candidate.interactionId, 128, "Proxy interaction id");
+  const method = candidate.method;
+  if (method !== "GET" && method !== "HEAD") {
+    throw relayError("live_session_invalid", "Proxy request method is invalid");
+  }
+  const path = candidate.path;
+  if (typeof path !== "string" || !path.startsWith("/") || path.includes("..") || /[\u0000-\u001F\u007F]/u.test(path)) {
+    throw relayError("live_session_invalid", "Proxy request path is invalid");
+  }
+  const headers = candidate.headers;
+  if (!headers || typeof headers !== "object" || Array.isArray(headers)) {
+    throw relayError("live_session_invalid", "Proxy request headers are invalid");
+  }
+  const normalizedHeaders: Record<string, string> = {};
+  for (const [name, headerValue] of Object.entries(headers as Record<string, unknown>)) {
+    if (!/^[a-z0-9-]{1,128}$/iu.test(name) || typeof headerValue !== "string" || headerValue.length > 1_024) {
+      throw relayError("live_session_invalid", "Proxy request header is invalid");
+    }
+    normalizedHeaders[name.toLowerCase()] = headerValue;
+  }
+  const entryPath = candidate.entryPath;
+  let normalizedEntryPath: string | undefined;
+  if (entryPath !== undefined) {
+    // Mirrors the Worker's registry rules: a relative, HTML-only entry with no
+    // traversal. Anything else is rejected before it reaches the workspace.
+    if (
+      typeof entryPath !== "string"
+      || entryPath.length === 0
+      || entryPath.length > 512
+      || entryPath.startsWith("/")
+      || entryPath.includes("..")
+      || entryPath.includes("\\")
+      || /[\u0000-\u001F\u007F]/u.test(entryPath)
+      || !/\.html?$/iu.test(entryPath)
+    ) {
+      throw relayError("live_session_invalid", "Proxy entry path is invalid");
+    }
+    normalizedEntryPath = entryPath;
+  }
+  return {
+    requestId,
+    interactionId,
+    method,
+    path,
+    ...(normalizedEntryPath === undefined ? {} : { entryPath: normalizedEntryPath }),
+    headers: normalizedHeaders,
+  };
+}
+
+/**
+ * Human page answers are bounded before they reach the TUI. The platform may
+ * forward them, but a runaway form or a hostile client must not be able to push
+ * an unbounded payload through the relay into the waiting execution process.
+ */
+export function parsePageCallbackFrame(value: unknown): RelayPageCallbackFrame {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw relayError("live_session_invalid", "Page callback must be an object");
+  }
+  const candidate = value as Record<string, unknown>;
+  for (const key of Object.keys(candidate)) {
+    if (!PAGE_CALLBACK_KEYS.has(key)) throw relayError("live_session_invalid", "Page callback contains unknown fields");
+  }
+  const interactionId = boundedPhaseText(candidate.interactionId, 191, "Page callback interaction");
+  const submissionId = boundedPhaseText(candidate.submissionId, 191, "Page callback submission");
+  const occurredAt = isoInstant(candidate.occurredAt, "Page callback time");
+  const body = typeof candidate.body === "string" ? candidate.body : null;
+  if (body === null || Buffer.byteLength(body, "utf8") > MAX_PAGE_CALLBACK_BYTES) {
+    throw relayError("live_session_backpressure", "Page callback body exceeds the size limit");
+  }
+  const answers = candidate.answers;
+  if (!answers || typeof answers !== "object" || Array.isArray(answers)) {
+    throw relayError("live_session_invalid", "Page callback answers are invalid");
+  }
+  const normalizedAnswers: Record<string, string[]> = {};
+  for (const [key, entries] of Object.entries(answers as Record<string, unknown>)) {
+    if (!Array.isArray(entries) || entries.length > 100) {
+      throw relayError("live_session_invalid", "Page callback answers are invalid");
+    }
+    normalizedAnswers[key] = entries.map((entry) => boundedPhaseText(entry, 2_000, "Page callback answer"));
+  }
+  const frame: RelayPageCallbackFrame = {
+    interactionId,
+    submissionId,
+    answers: normalizedAnswers,
+    body,
+    occurredAt,
+  };
+  if (Buffer.byteLength(JSON.stringify(frame), "utf8") > MAX_PAGE_CALLBACK_BYTES) {
+    throw relayError("live_session_backpressure", "Page callback exceeds the size limit");
+  }
+  return frame;
+}
+
 export type RelayControlState = "viewer" | "controller" | "detached";
 
 export interface RelayViewer {
@@ -137,12 +273,20 @@ export interface RelaySession {
   sendControl: ((state: "claimed" | "released") => void) | null;
   /** Asks the execution side to serve history from its own journal. */
   sendReplay: ((request: { requestId: string; afterSequence: number }) => void) | null;
+  /** Forwards one allowlisted page proxy request to the execution side. */
+  sendPageProxy: ((request: RelayProxyRequestFrame) => void) | null;
+  /** Delivers one human submission to the waiting TUI. */
+  sendPageCallback: ((callback: RelayPageCallbackFrame) => void) | null;
   /**
    * Replay responses are addressed to the viewer that asked for them and never
    * consume the live output sequence, so a late viewer cannot disturb the
    * monotonic stream every other viewer is already following.
    */
   pendingReplay: Map<string, string>;
+  /** Maps one proxy request back to the viewer that initiated it. */
+  pendingPageProxy: Map<string, string>;
+  /** Acknowledges a delivered TUI callback to the connection that submitted it. */
+  sendPageCallbackAck: ((callback: RelayPageCallbackAcknowledgement) => void) | null;
   /**
    * Bounded in-memory tail of recent output. A viewer that attaches after the
    * TUI has already started must receive this, otherwise the terminal stays
@@ -170,7 +314,11 @@ export class LiveRelayRouter {
       lastSize: null,
       sendControl: null,
       sendReplay: null,
+      sendPageProxy: null,
+      sendPageCallback: null,
       pendingReplay: new Map(),
+      pendingPageProxy: new Map(),
+      sendPageCallbackAck: null,
       replay: [],
       replayBytes: 0,
       latestPhase: null,
@@ -248,10 +396,22 @@ export class LiveRelayRouter {
   detachExecution(sessionId: string, connectionId: string): void {
     const session = this.#sessions.get(sessionId);
     if (!session || session.executionConnectionId !== connectionId) return;
-    for (const viewer of session.viewers.values()) viewer.send({
-      sequence: session.lastSequence,
-      bytes: new TextEncoder().encode(JSON.stringify({ type: "server.state", targetOnline: false })),
-    });
+    this.#publishControlState(session, { targetOnline: false });
+    // 挂起的页面代理请求再也不会有人回应：给等待中的 viewer 回一条稳定的
+    // 离线响应并清掉关联，而不是让浏览器悬到自己的超时。
+    for (const [requestId, viewerConnectionId] of session.pendingPageProxy) {
+      const viewer = session.viewers.get(viewerConnectionId);
+      viewer?.sendText?.(JSON.stringify({
+        type: "server.pageProxyResponse",
+        requestId,
+        status: 503,
+        contentType: null,
+        bodyBase64: "",
+        checksum: "",
+        errorCode: "proxy_target_offline",
+      }));
+    }
+    session.pendingPageProxy.clear();
     // Keep the route (and therefore the replay buffer plus the last sequence)
     // while the Worker reconnects. Deleting it here discarded the only copy of
     // the terminal history, so a short execution restart made every later
@@ -265,8 +425,16 @@ export class LiveRelayRouter {
   publishState(sessionId: string, state: { targetOnline: boolean }): void {
     const session = this.#sessions.get(sessionId);
     if (!session) return;
-    const bytes = new TextEncoder().encode(JSON.stringify({ type: "server.state", ...state }));
-    for (const viewer of session.viewers.values()) viewer.send({ sequence: session.lastSequence, bytes });
+    this.#publishControlState(session, state);
+  }
+
+  #publishControlState(session: RelaySession, state: { targetOnline: boolean }): void {
+    const text = JSON.stringify({ type: "server.state", ...state });
+    const bytes = new TextEncoder().encode(text);
+    for (const viewer of session.viewers.values()) {
+      if (viewer.sendText) viewer.sendText(text);
+      else viewer.send({ sequence: session.lastSequence, bytes });
+    }
   }
 
   claimControl(sessionId: string, connectionId: string): RelayControlState {
@@ -330,6 +498,116 @@ export class LiveRelayRouter {
   ): void {
     const session = this.#requireSession(sessionId);
     session.sendReplay = send;
+  }
+
+  attachPageProxySender(sessionId: string, send: ((request: RelayProxyRequestFrame) => void) | null): void {
+    const session = this.#requireSession(sessionId);
+    session.sendPageProxy = send;
+  }
+
+  attachPageCallbackSender(sessionId: string, send: ((callback: RelayPageCallbackFrame) => void) | null): void {
+    const session = this.#requireSession(sessionId);
+    session.sendPageCallback = send;
+  }
+
+  attachPageCallbackAckSender(
+    sessionId: string,
+    send: ((acknowledgement: RelayPageCallbackAcknowledgement) => void) | null,
+  ): void {
+    const session = this.#requireSession(sessionId);
+    session.sendPageCallbackAck = send;
+  }
+
+  requestPageProxy(input: {
+    sessionId: string;
+    connectionId: string;
+    requestId: string;
+    interactionId: string;
+    method: "GET" | "HEAD";
+    path: string;
+    entryPath?: string;
+    headers: Record<string, string>;
+  }): boolean {
+    const session = this.#requireSession(input.sessionId);
+    if (!session.viewers.has(input.connectionId)) return false;
+    const frame = parseProxyRequestFrame({
+      requestId: input.requestId,
+      interactionId: input.interactionId,
+      method: input.method,
+      path: input.path,
+      ...(input.entryPath === undefined ? {} : { entryPath: input.entryPath }),
+      headers: input.headers,
+    });
+    if (session.sendPageProxy === null) {
+      // No execution side to ask. Answer immediately with a retryable error
+      // instead of parking the request until the browser gives up: a Worker
+      // restart is exactly when members click the link.
+      session.viewers.get(input.connectionId)?.sendText?.(JSON.stringify({
+        type: "server.pageProxyResponse",
+        requestId: frame.requestId,
+        status: 503,
+        contentType: null,
+        bodyBase64: "",
+        checksum: "",
+        errorCode: "proxy_target_offline",
+      }));
+      return false;
+    }
+    session.pendingPageProxy.set(frame.requestId, input.connectionId);
+    session.sendPageProxy(frame);
+    return true;
+  }
+
+  routePageProxyResponse(sessionId: string, input: {
+    requestId: string;
+    status: number;
+    contentType: string | null;
+    bodyBase64: string;
+    checksum: string;
+  }): void {
+    const session = this.#sessions.get(sessionId);
+    if (!session) return;
+    if (!Number.isInteger(input.status) || input.status < 100 || input.status > 599) {
+      throw relayError("live_session_invalid", "Page proxy response status is invalid");
+    }
+    if (input.contentType !== null && (typeof input.contentType !== "string" || input.contentType.length > 191)) {
+      throw relayError("live_session_invalid", "Page proxy response content type is invalid");
+    }
+    const decoded = Buffer.from(input.bodyBase64, "base64");
+    if (decoded.byteLength > MAX_PAGE_PROXY_BODY_BYTES) {
+      throw relayError("live_session_backpressure", "Page proxy response exceeds the size limit");
+    }
+    const connectionId = session.pendingPageProxy.get(input.requestId);
+    if (!connectionId) return;
+    session.pendingPageProxy.delete(input.requestId);
+    const viewer = session.viewers.get(connectionId);
+    if (!viewer?.sendText) return;
+    viewer.sendText(JSON.stringify({
+      type: "server.pageProxyResponse",
+      requestId: input.requestId,
+      status: input.status,
+      contentType: input.contentType,
+      bodyBase64: input.bodyBase64,
+      checksum: input.checksum,
+    }));
+  }
+
+  publishPageCallback(sessionId: string, callback: RelayPageCallbackFrame): boolean {
+    const frame = parsePageCallbackFrame(callback);
+    const session = this.#sessions.get(sessionId);
+    if (!session?.sendPageCallback) return false;
+    session.sendPageCallback({ type: "tui.page.callback", ...frame } as RelayPageCallbackFrame & { type: string });
+    return true;
+  }
+
+  publishPageCallbackAcknowledgement(
+    sessionId: string,
+    acknowledgement: RelayPageCallbackAcknowledgement,
+  ): boolean {
+    const session = this.#sessions.get(sessionId);
+    if (!session?.sendPageCallbackAck) return false;
+    session.sendPageCallbackAck(acknowledgement);
+    return true;
   }
 
   /**

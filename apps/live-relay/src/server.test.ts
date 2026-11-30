@@ -152,6 +152,59 @@ describe("live relay WebSocket server", () => {
     execution.close();
   });
 
+  it("routes a page proxy request to the execution side and its response back to the viewer", async () => {
+    const relay = createLiveRelayServer({ port: 0, authorize: () => true });
+    running.push(relay);
+    const { port } = await relay.listen();
+    const sessionId = "d".repeat(32);
+    const execution = new WebSocket(`ws://127.0.0.1:${port}/live-session/execution?sessionId=${sessionId}`);
+    const executionFrames: Array<Record<string, unknown>> = [];
+    execution.on("message", (data, isBinary) => {
+      if (!isBinary) executionFrames.push(JSON.parse(data.toString()) as Record<string, unknown>);
+    });
+    await new Promise<void>((resolve, reject) => {
+      execution.once("open", resolve);
+      execution.once("error", reject);
+    });
+
+    const viewer = new WebSocket(`ws://127.0.0.1:${port}/live-session/control?sessionId=${sessionId}&scope=viewer`);
+    const viewerFrames: Array<Record<string, unknown>> = [];
+    viewer.on("message", (data, isBinary) => {
+      if (!isBinary) viewerFrames.push(JSON.parse(data.toString()) as Record<string, unknown>);
+    });
+    await new Promise<void>((resolve, reject) => {
+      viewer.once("open", resolve);
+      viewer.once("error", reject);
+    });
+    await waitForMessageOfType(viewer, "server.hello", viewerFrames);
+
+    viewer.send(JSON.stringify({
+      type: "control.pageProxyRequest",
+      requestId: "request_1",
+      interactionId: "interaction_1",
+      method: "GET",
+      path: "/pages/index.html",
+      headers: { accept: "text/html" },
+    }));
+    const forwarded = await waitForMessageOfType(execution, "proxy.request", executionFrames);
+    expect(forwarded).toMatchObject({ requestId: "request_1", path: "/pages/index.html" });
+
+    execution.send(JSON.stringify({
+      type: "execution.proxyResponse",
+      requestId: "request_1",
+      status: 200,
+      contentType: "text/html",
+      bodyBase64: Buffer.from("<p>ok</p>").toString("base64"),
+      checksum: "e".repeat(64),
+    }));
+    const response = await waitForMessageOfType(viewer, "server.pageProxyResponse", viewerFrames);
+    expect(response).toMatchObject({ requestId: "request_1", status: 200 });
+
+    viewer.close();
+    execution.close();
+  });
+
+
   it("drops an invalid phase frame without closing the execution socket", async () => {
     const relay = createLiveRelayServer({ port: 0, authorize: () => true });
     running.push(relay);

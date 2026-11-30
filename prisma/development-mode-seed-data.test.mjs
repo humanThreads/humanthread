@@ -4,6 +4,7 @@ import { projectDevelopmentTemplateSchema } from "../packages/shared/dist/index.
 import {
   MILESTONE_RELEASE_GRAPH,
   GELSANG_PROJECT_LOOP_GRAPH,
+  GELSANG_PROJECT_LOOP_GRAPH_V3,
   PLATFORM_LOOP_ORIGIN,
   PLATFORM_LOOP_SCOPE,
   PLATFORM_LOOP_SPACE_ID,
@@ -12,16 +13,20 @@ import {
   TASK_DEVELOPMENT_GRAPH_V2,
   TASK_DEVELOPMENT_GRAPH_V3,
   TASK_DEVELOPMENT_GRAPH_V4,
+  TASK_DEVELOPMENT_GRAPH_V5,
   MILESTONE_RELEASE_GRAPH_V2,
   BRANCH_DEVELOPMENT_TEMPLATE_V2,
   BRANCH_DEVELOPMENT_TEMPLATE_V3,
   BRANCH_DEVELOPMENT_TEMPLATE_V4,
+  BRANCH_DEVELOPMENT_TEMPLATE_V5,
   buildPlatformLoopVersionWriteData,
   applyBranchDevelopmentV3Upgrade,
   applyBranchDevelopmentV4Upgrade,
+  applyBranchDevelopmentV5Upgrade,
   planBranchDevelopmentV3Upgrade,
   planBranchDevelopmentV4Upgrade,
-  upgradeGelsangBindingsToV3,
+  planBranchDevelopmentV5Upgrade,
+  upgradeGelsangBindingsToLatest,
 } from "./development-mode-seed-data.mjs";
 
 describe("branch-development seed data", () => {
@@ -90,6 +95,8 @@ describe("branch-development seed data", () => {
     expect(validateLoopGraph(GELSANG_PROJECT_LOOP_GRAPH)).toEqual({ ok: true, maxTransitions: 42 });
     expect(validateLoopGraph(TASK_DEVELOPMENT_GRAPH)).toEqual({ ok: true, maxTransitions: 10 });
     expect(validateLoopGraph(TASK_DEVELOPMENT_GRAPH_V4)).toEqual({ ok: true, maxTransitions: 10 });
+    expect(validateLoopGraph(TASK_DEVELOPMENT_GRAPH_V5)).toEqual({ ok: true, maxTransitions: 10 });
+    expect(validateLoopGraph(GELSANG_PROJECT_LOOP_GRAPH_V3)).toEqual({ ok: true, maxTransitions: 45 });
     expect(validateLoopGraph(MILESTONE_RELEASE_GRAPH)).toEqual({ ok: true, maxTransitions: 24 });
   });
 
@@ -100,29 +107,62 @@ describe("branch-development seed data", () => {
       versionId: loop.versionId,
       schemaVersion: loop.graph.schemaVersion,
     }))).toEqual([
-      { versionId: "loop_version_gelsang_project_v3", schemaVersion: 2 },
-      { versionId: "loop_version_branch_task_v4", schemaVersion: 2 },
+      { versionId: "loop_version_gelsang_project_v4", schemaVersion: 2 },
+      { versionId: "loop_version_branch_task_v5", schemaVersion: 2 },
       { versionId: "loop_version_branch_release_v2", schemaVersion: 2 },
     ]);
     expect(currentLoops.map((loop) => projectPlatformLoopGraphV2(loop.graph))).toHaveLength(3);
 
     const taskDevelop = currentLoops
-      .find((loop) => loop.versionId === "loop_version_branch_task_v4")
+      .find((loop) => loop.versionId === "loop_version_branch_task_v5")
       ?.graph.nodes.find((node) => node.key === "develop");
     expect(taskDevelop).toMatchObject({
       type: "subloop_call",
       targetLoopDefinitionId: "loop_definition_gelsang_project_v1",
-      targetLoopVersionId: "loop_version_gelsang_project_v3",
+      targetLoopVersionId: "loop_version_gelsang_project_v4",
     });
+  });
+
+  it("places the Worker-owned Git synchronization node immediately after start", () => {
+    expect(GELSANG_PROJECT_LOOP_GRAPH_V3.nodes.find((node) => node.key === "sync_worker_git")).toMatchObject({
+      type: "platform_action",
+      executionTarget: "worker",
+      action: "worker.git.sync",
+      label: "同步 Worker Git 规则",
+    });
+    expect(GELSANG_PROJECT_LOOP_GRAPH_V3.edges).toContainEqual(expect.objectContaining({
+      source: "start",
+      target: "sync_worker_git",
+    }));
+    expect(GELSANG_PROJECT_LOOP_GRAPH_V3.edges).toContainEqual(expect.objectContaining({
+      source: "sync_worker_git",
+      target: "create_worktree",
+    }));
+  });
+
+  it("synchronizes platform rules in the parent Task Loop before its first Agent", () => {
+    expect(TASK_DEVELOPMENT_GRAPH_V5.nodes.find((node) => node.key === "prepare_task_branch")).toMatchObject({
+      type: "platform_action",
+      executionTarget: "worker",
+      action: "worker.git.sync",
+    });
+    expect(TASK_DEVELOPMENT_GRAPH_V5.edges).toContainEqual(expect.objectContaining({
+      source: "start",
+      target: "prepare_task_branch",
+    }));
+    expect(TASK_DEVELOPMENT_GRAPH_V5.edges).toContainEqual(expect.objectContaining({
+      source: "prepare_task_branch",
+      target: "develop",
+    }));
   });
 
   it("derives the persisted LoopVersion schema from the current graph", () => {
     const currentGelsang = PLATFORM_LOOP_DEFINITIONS.find((loop) => (
-      loop.versionId === "loop_version_gelsang_project_v3"
+      loop.versionId === "loop_version_gelsang_project_v4"
     ));
 
     expect(buildPlatformLoopVersionWriteData(currentGelsang)).toMatchObject({
-      versionNumber: 3,
+      versionNumber: 4,
       graphSchemaVersion: 2,
       graph: currentGelsang.graph,
       maxStages: 16,
@@ -165,18 +205,53 @@ describe("branch-development seed data", () => {
     }));
   });
 
+  it("upgrades v4 branch-development bindings to the Worker Git sync graph", async () => {
+    const project = {
+      id: "project_1",
+      developmentTemplateKey: "branch-development",
+      developmentTemplateVersion: 4,
+      loopBindings: [{
+        id: "binding_1",
+        bindingRole: "task_development",
+        loopDefinitionId: "loop_definition_branch_task_v2",
+        activeVersionId: "loop_version_branch_task_v4",
+      }],
+    };
+    expect(planBranchDevelopmentV5Upgrade(project)).toEqual({ projectId: "project_1", bindingId: "binding_1" });
+    const tx = {
+      projectLoopBinding: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      project: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    };
+    await applyBranchDevelopmentV5Upgrade(tx, planBranchDevelopmentV5Upgrade(project));
+    expect(tx.projectLoopBinding.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "binding_1",
+        projectId: "project_1",
+        bindingRole: "task_development",
+        loopDefinitionId: "loop_definition_branch_task_v2",
+        activeVersionId: "loop_version_branch_task_v4",
+      },
+      data: { activeVersionId: "loop_version_branch_task_v5", version: { increment: 1 } },
+    });
+    expect(tx.project.updateMany).toHaveBeenCalledWith({
+      where: { id: "project_1", developmentTemplateKey: "branch-development", developmentTemplateVersion: 4 },
+      data: { developmentTemplateVersion: 5, version: { increment: 1 } },
+    });
+  });
+
   it("upgrades only known Gelsang predecessor bindings", async () => {
     const tx = { projectLoopBinding: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } };
-    await upgradeGelsangBindingsToV3(tx);
+    await upgradeGelsangBindingsToLatest(tx);
     expect(tx.projectLoopBinding.updateMany).toHaveBeenCalledWith({
       where: {
         loopDefinitionId: "loop_definition_gelsang_project_v1",
         activeVersionId: { in: [
+          "loop_version_gelsang_project_v3",
           "loop_version_gelsang_project_v1",
           "loop_version_4b3f3bd997f2b0eadff784f1d315fac0e463f526a937017620356d0d3c6e1659",
         ] },
       },
-      data: { activeVersionId: "loop_version_gelsang_project_v3", version: { increment: 1 } },
+      data: { activeVersionId: "loop_version_gelsang_project_v4", version: { increment: 1 } },
     });
   });
 
@@ -194,7 +269,7 @@ describe("branch-development seed data", () => {
       expect.objectContaining({
         name: "Gelsang Project Loop",
         definitionId: "loop_definition_gelsang_project_v1",
-        versionId: "loop_version_gelsang_project_v3",
+        versionId: "loop_version_gelsang_project_v4",
         scope: "task",
       }),
     ]));
@@ -220,17 +295,17 @@ describe("branch-development seed data", () => {
   });
 
   it("publishes only the current branch-development template version", () => {
-    expect(projectDevelopmentTemplateSchema.parse(BRANCH_DEVELOPMENT_TEMPLATE_V4)).toMatchObject({
+    expect(projectDevelopmentTemplateSchema.parse(BRANCH_DEVELOPMENT_TEMPLATE_V5)).toMatchObject({
       key: "branch-development",
       name: "分支开发",
-      version: 4,
+      version: 5,
       status: "published",
-      developmentLoopVersionId: "loop_version_branch_task_v4",
+      developmentLoopVersionId: "loop_version_branch_task_v5",
       releaseLoopVersionId: "loop_version_branch_release_v2",
       spaceId: PLATFORM_LOOP_SPACE_ID,
       origin: "platform",
       kind: "branch-development",
-      description: "任务分支开发和里程碑发布（Develop 固定引用可恢复任务级 Loop）",
+      description: "任务分支开发和里程碑发布（Agent 启动前强制同步平台规则）",
       createdByUserId: "user_owner",
       sourceTemplateId: null,
       revision: 1,
@@ -258,6 +333,11 @@ describe("branch-development seed data", () => {
       executionTarget: "platform",
       targetLoopVersionId: "loop_version_gelsang_project_v3",
     });
+    expect(TASK_DEVELOPMENT_GRAPH_V5.nodes.find((node) => node.key === "develop")).toMatchObject({
+      type: "subloop_call",
+      executionTarget: "platform",
+      targetLoopVersionId: "loop_version_gelsang_project_v4",
+    });
     expect(BRANCH_DEVELOPMENT_TEMPLATE_V3).toMatchObject({
       key: "branch-development",
       version: 3,
@@ -275,7 +355,7 @@ describe("branch-development seed data", () => {
         latest: false,
         previousLatestVersionIds: ["loop_version_branch_task_v2"],
       }),
-      expect.objectContaining({ versionId: "loop_version_branch_task_v4", versionNumber: 4, latest: true }),
+      expect.objectContaining({ versionId: "loop_version_branch_task_v5", versionNumber: 5, latest: true }),
     ]));
     expect(PLATFORM_LOOP_DEFINITIONS.map((loop) => loop.definitionId)).not.toContain("loop_definition_branch_release_v1");
   });

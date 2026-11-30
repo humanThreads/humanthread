@@ -15,6 +15,15 @@ describe("ProjectWorkerDeploymentPanel", () => {
     expect(screen.queryByText("仓库 URL")).toBeNull();
   });
 
+  it("keeps the deployment configuration and command generation expanded", () => {
+    render(<ProjectWorkerDeploymentPanel projectId="project_1" projectShortCode="DEMO" projectVersion={3} environmentConfigurationVersion={2} workerResource={{ poolId: "a".repeat(32) }} api={{ loadPools: vi.fn().mockResolvedValue([]), savePool: vi.fn(), generateCommands: vi.fn() }} />);
+
+    expect(document.querySelector("details.dashboard-settings-advanced")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Worker 部署命令" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "生成部署命令" })).toBeTruthy();
+    expect(screen.getByLabelText("当前密码")).toBeTruthy();
+  });
+
   it("shows generated lifecycle commands as not deployed until validation succeeds", async () => {
     const user = userEvent.setup();
     const generateCommands = vi.fn().mockResolvedValue({

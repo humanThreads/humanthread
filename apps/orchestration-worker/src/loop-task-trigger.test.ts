@@ -106,6 +106,16 @@ function dependencies() {
 }
 
 describe("handleTaskEventForLoopBindings", () => {
+  it("智能团队父任务和桥接子任务不启动普通工序或里程碑发布", async () => {
+    for (const scopePolicy of [{ smartTeamRunId: "a".repeat(32) }, { smartTeamWorkerAttemptKey: "b".repeat(64) }]) {
+      const deps = { ...dependencies(), emitMilestoneReleaseReady: vi.fn() };
+      deps.loadTask.mockResolvedValue({ ...await deps.loadTask(), milestoneId: "month", scopePolicy });
+      await expect(handleTaskEventForLoopBindings(event, deps)).resolves.toEqual({ matched: 0, triggered: 0 });
+      expect(deps.listEnabledBindings).not.toHaveBeenCalled();
+      expect(deps.emitMilestoneReleaseReady).not.toHaveBeenCalled();
+      expect(deps.createGraphLoopRun).not.toHaveBeenCalled();
+    }
+  });
   it("creates one version-pinned Run per matching binding", async () => {
     const deps = dependencies();
 

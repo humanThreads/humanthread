@@ -96,6 +96,21 @@ export const TASK_DEVELOPMENT_GRAPH_V4 = {
     : node),
 };
 
+export const TASK_DEVELOPMENT_GRAPH_V5 = {
+  ...TASK_DEVELOPMENT_GRAPH_V4,
+  nodes: TASK_DEVELOPMENT_GRAPH_V4.nodes.map((node) => {
+    if (node.key === "prepare_task_branch") {
+      return { key: "prepare_task_branch", type: "platform_action", label: "同步 Worker Git 规则", executionTarget: "worker", action: "worker.git.sync" };
+    }
+    if (node.key === "develop") return { ...node, targetLoopVersionId: "loop_version_gelsang_project_v4" };
+    return node;
+  }),
+  routingMetadata: {
+    prepare_task_branch: { responsibility: "Platform-controlled preflight: refresh the configured rule source before any Task Agent turn." },
+    ...TASK_DEVELOPMENT_GRAPH_V4.routingMetadata,
+  },
+};
+
 export const MILESTONE_RELEASE_GRAPH = {
   schemaVersion: 1,
   inputSchema: { type: "object" },
@@ -245,6 +260,24 @@ export const GELSANG_PROJECT_LOOP_GRAPH_V2 = {
   },
 };
 
+export const GELSANG_PROJECT_LOOP_GRAPH_V3 = {
+  ...GELSANG_PROJECT_LOOP_GRAPH_V2,
+  routingMetadata: {
+    sync_worker_git: { responsibility: "Platform-controlled preflight: refresh the configured rule source before any Agent turn. The Worker applies current rule files to the existing checkout before starting a model." },
+    ...GELSANG_PROJECT_LOOP_GRAPH_V2.routingMetadata,
+  },
+  nodes: [
+    { key: "start", type: "start", label: "开始" },
+    { key: "sync_worker_git", type: "platform_action", label: "同步 Worker Git 规则", executionTarget: "worker", action: "worker.git.sync" },
+    ...GELSANG_PROJECT_LOOP_GRAPH_V2.nodes.filter((node) => node.key !== "start"),
+  ],
+  edges: [
+    { id: "gelsang_start_sync_worker_git", source: "start", target: "sync_worker_git", kind: "normal", outcome: "success" },
+    { id: "gelsang_sync_worker_git_create_worktree", source: "sync_worker_git", target: "create_worktree", kind: "normal", outcome: "success" },
+    ...GELSANG_PROJECT_LOOP_GRAPH_V2.edges.filter((edge) => edge.source !== "start"),
+  ],
+};
+
 export const PLATFORM_LOOP_DEFINITIONS = [
   {
     definitionId: "loop_definition_gelsang_project_v1",
@@ -267,17 +300,17 @@ export const PLATFORM_LOOP_DEFINITIONS = [
   },
   {
     definitionId: "loop_definition_gelsang_project_v1",
-    versionId: "loop_version_gelsang_project_v3",
-    versionNumber: 3,
+    versionId: "loop_version_gelsang_project_v4",
+    versionNumber: 4,
     latest: true,
-    previousLatestVersionIds: ["loop_version_gelsang_project_v1", "loop_version_4b3f3bd997f2b0eadff784f1d315fac0e463f526a937017620356d0d3c6e1659"],
+    previousLatestVersionIds: ["loop_version_gelsang_project_v3", "loop_version_gelsang_project_v1", "loop_version_4b3f3bd997f2b0eadff784f1d315fac0e463f526a937017620356d0d3c6e1659"],
     spaceId: PLATFORM_LOOP_SPACE_ID,
     scope: "task",
     origin: PLATFORM_LOOP_ORIGIN,
     ownerUserId: "user_owner",
     name: "Gelsang Project Loop",
     description: "任务需求确认、开发、测试、证据上传、任务分支推送和清理。",
-    graph: GELSANG_PROJECT_LOOP_GRAPH_V2,
+    graph: GELSANG_PROJECT_LOOP_GRAPH_V3,
     maxTransitions: 42,
   },
   {
@@ -311,17 +344,17 @@ export const PLATFORM_LOOP_DEFINITIONS = [
   },
   {
     definitionId: "loop_definition_branch_task_v2",
-    versionId: "loop_version_branch_task_v4",
-    versionNumber: 4,
+    versionId: "loop_version_branch_task_v5",
+    versionNumber: 5,
     latest: true,
-    previousLatestVersionIds: ["loop_version_branch_task_v3", "loop_version_1371f7b55b9964ecee539c40b247fe6b43b6242be44a7a50e06c05097aada64b"],
+    previousLatestVersionIds: ["loop_version_branch_task_v4", "loop_version_branch_task_v3", "loop_version_1371f7b55b9964ecee539c40b247fe6b43b6242be44a7a50e06c05097aada64b"],
     spaceId: PLATFORM_LOOP_SPACE_ID,
     scope: PLATFORM_LOOP_SCOPE,
     origin: PLATFORM_LOOP_ORIGIN,
     ownerUserId: "user_owner",
     name: "Branch Development: Task Development",
     description: "Prepare the Task branch and invoke the recoverable pinned task-scoped Loop at Develop.",
-    graph: TASK_DEVELOPMENT_GRAPH_V4,
+    graph: TASK_DEVELOPMENT_GRAPH_V5,
     maxTransitions: 10,
   },
   {
@@ -422,8 +455,16 @@ export const BRANCH_DEVELOPMENT_TEMPLATE_V4 = {
   developmentLoopVersionId: "loop_version_branch_task_v4",
 };
 
+export const BRANCH_DEVELOPMENT_TEMPLATE_V5 = {
+  ...BRANCH_DEVELOPMENT_TEMPLATE_V4,
+  id: "project_template_branch_development_v5",
+  version: 5,
+  description: "任务分支开发和里程碑发布（Agent 启动前强制同步平台规则）",
+  developmentLoopVersionId: "loop_version_branch_task_v5",
+};
+
 export const BRANCH_DEVELOPMENT_TEMPLATES = [
-  BRANCH_DEVELOPMENT_TEMPLATE_V4,
+  BRANCH_DEVELOPMENT_TEMPLATE_V5,
 ];
 
 export function planBranchDevelopmentV3Upgrade(project) {
@@ -497,17 +538,52 @@ export async function applyBranchDevelopmentV4Upgrade(tx, upgrade) {
   if (project.count !== 1) throw new Error(`Branch-development Project changed during v4 upgrade: ${upgrade.projectId}`);
 }
 
-export async function upgradeGelsangBindingsToV3(tx) {
-  return tx.projectLoopBinding.updateMany({
+export function planBranchDevelopmentV5Upgrade(project) {
+  if (project.developmentTemplateKey !== "branch-development" || project.developmentTemplateVersion !== 4) return null;
+  const binding = project.loopBindings?.find((candidate) => (
+    candidate.bindingRole === "task_development"
+    && candidate.loopDefinitionId === "loop_definition_branch_task_v2"
+    && candidate.activeVersionId === "loop_version_branch_task_v4"
+  ));
+  return binding ? { projectId: project.id, bindingId: binding.id } : null;
+}
+
+export async function applyBranchDevelopmentV5Upgrade(tx, upgrade) {
+  const binding = await tx.projectLoopBinding.updateMany({
+    where: {
+      id: upgrade.bindingId,
+      projectId: upgrade.projectId,
+      bindingRole: "task_development",
+      loopDefinitionId: "loop_definition_branch_task_v2",
+      activeVersionId: "loop_version_branch_task_v4",
+    },
+    data: { activeVersionId: "loop_version_branch_task_v5", version: { increment: 1 } },
+  });
+  if (binding.count !== 1) throw new Error(`Branch-development binding changed during v5 upgrade: ${upgrade.bindingId}`);
+  const project = await tx.project.updateMany({
+    where: {
+      id: upgrade.projectId,
+      developmentTemplateKey: "branch-development",
+      developmentTemplateVersion: 4,
+    },
+    data: { developmentTemplateVersion: 5, version: { increment: 1 } },
+  });
+  if (project.count !== 1) throw new Error(`Branch-development Project changed during v5 upgrade: ${upgrade.projectId}`);
+}
+
+export async function upgradeGelsangBindingsToLatest(tx) {
+  const upgraded = await tx.projectLoopBinding.updateMany({
     where: {
       loopDefinitionId: "loop_definition_gelsang_project_v1",
       activeVersionId: {
         in: [
+          "loop_version_gelsang_project_v3",
           "loop_version_gelsang_project_v1",
           "loop_version_4b3f3bd997f2b0eadff784f1d315fac0e463f526a937017620356d0d3c6e1659",
         ],
       },
     },
-    data: { activeVersionId: "loop_version_gelsang_project_v3", version: { increment: 1 } },
+    data: { activeVersionId: "loop_version_gelsang_project_v4", version: { increment: 1 } },
   });
+  return upgraded;
 }

@@ -80,7 +80,7 @@ function DocumentAccessDeniedPage() {
     <WorkbenchShell activeKey="documents" title="文档不可用" subtitle="当前账号无法访问该文档。" contentMode="page" loginEmail={null}>
       <div className="mx-auto flex max-w-xl flex-col items-center gap-3 px-6 py-16 text-center">
         <h1 className="text-xl font-semibold">无权限查看文档</h1>
-        <p className="text-sm text-[#57606a]">{DOCUMENT_ACCESS_DENIED_MESSAGE}</p>
+        <p className="text-sm text-[#5d6b83]">{DOCUMENT_ACCESS_DENIED_MESSAGE}</p>
       </div>
     </WorkbenchShell>
   );

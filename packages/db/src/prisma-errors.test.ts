@@ -52,7 +52,7 @@ describe("database connection error classification", () => {
               "(pool connections: active=0 idle=0 limit=10)",
             cause: {
               code: "ECONNREFUSED",
-              address: "10.0.0.3",
+              address: "192.0.2.10",
               port: 3306,
             },
           },

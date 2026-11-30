@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ArrowUpRight, FolderKanban, Plus, Search } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ProjectHealth, ProjectListItem } from "../../../lib/workbench/workbench-projects";
 import { EmptyState, StatusPill, WorkbenchButton } from "../workbench-ui";
 import { ProjectCreateDialog, type ProjectCreateManagerOption, type ProjectCreateSpaceOption } from "./project-create-dialog";
@@ -27,33 +27,127 @@ function dateLabel(value: Date) {
   return new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit" }).format(value);
 }
 
-export function ProjectCenter({ projects, spaceLabel, search = "", status = "", health = "", spaces = [], managers = [], initialSpaceId, initialCreateOpen = false, onProjectCreated }: { projects: readonly ProjectListItem[]; spaceLabel: string; search?: string; status?: string; health?: string; spaces?: readonly ProjectCreateSpaceOption[]; managers?: readonly ProjectCreateManagerOption[]; initialSpaceId?: string; initialCreateOpen?: boolean; onProjectCreated?(result: { projectId: string; version: number }): void }) {
+function projectQuery(input: { search?: string; status?: string; health?: string; filtersOpen?: boolean; spaceKey?: string; page?: number }): string {
+  const params = new URLSearchParams();
+  if (input.search) params.set("search", input.search);
+  if (input.status) params.set("status", input.status);
+  if (input.health) params.set("health", input.health);
+  if (input.filtersOpen) params.set("filters", "1");
+  if (input.spaceKey) params.set("space", input.spaceKey);
+  if (input.page) params.set("page", String(input.page));
+  const query = params.toString();
+  return `/projects${query ? `?${query}` : ""}`;
+}
+
+const PROJECT_STATUS_FILTERS = [
+  { value: "", label: "全部状态" },
+  { value: "draft", label: "草稿" },
+  { value: "active", label: "进行中" },
+  { value: "completed", label: "已完成" },
+  { value: "cancelled", label: "已取消" },
+] as const;
+
+export function ProjectCenter({ projects, spaceLabel, search = "", status = "", health = "", filtersOpen = false, spaces = [], managers = [], initialSpaceId, initialCreateOpen = false, onProjectCreated, pagination, spaceKey }: { pagination?: { page: number; pageSize: number; total: number }; spaceKey?: string; projects: readonly ProjectListItem[]; spaceLabel: string; search?: string; status?: string; health?: string; filtersOpen?: boolean; spaces?: readonly ProjectCreateSpaceOption[]; managers?: readonly ProjectCreateManagerOption[]; initialSpaceId?: string; initialCreateOpen?: boolean; onProjectCreated?(result: { projectId: string; version: number }): void }) {
   const [createOpen, setCreateOpen] = useState(initialCreateOpen);
+  useEffect(() => {
+    // `initialCreateOpen` is already the initial state; this only covers the
+    // ?create=1 deep link. Opening inside a frame callback keeps the modal from
+    // appearing mid-hydration.
+    if (initialCreateOpen) return;
+    if (new URLSearchParams(window.location.search).get("create") !== "1") return;
+    const frame = window.requestAnimationFrame(() => setCreateOpen(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialCreateOpen]);
   function created(result: { projectId: string; version: number }) {
     if (onProjectCreated) onProjectCreated(result);
     else window.location.assign(`/projects/${encodeURIComponent(result.projectId)}`);
   }
+  const scope = health === "at_risk" || health === "blocked" ? "risk" : "all";
+  const scopedProjects = projects;
+  const query = (input: Parameters<typeof projectQuery>[0]) => projectQuery({ ...input, ...(spaceKey ? { spaceKey } : {}) });
+
   return (
-    <><section className="min-w-0 overflow-hidden rounded-lg border border-[#d0d7de] bg-white">
-      <div className="flex flex-wrap items-center gap-3 border-b border-[#d8dee4] px-4 py-3">
-        <div className="mr-auto flex items-center gap-2">
-          <FolderKanban className="size-4 text-[#0969da]" />
-          <div><h1 className="text-sm font-semibold text-[#24292f]">项目中心</h1><p className="text-xs text-[#57606a]">{spaceLabel} · 交付目标与路线图</p></div>
+    <><section className="dashboard-view-panel dashboard-project-center" data-project-center="" aria-label="项目中心">
+      <header className="dashboard-task-toolbar" id="project-filters">
+        <form method="get" className="dashboard-task-toolbar__form">
+          {spaceKey ? <input type="hidden" name="space" value={spaceKey} /> : null}
+          {status ? <input type="hidden" name="status" value={status} /> : null}
+          {health ? <input type="hidden" name="health" value={health} /> : null}
+          {filtersOpen ? <input type="hidden" name="filters" value="1" /> : null}
+          <label className="dashboard-field dashboard-field--search">
+            <Search aria-hidden="true" />
+            <input name="search" maxLength={500} defaultValue={search} placeholder="搜索项目、目标、负责人" aria-label="搜索项目" />
+          </label>
+        </form>
+        {filtersOpen ? null : <div className="dashboard-task-toolbar__actions">
+          <div className="dashboard-filter-row" aria-label="项目范围">
+            <Link href={query({ search, status, filtersOpen })} className={!health ? "is-active" : undefined} aria-current={!health ? "true" : undefined}>全部 {pagination ? null : <em>{projects.length}</em>}</Link>
+            <Link href={query({ search, status, health: "healthy", filtersOpen })} className={health === "healthy" ? "is-active" : undefined} aria-current={health === "healthy" ? "true" : undefined}>健康 {pagination ? null : <em>{projects.filter((project) => project.health === "healthy" || project.health === "complete").length}</em>}</Link>
+            <Link href={query({ search, status, health: "at_risk", filtersOpen })} className={scope === "risk" ? "is-active" : undefined} aria-current={scope === "risk" ? "true" : undefined}>风险 {pagination ? null : <em>{projects.filter((project) => project.health === "at_risk" || project.health === "blocked").length}</em>}</Link>
+          </div>
+        </div>}
+      </header>
+      {filtersOpen ? <section className="dashboard-project-filters" aria-label="项目筛选">
+        <div className="dashboard-project-filters__group">
+          <small>项目状态</small>
+          <div className="dashboard-filter-row">
+            {PROJECT_STATUS_FILTERS.map((option) => <Link
+              key={option.value || "all"}
+              href={query({ search, health, status: option.value, filtersOpen: true })}
+              className={(status || "") === option.value ? "is-active" : undefined}
+              aria-current={(status || "") === option.value ? "true" : undefined}
+            >{option.label}</Link>)}
+          </div>
         </div>
-        <WorkbenchButton type="button" onClick={() => setCreateOpen(true)} size="small" variant="primary"><Plus size={14} />新建项目</WorkbenchButton>
-      </div>
-      <form className="flex flex-wrap items-center gap-2 border-b border-[#d8dee4] bg-[#f6f8fa] px-4 py-3" method="get">
-        <label className="flex min-w-[220px] flex-1 items-center gap-2 rounded-md border border-[#d0d7de] bg-white px-2.5"><Search size={14} className="text-[#57606a]" /><input name="search" defaultValue={search} placeholder="搜索项目名称或目标" className="h-8 min-w-0 flex-1 text-sm outline-none" /></label>
-        <select name="status" defaultValue={status} className="h-8 rounded-md border border-[#d0d7de] bg-white px-2 text-xs"><option value="">全部生命周期</option><option value="draft">草稿</option><option value="active">进行中</option><option value="paused">已暂停</option><option value="completed">已完成</option></select>
-        <select name="health" defaultValue={health} className="h-8 rounded-md border border-[#d0d7de] bg-white px-2 text-xs"><option value="">全部健康度</option>{Object.entries(healthLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
-        <button type="submit" className="h-8 rounded-md border border-[#d0d7de] bg-white px-3 text-xs font-semibold text-[#24292f] hover:bg-[#ffffff]">筛选</button>
-      </form>
-      {projects.length === 0 ? <EmptyState title="当前空间还没有匹配项目" description="创建一个项目，先写清目标，再逐步拆分阶段、里程碑和任务。" action={<WorkbenchButton type="button" onClick={() => setCreateOpen(true)} variant="primary" size="small"><Plus size={14} />创建项目</WorkbenchButton>} /> : <div className="divide-y divide-[#d8dee4]">{projects.map((project) => <article key={project.id} className="grid gap-4 px-4 py-4 transition hover:bg-[#f6f8fa] lg:grid-cols-[minmax(260px,1.4fr)_minmax(220px,1fr)_minmax(220px,0.9fr)_auto] lg:items-center">
-        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Link href={`/projects/${project.id}`} className="truncate text-base font-semibold text-[#0969da] hover:underline">{project.name}</Link><StatusPill tone={healthTone(project.health)}>{healthLabels[project.health]}</StatusPill></div><p className="mt-1 line-clamp-2 text-sm leading-5 text-[#57606a]">{project.objectiveExcerpt ?? "尚未填写项目目标"}</p><div className="mt-2 text-xs text-[#8c959f]">{project.spaceLabel} · 更新于 {dateLabel(project.updatedAt)}</div></div>
-        <div><div className="flex items-center justify-between text-xs text-[#57606a]"><span>路线图进度</span><span className="font-semibold text-[#24292f]">{project.stageProgress.percent}%</span></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-[#eaeef2]"><div className="h-full rounded-full bg-[#0969da]" style={{ width: `${project.stageProgress.percent}%` }} /></div><div className="mt-1 text-xs text-[#8c959f]">{project.stageProgress.completed}/{project.stageProgress.total} 个里程碑</div></div>
-        <div className="grid grid-cols-3 gap-2 text-center text-xs"><div className="rounded-md border border-[#d0d7de] bg-white px-2 py-2"><div className="font-semibold text-[#24292f]">{project.openTaskCount}</div><div className="mt-1 text-[#57606a]">未完成</div></div><div className="rounded-md border border-[#d0d7de] bg-white px-2 py-2"><div className="font-semibold text-[#9a6700]">{project.overdueTaskCount}</div><div className="mt-1 text-[#57606a]">逾期</div></div><div className="rounded-md border border-[#d0d7de] bg-white px-2 py-2"><div className="font-semibold text-[#cf222e]">{project.blockedTaskCount}</div><div className="mt-1 text-[#57606a]">阻塞</div></div></div>
-        <div className="flex flex-wrap items-center justify-end gap-2"><Link href={`/projects/${project.id}`} className="inline-flex h-8 items-center gap-1 rounded-md border border-[#d0d7de] px-2.5 text-xs font-semibold text-[#24292f] hover:bg-white">打开 <ArrowUpRight size={14} /></Link><Link href={`/projects/${encodeURIComponent(project.id)}/loops`} className="text-xs font-semibold text-[#0969da] hover:underline">Loop</Link><Link href={`/projects/${encodeURIComponent(project.id)}/knowledge`} className="text-xs font-semibold text-[#0969da] hover:underline">知识</Link><Link href={`/tasks?project=${encodeURIComponent(project.id)}`} className="text-xs font-semibold text-[#0969da] hover:underline">任务</Link></div>
-      </article>)}</div>}
+        <div className="dashboard-project-filters__group">
+          <small>健康状态</small>
+          <div className="dashboard-filter-row">
+            <Link href={query({ search, status, filtersOpen: true })} className={!health ? "is-active" : undefined} aria-current={!health ? "true" : undefined}>全部</Link>
+            <Link href={query({ search, status, health: "healthy", filtersOpen: true })} className={health === "healthy" ? "is-active" : undefined} aria-current={health === "healthy" ? "true" : undefined}>健康</Link>
+            <Link href={query({ search, status, health: "at_risk", filtersOpen: true })} className={health === "at_risk" ? "is-active" : undefined} aria-current={health === "at_risk" ? "true" : undefined}>风险</Link>
+          </div>
+        </div>
+        <Link className="dashboard-project-filters__clear" href={query({ filtersOpen: true })}>清除筛选</Link>
+      </section> : null}
+      {scopedProjects.length === 0 ? <EmptyState title="当前空间还没有匹配项目" description="创建一个项目，先写清目标，再逐步拆分阶段、里程碑和任务。" action={<WorkbenchButton type="button" onClick={() => setCreateOpen(true)} variant="primary" size="small"><Plus size={14} />创建项目</WorkbenchButton>} /> : (
+        <div className="dashboard-project-cards" data-project-cards="">
+          {scopedProjects.map((project) => (
+            <Link key={project.id} className="dashboard-project-entry" data-project-card={project.id} href={`/projects/${encodeURIComponent(project.id)}`}>
+              <span className="dashboard-project-entry__icon"><FolderKanban aria-hidden="true" /></span>
+              <span className="dashboard-project-entry__main">
+                <span className="dashboard-project-entry__title">
+                  <strong>{project.name}</strong>
+                  <span className={project.health === "healthy" || project.health === "complete" ? "dashboard-status dashboard-status--positive" : project.health === "blocked" ? "dashboard-status dashboard-status--red" : "dashboard-status dashboard-status--amber"}>
+                    {healthLabels[project.health]}
+                  </span>
+                </span>
+                <small>{project.objectiveExcerpt ?? "尚未填写项目目标"}</small>
+                <span className="dashboard-project-entry__facts">
+                  <span>{project.nextMilestone?.name ?? "暂无里程碑"}</span>
+                  <span>{project.stageProgress.completed} / {project.stageProgress.total}</span>
+                  <span>任务 {project.openTaskCount}</span>
+                  <span>阻塞 {project.blockedTaskCount}</span>
+                  <span>逾期 {project.overdueTaskCount}</span>
+                  <span>{project.spaceLabel}</span>
+                  <span>更新 {dateLabel(project.updatedAt)}</span>
+                </span>
+              </span>
+              <span className="dashboard-project-entry__progress">
+                <span className="dashboard-progress"><i style={{ width: `${project.stageProgress.percent}%` }} /></span>
+                <em>{project.stageProgress.percent}%</em>
+              </span>
+              <span className="dashboard-project-entry__open" aria-hidden="true"><ArrowUpRight /></span>
+            </Link>
+          ))}
+        </div>
+      )}
+      {pagination ? <nav aria-label="项目分页" className="dashboard-task-toolbar">
+        <span>共{pagination.total}个项目 · 第{pagination.page}页 / 共{Math.max(1, Math.ceil(pagination.total / pagination.pageSize))}页</span>
+        <div className="dashboard-task-toolbar__actions">
+          {pagination.page > 1 ? <Link href={query({ search, status, health, filtersOpen, page: pagination.page - 1 })}>上一页</Link> : null}
+          {pagination.page * pagination.pageSize < pagination.total ? <Link href={query({ search, status, health, filtersOpen, page: pagination.page + 1 })}>下一页</Link> : null}
+        </div>
+      </nav> : null}
     </section><ProjectCreateDialog open={createOpen} spaces={spaces} managers={managers} {...(initialSpaceId ? { initialSpaceId } : {})} onOpenChange={setCreateOpen} onCreated={created} /></>
   );
 }

@@ -13,12 +13,11 @@ import { animate } from "animejs";
 import {
   ArrowDown,
   ArrowUp,
-  ChevronDown,
   ChevronRight,
   FilePlus2,
   FileText,
   Folder,
-  FolderOpen,
+  FolderKanban,
   FolderPlus,
   Move,
   PanelLeftClose,
@@ -94,46 +93,10 @@ function HeaderButton({ label, children, onClick }: { label: string; children: R
       title={label}
       aria-label={label}
       onClick={onClick}
-      className="grid h-8 w-8 shrink-0 place-items-center rounded text-[#57606a] hover:bg-[#eaeef2] hover:text-[#24292f]"
+      className="dashboard-icon-button shrink-0"
     >
       {children}
     </button>
-  );
-}
-
-function DraggableRow({ id, groupKey, type, enabled, children }: {
-  id: string;
-  groupKey: string;
-  type: "directory" | "document";
-  enabled: boolean;
-  children: ReactNode;
-}) {
-  if (!enabled) return children;
-  return <EnabledDraggableRow id={id} groupKey={groupKey} type={type}>{children}</EnabledDraggableRow>;
-}
-
-function EnabledDraggableRow({ id, groupKey, type, children }: {
-  id: string;
-  groupKey: string;
-  type: "directory" | "document";
-  children: ReactNode;
-}) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: `${type}:${id}`,
-    data: { id, groupKey, type },
-  });
-  return (
-    <div
-      ref={setNodeRef}
-      {...attributes}
-      {...listeners}
-      style={{
-        transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
-        opacity: isDragging ? 0.55 : 1,
-      }}
-    >
-      {children}
-    </div>
   );
 }
 
@@ -178,7 +141,6 @@ function DirectoryNode({
   documents,
   directories,
   activeDocumentId,
-  depth,
   siblingIndex,
   siblingCount,
   onCommand,
@@ -192,7 +154,6 @@ function DirectoryNode({
   documents: WorkbenchDocumentTreeItem[];
   directories: WorkbenchDocumentDirectoryItem[];
   activeDocumentId?: string;
-  depth: number;
   siblingIndex: number;
   siblingCount: number;
   onCommand(command: DocumentTreeCommand): void;
@@ -203,13 +164,23 @@ function DirectoryNode({
 }) {
   const open = expandedDirectoryIds.has(directory.id);
   const contentRef = useRef<HTMLDivElement>(null);
-  const { setNodeRef, isOver } = useDroppable({
+  const { attributes, listeners, setNodeRef: setDragNodeRef, transform, isDragging } = useDraggable({
+    id: `directory:${directory.id}`,
+    data: { id: directory.id, groupKey: group.key, type: "directory" },
+    disabled: !group.canWrite,
+  });
+  const { setNodeRef: setDropNodeRef, isOver } = useDroppable({
     id: `drop:${directory.id}`,
     data: { directoryId: directory.id, groupKey: group.key },
     disabled: !group.canWrite,
   });
   const children = directories.filter((item) => item.parentId === directory.id);
   const childDocuments = documents.filter((item) => item.directoryId === directory.id);
+
+  function setNodeRef(node: HTMLDivElement | null) {
+    setDragNodeRef(node);
+    setDropNodeRef(node);
+  }
 
   function toggle() {
     onToggleDirectory(directory.id);
@@ -219,25 +190,36 @@ function DirectoryNode({
   }
 
   return (
-    <div ref={setNodeRef} role="treeitem" aria-expanded={open} aria-selected={false} className={isOver ? "bg-[#ddf4ff]" : undefined}>
-      <DraggableRow id={directory.id} groupKey={group.key} type="directory" enabled={group.canWrite}>
-        <div className="group flex h-8 items-center gap-1 px-2 text-sm" style={{ paddingLeft: 8 + depth * 14 }}>
-          <button type="button" onClick={toggle} className="grid h-6 w-6 shrink-0 place-items-center text-[#57606a]" aria-label={open ? "收起目录" : "展开目录"}>
-            {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </button>
-          {open ? <FolderOpen size={15} className="shrink-0 text-[#bf8700]" /> : <Folder size={15} className="shrink-0 text-[#bf8700]" />}
-          <span className="min-w-0 flex-1 truncate font-medium">{directory.name}</span>
-          {(group.canManage ?? group.canWrite) ? (
-            <DocumentTreeItemMenu
-              item={{ id: directory.id, label: directory.name }}
-              commands={directoryCommands({ directory, groupKey: group.key, siblingIndex, siblingCount })}
-              onCommand={onCommand}
-            />
-          ) : null}
+    <div
+      ref={setNodeRef}
+      {...attributes}
+      {...listeners}
+      role="treeitem"
+      aria-expanded={open}
+      aria-selected={false}
+      className={["dashboard-doc-folder", isOver ? "is-drop-target" : "", isDragging ? "is-dragging" : ""].filter(Boolean).join(" ")}
+      style={{
+        transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
+        opacity: isDragging ? 0.55 : 1,
+      }}
+    >
+      <button type="button" onClick={toggle} className="dashboard-doc-folder__head" aria-expanded={open} aria-label={open ? "收起目录" : "展开目录"}>
+        <Folder aria-hidden="true" />
+        <span>{directory.name}</span>
+        <em>{children.length + childDocuments.length}</em>
+        <ChevronRight aria-hidden="true" className={open ? "dashboard-doc-folder__caret is-open" : "dashboard-doc-folder__caret"} />
+      </button>
+      {(group.canManage ?? group.canWrite) ? (
+        <div className="dashboard-doc-folder__actions">
+          <DocumentTreeItemMenu
+            item={{ id: directory.id, label: directory.name }}
+            commands={directoryCommands({ directory, groupKey: group.key, siblingIndex, siblingCount })}
+            onCommand={onCommand}
+          />
         </div>
-      </DraggableRow>
+      ) : null}
       {open ? (
-        <div ref={contentRef}>
+        <div ref={contentRef} className="dashboard-doc-folder__docs">
           {children.map((child, index) => (
             <DirectoryNode
               key={child.id}
@@ -246,7 +228,6 @@ function DirectoryNode({
               directories={directories}
               documents={documents}
               {...(activeDocumentId ? { activeDocumentId } : {})}
-              depth={depth + 1}
               siblingIndex={index}
               siblingCount={children.length}
               onCommand={onCommand}
@@ -262,7 +243,6 @@ function DirectoryNode({
               document={document}
               group={group}
               active={document.id === activeDocumentId}
-              depth={depth + 1}
               siblingIndex={index}
               siblingCount={childDocuments.length}
               onCommand={onCommand}
@@ -276,47 +256,59 @@ function DirectoryNode({
   );
 }
 
-function DocumentNode({ document, group, active, depth, siblingIndex, siblingCount, onCommand, onDocumentNavigate, onDocumentSelect }: {
+function DocumentNode({ document, group, active, siblingIndex, siblingCount, onCommand, onDocumentNavigate, onDocumentSelect }: {
   document: WorkbenchDocumentTreeItem;
   group: WorkbenchDocumentTreeGroup;
   active: boolean;
-  depth: number;
   siblingIndex: number;
   siblingCount: number;
   onCommand(command: DocumentTreeCommand): void;
   onDocumentNavigate: DocumentNavigationHandler;
   onDocumentSelect?: (documentId: string) => void;
 }) {
+  const { listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: `document:${document.id}`,
+    data: { id: document.id, groupKey: group.key, type: "document" },
+    disabled: !group.canWrite,
+  });
+
   return (
-    <DraggableRow id={document.id} groupKey={group.key} type="document" enabled={group.canWrite}>
-      <div
-        className={active
-          ? "group flex h-8 items-center gap-2 bg-[#ddf4ff] px-2 text-sm text-[#0969da]"
-          : "group flex h-8 items-center gap-2 px-2 text-sm text-[#24292f] hover:bg-[#f3f4f6]"}
-        style={{ paddingLeft: 14 + depth * 14 }}
+    <div
+      ref={setNodeRef}
+      {...listeners}
+      className={["dashboard-doc-item", active ? "is-current" : "", isDragging ? "is-dragging" : ""].filter(Boolean).join(" ")}
+      style={{
+        transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
+        opacity: isDragging ? 0.55 : 1,
+      }}
+    >
+      <FileText aria-hidden="true" />
+      <Link
+        href={`/documents/${document.id}`}
+        className="dashboard-doc-item__body"
+        aria-label={document.title}
+        onClick={(event) => {
+          if (isPrimaryDocumentNavigation(event)) {
+            if (onDocumentSelect) {
+              event.preventDefault();
+              onDocumentSelect(document.id);
+            } else onDocumentNavigate(group, `/documents/${document.id}`);
+          }
+        }}
       >
-        <FileText size={14} className="shrink-0" />
-        <Link
-          href={`/documents/${document.id}`}
-          className="min-w-0 flex-1 truncate"
-          onClick={(event) => {
-            if (isPrimaryDocumentNavigation(event)) {
-              if (onDocumentSelect) {
-                event.preventDefault();
-                onDocumentSelect(document.id);
-              } else onDocumentNavigate(group, `/documents/${document.id}`);
-            }
-          }}
-        >{document.title}</Link>
-        {(group.canManage ?? group.canWrite) ? (
+        <strong>{document.title}</strong>
+        <small title={document.path}>{document.path}</small>
+      </Link>
+      {(group.canManage ?? group.canWrite) ? (
+        <div className="dashboard-doc-item__actions">
           <DocumentTreeItemMenu
             item={{ id: document.id, label: document.title }}
             commands={documentCommands({ document, groupKey: group.key, siblingIndex, siblingCount })}
             onCommand={onCommand}
           />
-        ) : null}
-      </div>
-    </DraggableRow>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -461,52 +453,60 @@ export function DocumentTree({ spaceId, workspaceScopeKey = `space:${spaceId}`, 
     await executeCommand(nextCommand, { directoryId: over.directoryId }, "tree");
   }
 
+  const writableGroup = groups.find((group) => group.canWrite) ?? null;
+  const documentCount = groups.reduce((total, group) => total + group.documents.length, 0);
+
   return (
     <DndContext sensors={sensors} onDragEnd={(event) => void onDragEnd(event)}>
-      <nav className="relative flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#f6f8fa]" aria-label="文档目录">
-        <div className="shrink-0 border-b border-[#d0d7de] px-3 py-2">
-          <div className="flex min-h-7 items-center justify-between gap-2 text-sm font-semibold">
-            <span>文档目录</span>
-            {onCollapse ? <HeaderButton label="收起文档目录" onClick={onCollapse}><PanelLeftClose size={14} /></HeaderButton> : null}
-          </div>
-          {projectSwitcher ? <div className="mt-1 min-w-0">{projectSwitcher}</div> : null}
+      <header className="dashboard-doc-sidebar__head">
+        {projectSwitcher}
+        <div className="dashboard-doc-sidebar__actions">
+          {writableGroup ? (
+            <>
+              <HeaderButton
+                label="新建文档"
+                onClick={() => selectCommand({ type: "create-document", groupKey: writableGroup.key, directoryId: null })}
+              ><FilePlus2 size={14} /></HeaderButton>
+              <HeaderButton
+                label="新建目录"
+                onClick={() => selectCommand({ type: "create-directory", groupKey: writableGroup.key, parentId: null })}
+              ><FolderPlus size={14} /></HeaderButton>
+            </>
+          ) : null}
+          {onCollapse ? <HeaderButton label="收起文档目录" onClick={onCollapse}><PanelLeftClose size={14} /></HeaderButton> : null}
         </div>
-        {treeError ? <div role="alert" className="border-b border-[#f1b4b4] bg-[#ffebe9] px-3 py-2 text-xs text-[#cf222e]">{treeError}</div> : null}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-2">
-          {groups.map((group, groupIndex) => {
-            const rootDirectories = group.directories.filter((item) => !item.parentId);
-            const rootDocuments = group.documents.filter((item) => !item.directoryId);
-            return (
-              <DocumentTreeGroupSection
-                key={group.key}
-                group={group}
-                groupIndex={groupIndex}
-                rootDirectories={rootDirectories}
-                rootDocuments={rootDocuments}
-                {...(activeDocumentId ? { activeDocumentId } : {})}
-                onCommand={selectCommand}
-                onDocumentNavigate={recordDocumentNavigation}
-                {...(onDocumentSelect ? { onDocumentSelect } : {})}
-                expandedDirectoryIds={expandedDirectoryIds}
-                onToggleDirectory={toggleDirectory}
-              />
-            );
-          })}
-          <section className="border-t border-[#d0d7de] pt-2">
-            <button type="button" aria-expanded={trashOpen} aria-label={trashOpen ? "收起回收站" : "展开回收站"} onClick={() => setTrashOpen((value) => !value)} className="flex h-8 w-full items-center gap-2 px-3 text-left text-xs font-semibold uppercase text-[#57606a] hover:bg-[#eef1f4]">
-              {trashOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              <Trash2 size={14} />
-              <span className="min-w-0 flex-1 truncate">回收站</span>
-              <span className="text-xs font-medium normal-case text-[#8c959f]">{trash.length}</span>
-            </button>
-            {trashOpen ? <div className="pb-1">
-              {trash.map((document) => {
-                const group = groups.find((item) => item.key === document.groupKey);
-                return (
-                  <div key={document.id} className="group flex h-8 items-center gap-2 px-4 text-sm text-[#57606a]">
-                    <FileText size={14} className="shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{document.title}</span>
-                    {group?.canWrite ? (
+      </header>
+      {treeError ? <div role="alert" className="dashboard-doc-tree__error">{treeError}</div> : null}
+      <div className="dashboard-doc-tree" role="tree" aria-label="文档目录">
+        {groups.map((group, groupIndex) => {
+          const rootDirectories = group.directories.filter((item) => !item.parentId);
+          const rootDocuments = group.documents.filter((item) => !item.directoryId);
+          return (
+            <DocumentTreeGroupSection
+              key={group.key}
+              group={group}
+              groupIndex={groupIndex}
+              rootDirectories={rootDirectories}
+              rootDocuments={rootDocuments}
+              {...(activeDocumentId ? { activeDocumentId } : {})}
+              onCommand={selectCommand}
+              onDocumentNavigate={recordDocumentNavigation}
+              {...(onDocumentSelect ? { onDocumentSelect } : {})}
+              expandedDirectoryIds={expandedDirectoryIds}
+              onToggleDirectory={toggleDirectory}
+            />
+          );
+        })}
+        {trashOpen ? (
+          <section className="dashboard-doc-trash-list" aria-label="回收站文档">
+            {trash.map((document) => {
+              const group = groups.find((item) => item.key === document.groupKey);
+              return (
+                <div key={document.id} className="dashboard-doc-item">
+                  <FileText aria-hidden="true" />
+                  <span className="dashboard-doc-item__body"><strong>{document.title}</strong><small>已删除</small></span>
+                  {group?.canWrite ? (
+                    <div className="dashboard-doc-item__actions">
                       <DocumentTreeItemMenu
                         item={{ id: document.id, label: document.title }}
                         commands={[{
@@ -516,16 +516,30 @@ export function DocumentTree({ spaceId, workspaceScopeKey = `space:${spaceId}`, 
                         }]}
                         onCommand={selectCommand}
                       />
-                    ) : null}
-                  </div>
-                );
-              })}
-              {trash.length === 0 ? <div className="px-4 py-2 text-xs text-[#8c959f]">回收站为空</div> : null}
-            </div> : null}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+            {trash.length === 0 ? <p className="dashboard-doc-tree__empty">回收站为空</p> : null}
           </section>
-        </div>
-        {toast ? <div role="status" className="absolute inset-x-3 bottom-3 z-20 rounded-md border border-[#7ee787] bg-[#dafbe1] px-3 py-2 text-xs font-medium text-[#116329] shadow-lg">{toast}</div> : null}
-      </nav>
+        ) : null}
+      </div>
+      <footer className="dashboard-doc-sidebar__foot">
+        <button
+          type="button"
+          className={trashOpen ? "dashboard-doc-trash is-active" : "dashboard-doc-trash"}
+          aria-expanded={trashOpen}
+          aria-label={trashOpen ? "收起回收站" : "展开回收站"}
+          onClick={() => setTrashOpen((value) => !value)}
+        >
+          <Trash2 aria-hidden="true" />
+          <span>回收站</span>
+          <em>{trash.length}</em>
+        </button>
+        <span>{documentCount} 个文档</span>
+      </footer>
+      {toast ? <div role="status" className="dashboard-doc-tree__toast">{toast}</div> : null}
       {command && command.type !== "manage-permission" ? (
       <DocumentTreeDialog
           key={JSON.stringify(command)}
@@ -565,16 +579,12 @@ function DocumentTreeGroupSection({ group, groupIndex, rootDirectories, rootDocu
     disabled: !group.canWrite,
   });
   return (
-    <section ref={setNodeRef} className={isOver ? "mb-3 bg-[#ddf4ff]" : "mb-3"}>
-      <div className="group flex h-8 items-center gap-1 px-3 text-xs font-semibold uppercase text-[#57606a]">
+    <section ref={setNodeRef} className={isOver ? "dashboard-doc-project-group is-drop-target" : "dashboard-doc-project-group"}>
+      <p className="dashboard-doc-project-group__head">
+        <FolderKanban aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">{groupIndex === 0 ? "空间文档" : group.label}</span>
-        {group.canWrite ? (
-          <>
-            <HeaderButton label={`${group.label}新建文件夹`} onClick={() => onCommand({ type: "create-directory", groupKey: group.key, parentId: null })}><FolderPlus size={14} /></HeaderButton>
-            <HeaderButton label={`${group.label}新建文档`} onClick={() => onCommand({ type: "create-document", groupKey: group.key, directoryId: null })}><FilePlus2 size={14} /></HeaderButton>
-          </>
-        ) : null}
-      </div>
+        <em>{group.directories.length + group.documents.length}</em>
+      </p>
       {rootDirectories.map((directory, index) => (
         <DirectoryNode
           key={directory.id}
@@ -583,7 +593,6 @@ function DocumentTreeGroupSection({ group, groupIndex, rootDirectories, rootDocu
           directories={group.directories}
           documents={group.documents}
           {...(activeDocumentId ? { activeDocumentId } : {})}
-          depth={0}
           siblingIndex={index}
           siblingCount={rootDirectories.length}
           onCommand={onCommand}
@@ -599,15 +608,14 @@ function DocumentTreeGroupSection({ group, groupIndex, rootDirectories, rootDocu
           document={document}
           group={group}
           active={document.id === activeDocumentId}
-          depth={0}
           siblingIndex={index}
           siblingCount={rootDocuments.length}
           onCommand={onCommand}
-        onDocumentNavigate={onDocumentNavigate}
-        {...(onDocumentSelect ? { onDocumentSelect } : {})}
+          onDocumentNavigate={onDocumentNavigate}
+          {...(onDocumentSelect ? { onDocumentSelect } : {})}
         />
       ))}
-      {rootDirectories.length === 0 && rootDocuments.length === 0 ? <div className="px-4 py-2 text-xs text-[#8c959f]">暂无文档</div> : null}
+      {rootDirectories.length === 0 && rootDocuments.length === 0 ? <p className="dashboard-doc-tree__empty">暂无文档</p> : null}
     </section>
   );
 }

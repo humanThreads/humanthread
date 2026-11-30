@@ -58,7 +58,7 @@ export function CompanyCreateDialog({
       onOpenChange={setDialogOpen}
     >
       <form onSubmit={submit} className="grid gap-4">
-        <label className="grid gap-1.5 text-sm font-semibold text-[#24292f]">
+        <label className="grid gap-1.5 text-sm font-semibold text-[#17233a]">
           公司名称
           <input
             name="name"
@@ -67,12 +67,12 @@ export function CompanyCreateDialog({
             disabled={pending}
             autoFocus
             aria-invalid={Boolean(state.fieldErrors?.name)}
-            className="h-10 rounded-md border border-[#8c959f] bg-white px-3 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10 disabled:bg-[#f6f8fa]"
+            className="h-10 rounded-md border border-[#97a5b7] bg-white px-3 text-sm font-normal outline-none focus:border-[#0969da] focus:ring-4 focus:ring-[#0969da]/10 disabled:bg-[#f2f5fa]"
           />
           {state.fieldErrors?.name ? <span role="alert" className="text-xs font-medium text-[#cf222e]">{state.fieldErrors.name}</span> : null}
         </label>
         {state.formError ? <div role="alert" className="text-sm font-medium text-[#cf222e]">{state.formError}</div> : null}
-        <div className="flex justify-end gap-2 border-t border-[#d8dee4] pt-4">
+        <div className="flex justify-end gap-2 border-t border-[#dde4ee] pt-4">
           <WorkbenchButton type="button" variant="ghost" disabled={pending} onClick={() => setDialogOpen(false)}>取消</WorkbenchButton>
           <WorkbenchButton type="submit" variant="primary" disabled={pending || !name.trim()}>
             {pending ? "创建中" : "确认创建公司"}

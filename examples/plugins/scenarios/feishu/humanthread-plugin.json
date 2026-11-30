@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 1,
+  "packageId": "io.humanthread.feishu",
+  "version": "0.1.0",
+  "displayName": "飞书协作沟通",
+  "description": "发送文本消息、查询日历日程、读取审批实例状态。凭据为飞书自建应用的 appId:appSecret，端点由公司策略下发。",
+  "license": {
+    "spdx": "Apache-2.0",
+    "redistributable": true,
+    "licenseFile": "LICENSE"
+  },
+  "publisher": {
+    "id": "humanthread",
+    "displayName": "HumanThread"
+  },
+  "compatibleHumanThreadVersions": {
+    "min": "0.1.7"
+  },
+  "runtime": {
+    "kind": "remote_connector",
+    "protocolVersion": 1,
+    "entry": "dist/index.js"
+  },
+  "nodes": [
+    {
+      "nodeType": "io.humanthread.feishu.message.send@1",
+      "displayName": "发送消息",
+      "description": "向指定会话或用户发送一条文本消息。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/feishu-message-send.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:1783b96a3d67b0ec72c82c190c9fa3fa3b3accf7aac8758b124414f666a47186"
+      },
+      "outputSchema": {
+        "path": "schemas/feishu-message-send.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:4055bb1030495eaf912218e623bc5b85ec52c85566b866d3e0d4665a8da710e8"
+      },
+      "configSchema": {
+        "path": "schemas/feishu-message-send.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/feishu-message-send.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "credential.use",
+        "network.allowlisted"
+      ],
+      "credentialScopes": [
+        {
+          "name": "FEISHU_APP_CREDENTIAL",
+          "purpose": "other"
+        }
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 20000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    },
+    {
+      "nodeType": "io.humanthread.feishu.calendar.events@1",
+      "displayName": "查询日程",
+      "description": "按秒级时间戳窗口读取某日历的事件，返回时间、状态与重复规则。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/feishu-calendar-events.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:9c2a37c81ccfdffa23ac40744806c5dc06cdfe8e0674fdcd8a7a1160c0db1bb4"
+      },
+      "outputSchema": {
+        "path": "schemas/feishu-calendar-events.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:498e9c5390147e134330d227a63c21e85b021df06f6b447f1379310d6e8175ed"
+      },
+      "configSchema": {
+        "path": "schemas/feishu-calendar-events.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/feishu-calendar-events.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "credential.use",
+        "network.allowlisted"
+      ],
+      "credentialScopes": [
+        {
+          "name": "FEISHU_APP_CREDENTIAL",
+          "purpose": "other"
+        }
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 20000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    },
+    {
+      "nodeType": "io.humanthread.feishu.approval.status@1",
+      "displayName": "查询审批状态",
+      "description": "读取审批实例的整体状态与各节点状态。刻意不返回表单内容与审批意见。",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/feishu-approval-status.input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:61a0f9feb0aaad1800f44f9094765504af61563656c6ab26276240c922845fec"
+      },
+      "outputSchema": {
+        "path": "schemas/feishu-approval-status.output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:f516a4433f87d169733a371dc8ba7a73e733cec38626d4edb4b0052811be060e"
+      },
+      "configSchema": {
+        "path": "schemas/feishu-approval-status.config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:c104cf368d17c24cc0eccddadf5bed01149e7243f144a81e756a743e85307324"
+      },
+      "uiSchema": {
+        "path": "schemas/feishu-approval-status.ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:868899a7e924b3fa512fcc29b96335e62712aa0adf4e8c4a65caee905f03e570"
+      },
+      "permissions": [
+        "credential.use",
+        "network.allowlisted"
+      ],
+      "credentialScopes": [
+        {
+          "name": "FEISHU_APP_CREDENTIAL",
+          "purpose": "other"
+        }
+      ],
+      "resourceRequirements": {
+        "network": "allowlisted",
+        "timeoutMs": 20000
+      },
+      "retryPolicy": {
+        "maxAttempts": 1,
+        "backoff": "none",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    }
+  ],
+  "credentialScopes": [
+    {
+      "name": "FEISHU_APP_CREDENTIAL",
+      "purpose": "other"
+    }
+  ],
+  "integrity": {
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

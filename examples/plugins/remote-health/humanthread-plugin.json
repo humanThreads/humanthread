@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "packageId": "io.humanthread.examples.remote-health",
+  "version": "0.1.0",
+  "displayName": "Remote health check",
+  "description": "Reference remote_connector node that calls an external HTTPS endpoint. Shows the shape of a SaaS integration without running code in the platform.",
+  "license": {
+    "spdx": "Apache-2.0",
+    "redistributable": true,
+    "licenseFile": "LICENSE"
+  },
+  "publisher": {
+    "id": "humanthread",
+    "displayName": "HumanThread"
+  },
+  "compatibleHumanThreadVersions": {
+    "min": "0.1.0"
+  },
+  "runtime": {
+    "kind": "remote_connector",
+    "protocolVersion": 1,
+    "entry": "dist/index.js"
+  },
+  "nodes": [
+    {
+      "nodeType": "io.humanthread.examples.remote.health@1",
+      "displayName": "Remote health check",
+      "description": "Calls the configured HTTPS endpoint and returns its JSON response",
+      "executionTarget": "platform",
+      "inputSchema": {
+        "path": "schemas/input.json",
+        "dialect": "2020-12",
+        "digest": "sha256:f3d2bfbfcb86783aa238517e53bd8b3a536d88ed296b47b5a1786879b00a971c"
+      },
+      "outputSchema": {
+        "path": "schemas/output.json",
+        "dialect": "2020-12",
+        "digest": "sha256:b268281941982bb1ab2e79d9897422cf5b2f5b582922b519e70c24ee22d79372"
+      },
+      "configSchema": {
+        "path": "schemas/config.json",
+        "dialect": "2020-12",
+        "digest": "sha256:00018889a8104b9eb44a0797ce98d112db5168c41737ee258a8bd514ed48987b"
+      },
+      "uiSchema": {
+        "path": "schemas/ui.json",
+        "dialect": "2020-12",
+        "digest": "sha256:b09ff771e8352f958708f1126ffe144141a47132e457cce6c41081df86b3d23a"
+      },
+      "permissions": [
+        "network.allowlisted"
+      ],
+      "resourceRequirements": {
+        "timeoutMs": 30000,
+        "network": "internet"
+      },
+      "retryPolicy": {
+        "maxAttempts": 2,
+        "backoff": "fixed",
+        "idempotency": "safe"
+      },
+      "costPolicy": {
+        "meter": "none"
+      }
+    }
+  ],
+  "integrity": {
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

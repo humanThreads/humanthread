@@ -1,5 +1,6 @@
 import { createLiveSessionTicket } from "./live-session-ticket";
 import type { LiveSessionView } from "../../../../../packages/shared/src/index";
+import type { DirectWorkerRuntime } from "./direct-worker-runtime";
 
 /**
  * The Worker/Local Agent assignment only ever needs enough information to open
@@ -32,6 +33,7 @@ export interface DispatchableLiveSessionRecord {
   lastTargetHeartbeatAt?: Date | null;
   /** Session-level model choice made at creation time, when one was made. */
   modelSiteId?: string | null;
+  provider?: "codex" | "deepseek" | "claude" | null;
   model?: string | null;
   reasoningEffort?: string | null;
 }
@@ -70,6 +72,9 @@ export function parseDispatchableLiveSessionRecord(value: unknown): Dispatchable
     expiresAt: candidate.expiresAt,
     lastTargetHeartbeatAt: candidate.lastTargetHeartbeatAt instanceof Date ? candidate.lastTargetHeartbeatAt : null,
     modelSiteId: typeof candidate.modelSiteId === "string" ? candidate.modelSiteId : null,
+    provider: candidate.provider === "deepseek" || candidate.provider === "claude"
+      ? candidate.provider
+      : candidate.provider === "codex" ? "codex" : null,
     model: typeof candidate.model === "string" ? candidate.model : null,
     reasoningEffort: typeof candidate.reasoningEffort === "string" ? candidate.reasoningEffort : null,
   };
@@ -96,7 +101,7 @@ export function buildLiveSessionDispatch(input: {
   executionPolicy: "direct" | "loop";
   relayUrl: string;
   authorization: string;
-  modelSelection?: { siteId: string; model: string; reasoningEffort: string } | null;
+  modelSelection?: { provider?: "codex" | "deepseek" | "claude"; siteId: string; model: string; reasoningEffort: string } | null;
   initialCols: number;
   initialRows: number;
 } {
@@ -148,6 +153,7 @@ export function buildLiveSessionDispatch(input: {
     ...(input.record.modelSiteId && input.record.model
       ? {
           modelSelection: {
+            ...(input.record.provider ? { provider: input.record.provider } : {}),
             siteId: input.record.modelSiteId,
             model: input.record.model,
             reasoningEffort: input.record.reasoningEffort ?? "high",
@@ -193,12 +199,7 @@ export async function findDispatchableWorkerLiveSession(input: {
   workerPoolId: string;
   now: Date;
   relayBaseUrl: string;
-  resolveRuntime?(record: DispatchableLiveSessionRecord): Promise<{
-    endpoint: string;
-    apiKey: string;
-    model: string;
-    reasoningEffort: string;
-  }>;
+  resolveRuntime?(record: DispatchableLiveSessionRecord): Promise<DirectWorkerRuntime>;
   load(workerPoolId: string, now: Date): Promise<unknown>;
   claimStarting?(sessionId: string, now: Date): Promise<boolean>;
   /**

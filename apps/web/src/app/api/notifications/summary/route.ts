@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { resolveWorkbenchSession } from "../../../../lib/workbench/workbench-session";
+import { resolveWorkbenchIdentitySession } from "../../../../lib/workbench/workbench-session";
 import { getWorkbenchNotificationSummary } from "../../../../lib/workbench/workbench-notification-summary";
 import {
   WORKBENCH_SPACE_COOKIE,
@@ -29,12 +29,12 @@ function getCookieValueFromHeader(
 }
 
 export async function GET(request: Request) {
-  const session = await resolveWorkbenchSession({
+  const session = await resolveWorkbenchIdentitySession({
     getCookieValue: (name) =>
       getCookieValueFromHeader(request.headers.get("cookie"), name),
   });
 
-  if (!session.loginEmail) {
+  if (!session) {
     return NextResponse.json(
       {
         ok: false,

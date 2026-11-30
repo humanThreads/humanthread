@@ -38,16 +38,16 @@ describe("Loop review Artifacts", () => {
       taskId: "task_1",
       agentRunId: "agent_run_1",
       loopNodeRunId: "node_run_1",
-      relativePath: "generated/reviews/TASK-1001-chapter-plan.html",
+      relativePath: "generated/reviews/JT100031-chapter-plan.html",
       content: "<!doctype html><html><body><h1>审阅页</h1></body></html>",
       now: new Date("2026-09-29T12:30:00.000Z"),
     }, { db: db as never, storageRoot: root });
 
     expect(saved).toMatchObject({
       artifactId: expect.stringMatching(/^[a-f0-9]{32}$/u),
-      fileName: "TASK-1001-chapter-plan.html",
+      fileName: "JT100031-chapter-plan.html",
       mimeType: "text/html",
-      relativePath: "generated/reviews/TASK-1001-chapter-plan.html",
+      relativePath: "generated/reviews/JT100031-chapter-plan.html",
     });
     expect(db.artifact.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -59,7 +59,7 @@ describe("Loop review Artifacts", () => {
         type: "review_html",
         mimeType: "text/html",
         metadata: expect.objectContaining({
-          relativePath: "generated/reviews/TASK-1001-chapter-plan.html",
+          relativePath: "generated/reviews/JT100031-chapter-plan.html",
           source: "agent_review",
         }),
       }),

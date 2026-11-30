@@ -42,8 +42,8 @@ describe("workbench settings queries", () => {
     const avatarUpdatedAt = new Date("2026-05-22T08:00:00.000Z");
     const findUnique = vi.fn().mockResolvedValue({
       id: "user_owner",
-      name: "Alice",
-      email: "alice@example.com",
+      name: "Caoty",
+      email: "caoty@luckydcms.com",
       status: "active",
       lastSeenAt: new Date("2026-05-21T01:00:00.000Z"),
       avatarUrl: "/uploads/avatars/user_owner/avatar.png",
@@ -65,7 +65,7 @@ describe("workbench settings queries", () => {
       }),
     );
     expect(result).toMatchObject({
-      email: "alice@example.com",
+      email: "caoty@luckydcms.com",
       avatarUrl: "/uploads/avatars/user_owner/avatar.png",
       avatarUpdatedAt,
     });
@@ -120,8 +120,8 @@ describe("workbench settings queries", () => {
           updatedAt: new Date("2026-05-21T00:00:00.000Z"),
           user: {
             id: "user_owner",
-            name: "Alice",
-            email: "alice@example.com",
+            name: "Caoty",
+            email: "caoty@luckydcms.com",
             status: "active",
             lastSeenAt: null,
           },
@@ -136,7 +136,7 @@ describe("workbench settings queries", () => {
 
     expect(result.company?.id).toBe("company_1");
     expect(member).toBeDefined();
-    expect(member!.user.name).toBe("Alice");
+    expect(member!.user.name).toBe("Caoty");
   });
 
   it("creates a company and assigns the creator as owner", async () => {
@@ -290,17 +290,17 @@ describe("workbench settings queries", () => {
   });
 
   it("updates only the authenticated user's normalized profile name", async () => {
-    const update = vi.fn().mockResolvedValue({ id: "user_owner", name: "Alice" });
+    const update = vi.fn().mockResolvedValue({ id: "user_owner", name: "Caoty" });
 
     await updateWorkbenchAccountProfile({
       userId: "user_owner",
-      name: "  Alice  ",
+      name: "  Caoty  ",
       db: { user: { update } },
     });
 
     expect(update).toHaveBeenCalledWith({
       where: { id: "user_owner" },
-      data: { name: "Alice" },
+      data: { name: "Caoty" },
     });
   });
 

@@ -33,6 +33,7 @@ import {
   encodeAgentRunCursor,
   getAgentControlPlane,
   getAgentRunCursorWhere,
+  isRunOwnedByViewer,
   isTaskScopedRecord,
   projectLoopMonitorItem,
 } from "./agent-read-model";
@@ -187,6 +188,21 @@ describe("projectLoopMonitorItem", () => {
       scope: "project",
       loopName: "Branch Release",
     });
+  });
+});
+
+describe("run ownership for the home queue", () => {
+  it("treats runs on my tasks as mine and other members' project runs as theirs", () => {
+    expect(isRunOwnedByViewer({ userId: "user_1", task: { assigneeUserId: "user_1", createdById: "user_2" } })).toBe(true);
+    expect(isRunOwnedByViewer({ userId: "user_1", task: { assigneeUserId: "user_2", createdById: "user_1" } })).toBe(true);
+    expect(isRunOwnedByViewer({ userId: "user_1", task: { assigneeUserId: "user_2", createdById: "user_2" } })).toBe(false);
+  });
+
+  it("falls back to the project binding creator or project owner for task-less runs", () => {
+    expect(isRunOwnedByViewer({ userId: "user_1", task: null, binding: { createdByUserId: "user_1" }, project: { ownerUserId: "user_2", members: [] } })).toBe(true);
+    expect(isRunOwnedByViewer({ userId: "user_1", task: null, binding: { createdByUserId: "user_2" }, project: { ownerUserId: "user_1", members: [] } })).toBe(true);
+    expect(isRunOwnedByViewer({ userId: "user_1", task: null, binding: { createdByUserId: "user_2" }, project: { ownerUserId: "user_2", members: [{ userId: "user_1" }] } })).toBe(true);
+    expect(isRunOwnedByViewer({ userId: "user_1", task: null, binding: { createdByUserId: "user_2" }, project: { ownerUserId: "user_2", members: [] } })).toBe(false);
   });
 });
 

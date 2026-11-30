@@ -1,6 +1,6 @@
 import { getWorkbenchCompanyFilters } from "../../lib/workbench/workbench-companies";
 import { getWorkbenchShellLoginProps } from "../../lib/workbench/workbench-avatar";
-import { requireWorkbenchSession } from "../../lib/workbench/workbench-route-auth";
+import { requireWorkbenchIdentity } from "../../lib/workbench/workbench-route-auth";
 import {
   PROJECT_SPACE_SEARCH_PARAM,
   WORKBENCH_SPACE_COOKIE,
@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 
 export default async function ReportsPage({ searchParams }: { searchParams?: Promise<WorkbenchSearchParams> } = {}) {
   const raw = await searchParams;
-  const { session, cookieStore } = await requireWorkbenchSession("/reports");
+  const { session, cookieStore } = await requireWorkbenchIdentity("/reports");
   const filters = await getWorkbenchCompanyFilters({ userId: session.context.userId });
   const selected = getWorkbenchSelectedSpaceFilter({
     filters,
@@ -39,8 +39,20 @@ export default async function ReportsPage({ searchParams }: { searchParams?: Pro
     range,
   });
   const selectedProjectId = report.availableProjects.some((project) => project.id === projectId) ? projectId : undefined;
-  return <WorkbenchShell activeKey="reports" title="交付健康" subtitle="查看交付节奏、阻塞、人工等待与自动化结果。" loginEmail={session.loginEmail} spaceLabel={selected.label} selectedSpaceKey={selected.key} spaceFilters={filters} {...getWorkbenchShellLoginProps(session)}>
-    <ReportFilters spaces={filters} projects={report.availableProjects} selectedSpaceKey={selected.key} selectedProjectId={selectedProjectId} range={range} />
-    <DeliveryHealthReport report={report} selectedSpaceKey={selected.key} {...(selectedProjectId ? { selectedProjectId } : {})} />
+  return <WorkbenchShell activeKey="reports" title="交付健康" loginEmail={session.loginEmail} spaceLabel={selected.label} selectedSpaceKey={selected.key} spaceFilters={filters} {...getWorkbenchShellLoginProps(session)}>
+    <DeliveryHealthReport
+      report={report}
+      selectedSpaceKey={selected.key}
+      {...(selectedProjectId ? { selectedProjectId } : {})}
+      controls={
+        <ReportFilters
+          projects={report.availableProjects}
+          selectedSpaceKey={selected.key}
+          selectedProjectId={selectedProjectId}
+          range={range}
+          scopeLabel={`${selected.label} · ${report.projects.length} 个项目 · ${report.metrics.taskTotal} 个任务`}
+        />
+      }
+    />
   </WorkbenchShell>;
 }

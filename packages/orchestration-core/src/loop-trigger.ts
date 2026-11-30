@@ -1,4 +1,12 @@
 import { createHash } from "node:crypto";
+import {
+  isAgentProvider,
+  normalizeAgentProvider,
+  projectResourcePolicySchema,
+  projectResourcePolicyDigest,
+  type AgentProvider,
+  type ProjectResourcePolicy,
+} from "@humanthread/shared";
 import { LOOP_PLATFORM_CAPS } from "./loop-graph";
 
 type JsonRecord = Record<string, unknown>;
@@ -30,7 +38,7 @@ export interface LoopTriggerBinding {
   notificationPolicy: JsonRecord;
   automationGrantIds: string[];
   allowedAgentProfileIds: string[];
-  allowedProviders: Array<"codex" | "claude">;
+  allowedProviders: AgentProvider[];
   versionPolicy: "latest" | "pinned";
   workerExecution?: WorkerExecutionBindingConfiguration;
   activeVersion: {
@@ -60,7 +68,7 @@ export interface LoopTriggerSnapshots {
     createdByUserId: string;
     parameterOverrides: JsonRecord;
     allowedAgentProfileIds: string[];
-    allowedProviders: Array<"codex" | "claude">;
+    allowedProviders: AgentProvider[];
     workerExecution?: WorkerExecutionBindingConfiguration;
   };
   policySnapshot: {
@@ -74,19 +82,36 @@ export interface LoopTriggerSnapshots {
 
 export interface WorkerExecutionBindingConfiguration {
   workerPoolId: string;
+  resourcePolicy: ProjectResourcePolicy;
+  resourcePolicySource: "project" | "legacy_v1";
   workerRepositoryUrl: string;
   workerBranchPolicy: JsonRecord;
   workerStageConfigurations: JsonRecord;
 }
 
 export type LoopExecutionTarget =
-  | { type: "local_agent"; agentProfileId: string; profileDisplayName: string; provider: "codex" | "claude" }
-  | { type: "linux_worker_pool"; workerPoolId: string; poolDisplayName: string };
+  | { type: "local_agent"; agentProfileId: string; profileDisplayName: string; provider: AgentProvider }
+  | {
+      type: "linux_worker_pool";
+      workerPoolId: string;
+      poolDisplayName: string;
+      pool?: {
+        id: string;
+        ownerType: "personal" | "company";
+        displayName: string;
+        status: string;
+        health: string;
+        maxConcurrentRuns: number;
+        currentRuns: number;
+        capacity: number;
+      };
+    };
 
 export interface LoopExecutionSnapshot {
   target: LoopExecutionTarget;
   workerExecution?: WorkerExecutionBindingConfiguration;
   resolvedAt: string;
+  resourcePolicyVersion?: `sha256:${string}`;
 }
 
 export function resolveLoopExecutionSnapshot(input: {
@@ -123,14 +148,18 @@ export function resolveLoopExecutionSnapshot(input: {
       type: "linux_worker_pool",
       workerPoolId: requiredId(input.target.workerPoolId, "workerPoolId", 32),
       poolDisplayName: requiredId(input.target.poolDisplayName, "poolDisplayName", 191),
+      ...(input.target.pool ? { pool: input.target.pool } : {}),
     },
     workerExecution: {
       workerPoolId: workerExecution.workerPoolId,
+      resourcePolicy: projectResourcePolicySchema.parse(workerExecution.resourcePolicy),
+      resourcePolicySource: workerExecution.resourcePolicySource,
       workerRepositoryUrl: workerExecution.workerRepositoryUrl,
       workerBranchPolicy: cloneJsonRecord(workerExecution.workerBranchPolicy, "workerBranchPolicy"),
       workerStageConfigurations: cloneJsonRecord(workerExecution.workerStageConfigurations, "workerStageConfigurations"),
     },
     resolvedAt: input.resolvedAt.toISOString(),
+    resourcePolicyVersion: projectResourcePolicyDigest(workerExecution.resourcePolicy),
   };
 }
 
@@ -218,6 +247,8 @@ export function resolveLoopTriggerSnapshots(binding: unknown): LoopTriggerSnapsh
       ...(parsed.workerExecution === undefined ? {} : {
         workerExecution: {
           workerPoolId: parsed.workerExecution.workerPoolId,
+          resourcePolicy: projectResourcePolicySchema.parse(parsed.workerExecution.resourcePolicy),
+          resourcePolicySource: parsed.workerExecution.resourcePolicySource,
           workerRepositoryUrl: parsed.workerExecution.workerRepositoryUrl,
           workerBranchPolicy: cloneJsonRecord(parsed.workerExecution.workerBranchPolicy, "workerBranchPolicy"),
           workerStageConfigurations: cloneJsonRecord(parsed.workerExecution.workerStageConfigurations, "workerStageConfigurations"),
@@ -286,12 +317,10 @@ function parseLoopTriggerBinding(value: unknown): LoopTriggerBinding {
     "allowedAgentProfileIds",
     32,
   );
-  const allowedProviders = parseScopeIds(binding.allowedProviders, "allowedProviders", 2)
+  const allowedProviders = parseScopeIds(binding.allowedProviders, "allowedProviders", 3)
     .map((provider) => {
-      if (provider !== "codex" && provider !== "claude") {
-        throw validationError("Loop allowed Provider is invalid");
-      }
-      return provider;
+      if (!isAgentProvider(provider)) throw validationError("Loop allowed Provider is invalid");
+      return normalizeAgentProvider(provider);
     });
   const workerExecution = parseWorkerExecutionBinding(binding);
 
@@ -350,18 +379,22 @@ function parseLatestPublishedVersion(binding: JsonRecord): PublishedVersionLimit
 
 function parseWorkerExecutionBinding(binding: JsonRecord): WorkerExecutionBindingConfiguration | undefined {
   const projectResource = binding.projectWorkerResource ?? binding.project;
+  const projectPolicyInput = isRecord(projectResource) ? projectResource.resourcePolicy : undefined;
   const hasCompleteProjectResource = isRecord(projectResource)
     && projectResource.workerPoolId !== null && projectResource.workerPoolId !== undefined
     && projectResource.workerRepositoryUrl !== null && projectResource.workerRepositoryUrl !== undefined
     && projectResource.workerBranchPolicy !== null && projectResource.workerBranchPolicy !== undefined;
   if (hasCompleteProjectResource) {
     const resource = requireRecord(projectResource, "projectWorkerResource is invalid");
-    const stages = binding.workerStageConfigurations;
-    if (stages === undefined || stages === null) return undefined;
     const workerPoolId = requiredId(resource.workerPoolId, "projectWorkerResource.workerPoolId", 32);
     if (!/^[a-f0-9]{32}$/u.test(workerPoolId)) throw validationError("projectWorkerResource.workerPoolId is invalid");
+    const resourcePolicy = parseWorkerResourcePolicy(projectPolicyInput, workerPoolId);
+    const stages = binding.workerStageConfigurations;
+    if (stages === undefined || stages === null) return undefined;
     return {
       workerPoolId,
+      resourcePolicy,
+      resourcePolicySource: projectPolicyInput === undefined || projectPolicyInput === null ? "legacy_v1" : "project",
       workerRepositoryUrl: requiredId(resource.workerRepositoryUrl, "projectWorkerResource.workerRepositoryUrl", 1024),
       workerBranchPolicy: cloneJsonRecord(
         requireRecord(resource.workerBranchPolicy, "projectWorkerResource.workerBranchPolicy is invalid"),
@@ -372,6 +405,19 @@ function parseWorkerExecutionBinding(binding: JsonRecord): WorkerExecutionBindin
         "workerStageConfigurations",
       ),
     };
+  }
+  if (
+    isRecord(projectResource)
+    && (projectResource.workerPoolId === null || projectResource.workerPoolId === undefined)
+    && projectPolicyInput !== undefined
+    && projectPolicyInput !== null
+  ) {
+    parseWorkerResourcePolicy(projectPolicyInput);
+    throw validationError(
+      "Selected Worker Pool is not authorized by the Project ResourcePolicy",
+      "worker_pool_not_allowed",
+      "为项目选择并授权一个公司 Worker Pool",
+    );
   }
   const configured = [
     binding.workerPoolId,
@@ -385,8 +431,11 @@ function parseWorkerExecutionBinding(binding: JsonRecord): WorkerExecutionBindin
   }
   const workerPoolId = requiredId(binding.workerPoolId, "workerPoolId", 32);
   if (!/^[a-f0-9]{32}$/u.test(workerPoolId)) throw validationError("workerPoolId is invalid");
+  const resourcePolicy = parseWorkerResourcePolicy(projectPolicyInput, workerPoolId);
   return {
     workerPoolId,
+    resourcePolicy,
+    resourcePolicySource: projectPolicyInput === undefined || projectPolicyInput === null ? "legacy_v1" : "project",
     workerRepositoryUrl: requiredId(binding.workerRepositoryUrl, "workerRepositoryUrl", 1024),
     workerBranchPolicy: cloneJsonRecord(
       requireRecord(binding.workerBranchPolicy, "workerBranchPolicy is invalid"),
@@ -397,6 +446,37 @@ function parseWorkerExecutionBinding(binding: JsonRecord): WorkerExecutionBindin
       "workerStageConfigurations",
     ),
   };
+}
+
+function parseWorkerResourcePolicy(value: unknown, workerPoolId?: string): ProjectResourcePolicy {
+  if (value !== undefined && value !== null) {
+    const parsed = projectResourcePolicySchema.safeParse(value);
+    if (!parsed.success) throw validationError("Project ResourcePolicy is invalid", "resource_policy_invalid", "重新保存项目资源策略后重试");
+    if (workerPoolId !== undefined && !parsed.data.allowedWorkerPoolIds.includes(workerPoolId)) {
+      throw validationError("Selected Worker Pool is not authorized by the Project ResourcePolicy", "worker_pool_not_allowed", "为项目授权当前 Worker Pool 后重试");
+    }
+    return parsed.data;
+  }
+  return projectResourcePolicySchema.parse({
+    schemaVersion: 1,
+    allowedWorkerPoolIds: [workerPoolId],
+    allowedPackageVersions: [],
+    limits: {
+      maxConcurrency: 128,
+      maxCpu: 1_024,
+      maxMemoryMb: 4_194_304,
+      maxGpu: 128,
+      maxDurationMs: 7 * 24 * 60 * 60 * 1_000,
+      maxCostUsd: 1_000_000,
+    },
+    network: { mode: "none", targets: [] },
+    dataBoundaries: {
+      allowedAssetKinds: ["text", "image", "video", "node"],
+      desktopCrossProjectRead: false,
+      allowedSecretScopes: ["project"],
+    },
+    approval: { requiredForNewPermissions: true, requiredForProduction: true },
+  });
 }
 
 function parseScopeIds(value: unknown, name: string, limit: number): string[] {
@@ -476,6 +556,10 @@ function digest(parts: readonly string[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
-function validationError(message: string): Error {
-  return Object.assign(new Error(message), { code: "validation_failed" });
+function validationError(message: string, reason?: string, repairAction?: string): Error {
+  return Object.assign(new Error(message), {
+    code: "validation_failed",
+    ...(reason === undefined ? {} : { reason }),
+    ...(repairAction === undefined ? {} : { repairAction }),
+  });
 }

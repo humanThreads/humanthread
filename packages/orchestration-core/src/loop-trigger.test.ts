@@ -7,6 +7,27 @@ import {
   resolveLoopTriggerSnapshots,
 } from "./loop-trigger";
 
+const resourcePolicy = {
+  schemaVersion: 1,
+  allowedWorkerPoolIds: ["a".repeat(32)],
+  allowedPackageVersions: [],
+  limits: {
+    maxConcurrency: 1,
+    maxCpu: 8,
+    maxMemoryMb: 16_384,
+    maxGpu: 0,
+    maxDurationMs: 3_600_000,
+    maxCostUsd: 10,
+  },
+  network: { mode: "none", targets: [] },
+  dataBoundaries: {
+    allowedAssetKinds: ["text"],
+    desktopCrossProjectRead: false,
+    allowedSecretScopes: ["project"],
+  },
+  approval: { requiredForNewPermissions: true, requiredForProduction: true },
+} as const;
+
 const binding = {
   id: "binding_1",
   projectId: "project_1",
@@ -146,6 +167,7 @@ describe("Loop trigger contracts", () => {
       ...binding,
       project: {
         workerPoolId: "a".repeat(32),
+        resourcePolicy,
         workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
         workerBranchPolicy: { allowedBranches: ["main"] },
       },
@@ -159,6 +181,7 @@ describe("Loop trigger contracts", () => {
         workerPoolId: "a".repeat(32),
         workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
         workerBranchPolicy: { allowedBranches: ["main"] },
+        resourcePolicy,
         workerStageConfigurations: {
           work: { siteId: "b".repeat(32), model: "configured-model", reasoningEffort: "high" },
         },
@@ -166,11 +189,73 @@ describe("Loop trigger contracts", () => {
     });
   });
 
+  it("treats an empty persisted Worker Pool allowlist as unusable", () => {
+    expect(() => resolveLoopTriggerSnapshots({
+      ...binding,
+      project: {
+        workerPoolId: null,
+        resourcePolicy: { ...resourcePolicy, allowedWorkerPoolIds: [] },
+        workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+        workerBranchPolicy: { allowedBranches: ["main"] },
+      },
+      workerStageConfigurations: {
+        work: { siteId: "b".repeat(32), model: "configured-model", reasoningEffort: "high" },
+      },
+    })).toThrowError(expect.objectContaining({
+      code: "validation_failed",
+      reason: "worker_pool_not_allowed",
+    }));
+  });
+
+  it("rejects unknown ResourcePolicy fields instead of silently accepting them", () => {
+    expect(() => resolveLoopTriggerSnapshots({
+      ...binding,
+      project: {
+        workerPoolId: "a".repeat(32),
+        resourcePolicy: { ...resourcePolicy, unrestrictedPools: true },
+        workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+        workerBranchPolicy: { allowedBranches: ["main"] },
+      },
+      workerStageConfigurations: {
+        work: { siteId: "b".repeat(32), model: "configured-model", reasoningEffort: "high" },
+      },
+    })).toThrowError(expect.objectContaining({
+      code: "validation_failed",
+      reason: "resource_policy_invalid",
+    }));
+  });
+
+  it("freezes the normalized ResourcePolicy instead of retaining caller mutations", () => {
+    const projectPolicy = {
+      ...resourcePolicy,
+      allowedWorkerPoolIds: ["b".repeat(32), "a".repeat(32), "a".repeat(32)],
+    };
+    const snapshots = resolveLoopTriggerSnapshots({
+      ...binding,
+      project: {
+        workerPoolId: "a".repeat(32),
+        resourcePolicy: projectPolicy,
+        workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+        workerBranchPolicy: { allowedBranches: ["main"] },
+      },
+      workerStageConfigurations: {
+        work: { siteId: "b".repeat(32), model: "configured-model", reasoningEffort: "high" },
+      },
+    });
+
+    expect(snapshots.bindingSnapshot.workerExecution?.resourcePolicy.allowedWorkerPoolIds)
+      .toEqual(["a".repeat(32), "b".repeat(32)]);
+    projectPolicy.allowedWorkerPoolIds.push("c".repeat(32));
+    expect(snapshots.bindingSnapshot.workerExecution?.resourcePolicy.allowedWorkerPoolIds)
+      .toEqual(["a".repeat(32), "b".repeat(32)]);
+  });
+
   it("pins a selected Linux Worker Pool instead of inferring Local Agent execution", () => {
     const snapshots = resolveLoopTriggerSnapshots({
       ...binding,
       project: {
         workerPoolId: "a".repeat(32),
+        resourcePolicy,
         workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
         workerBranchPolicy: { allowedBranches: ["*-HT-*"] },
       },
@@ -187,6 +272,7 @@ describe("Loop trigger contracts", () => {
       target: { type: "linux_worker_pool", workerPoolId: "a".repeat(32), poolDisplayName: "ht-agent" },
       workerExecution: snapshots.bindingSnapshot.workerExecution,
       resolvedAt: "2026-08-29T10:00:00.000Z",
+      resourcePolicyVersion: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u),
     });
   });
 
@@ -233,7 +319,31 @@ describe("Loop trigger contracts", () => {
     });
   });
 
-  it("falls back to a complete legacy Binding resource until Project backfill runs", () => {
+  it("accepts a DeepSeek Local Agent in Loop snapshots and execution", () => {
+    const snapshots = resolveLoopTriggerSnapshots({
+      ...binding,
+      allowedAgentProfileIds: ["profile_deepseek"],
+      allowedProviders: ["deepseek"],
+    });
+
+    expect(resolveLoopExecutionSnapshot({
+      target: {
+        type: "local_agent",
+        agentProfileId: "profile_deepseek",
+        profileDisplayName: "DeepSeek",
+        provider: "deepseek",
+      },
+      bindingSnapshot: snapshots.bindingSnapshot,
+      resolvedAt: new Date("2026-08-29T10:00:00.000Z"),
+    }).target).toEqual({
+      type: "local_agent",
+      agentProfileId: "profile_deepseek",
+      profileDisplayName: "DeepSeek",
+      provider: "deepseek",
+    });
+  });
+
+  it("marks a complete legacy Binding resource as a legacy ResourcePolicy", () => {
     const snapshots = resolveLoopTriggerSnapshots({
       ...binding,
       project: { workerPoolId: null, workerRepositoryUrl: null, workerBranchPolicy: null },
@@ -244,7 +354,11 @@ describe("Loop trigger contracts", () => {
         work: { siteId: "b".repeat(32), model: "configured-model", reasoningEffort: "high" },
       },
     });
-    expect(snapshots.bindingSnapshot.workerExecution?.workerPoolId).toBe("a".repeat(32));
+    expect(snapshots.bindingSnapshot.workerExecution).toMatchObject({
+      workerPoolId: "a".repeat(32),
+      resourcePolicySource: "legacy_v1",
+      resourcePolicy: { allowedWorkerPoolIds: ["a".repeat(32)] },
+    });
   });
 
   it("rejects persisted overrides that raise a published budget", () => {

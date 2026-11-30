@@ -1,15 +1,19 @@
 {
   "name": "humanthread",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "packageManager": "pnpm@10.33.2",
   "scripts": {
     "build": "pnpm -r build",
     "dev": "pnpm --filter @humanthread/web dev",
     "lint": "pnpm -r lint",
-    "test": "pnpm test:scripts && pnpm -r test",
+    "test": "pnpm test:scripts && pnpm -r --workspace-concurrency=1 test",
+    "pretest:scripts": "pnpm --filter @humanthread/shared --filter @humanthread/orchestration-core --workspace-concurrency=1 --sort build",
     "test:scripts": "node --test scripts/*.test.mjs",
+    "git:verify-sync": "node scripts/verify-git-sync.mjs",
+    "check:platform-secrets": "node scripts/check-platform-secrets.mjs",
     "typecheck": "pnpm -r typecheck",
+    "release:upload": "node --experimental-strip-types scripts/releases/upload-release.mjs",
     "db:generate": "pnpm exec prisma generate",
     "db:push": "pnpm exec prisma db push",
     "db:backfill-loop-engine": "node prisma/backfill-loop-engine.mjs",
@@ -19,9 +23,11 @@
     "db:backfill-loop-run-snapshots": "node prisma/backfill-loop-run-snapshots.mjs",
     "db:backfill-project-worker-resources": "node prisma/backfill-project-worker-resources.mjs",
     "db:backfill-knowledge-domain": "node prisma/backfill-knowledge-domain.mjs",
+    "db:backfill-local-gateway-outbox-groups": "node prisma/backfill-local-gateway-outbox-groups.mjs",
     "db:update-latest-platform-loops": "node prisma/update-latest-platform-loop-graphs.mjs",
     "db:seed": "node prisma/seed.mjs",
-    "db:business-test:prepare": "node prisma/business-test-environment.mjs"
+    "db:business-test:prepare": "node prisma/business-test-environment.mjs",
+    "db:seed-marketplace": "node scripts/seed-marketplace-plugins.mjs"
   },
   "devDependencies": {
     "dotenv": "^17.4.2",

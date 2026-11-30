@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveWorkbenchApiActor } from "@/lib/workbench/workbench-api-session";
-import { initializeWorkbenchProjectDevelopmentMode, upgradeWorkbenchProjectDevelopmentMode, updateWorkbenchProject, updateWorkbenchProjectEnvironmentConfiguration, updateWorkbenchProjectLoopGroupConfig, updateWorkbenchProjectWorkerDeploymentConfiguration, updateWorkbenchProjectWorkerImageVersion, updateWorkbenchProjectWorkerPool } from "@/lib/workbench/workbench-project-commands";
+import { initializeWorkbenchProjectDevelopmentMode, upgradeWorkbenchProjectDevelopmentMode, updateWorkbenchProject, updateWorkbenchProjectEnvironmentConfiguration, updateWorkbenchProjectLoopGroupConfig, updateWorkbenchProjectMcpConfiguration } from "@/lib/workbench/workbench-project-commands";
 
 const updateProjectSchema = z.object({
   shortCode: z.string().trim().min(2).max(12),
@@ -25,15 +25,15 @@ const environmentConfigurationSchema = z.object({
   expectedVersion: z.number().int().positive(),
   environmentConfiguration: z.unknown(),
 }).strict();
+const mcpConfigurationSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  mcpConfiguration: z.unknown(),
+}).strict();
 const loopGroupConfigurationSchema = z.object({
   commandId: z.string().trim().min(1).max(128),
   expectedVersion: z.number().int().positive(),
   loopGroupConfig: z.unknown(),
 }).strict();
-const workerPoolSchema = z.object({ expectedVersion: z.number().int().positive(), workerPoolId: z.string().regex(/^[a-f0-9]{32}$/u) }).strict();
-const workerDeploymentConfigurationSchema = z.object({ expectedVersion: z.number().int().positive(), workerDeploymentConfiguration: z.unknown() }).strict();
-const workerImageVersionSchema = z.object({ expectedVersion: z.number().int().positive(), workerImageVersionId: z.string().regex(/^[a-f0-9]{32}$/u) }).strict();
-
 function errorResponse(error: unknown) {
   if (error instanceof z.ZodError) {
     return NextResponse.json({ ok: false, code: "validation_failed", error: "Invalid Project update request", issues: error.issues }, { status: 400 });
@@ -68,15 +68,18 @@ export async function PATCH(request: Request, context: { params: Promise<{ proje
       const result = await updateWorkbenchProjectEnvironmentConfiguration({ userId: actor.userId, projectId, expectedVersion: body.expectedVersion, configuration: body.environmentConfiguration });
       return NextResponse.json({ ok: true, result });
     }
-    if (rawBody && typeof rawBody === "object" && "workerDeploymentConfiguration" in rawBody) {
-      const body = workerDeploymentConfigurationSchema.parse(rawBody);
-      const result = await updateWorkbenchProjectWorkerDeploymentConfiguration({ userId: actor.userId, projectId, expectedVersion: body.expectedVersion, configuration: body.workerDeploymentConfiguration });
+    if (rawBody && typeof rawBody === "object" && "mcpConfiguration" in rawBody) {
+      const body = mcpConfigurationSchema.parse(rawBody);
+      const result = await updateWorkbenchProjectMcpConfiguration({ userId: actor.userId, projectId, expectedVersion: body.expectedVersion, configuration: body.mcpConfiguration });
       return NextResponse.json({ ok: true, result });
     }
-    if (rawBody && typeof rawBody === "object" && "workerImageVersionId" in rawBody) {
-      const body = workerImageVersionSchema.parse(rawBody);
-      const result = await updateWorkbenchProjectWorkerImageVersion({ userId: actor.userId, projectId, expectedVersion: body.expectedVersion, workerImageVersionId: body.workerImageVersionId });
-      return NextResponse.json({ ok: true, result });
+    if (rawBody && typeof rawBody === "object" && ["workerDeploymentConfiguration", "workerImageVersionId"].some((key) => key in rawBody)) {
+      return NextResponse.json({
+        ok: false,
+        code: "legacy_worker_path_retired",
+        error: "项目 Worker 部署与镜像选择已下线，请在公司的执行网关中管理 Worker。",
+        repairRoute: "/companies",
+      }, { status: 410 });
     }
     if (rawBody && typeof rawBody === "object" && "loopGroupConfig" in rawBody) {
       const body = loopGroupConfigurationSchema.parse(rawBody);
@@ -91,9 +94,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ proje
       }, { status: 410 });
     }
     if (rawBody && typeof rawBody === "object" && "workerPoolId" in rawBody) {
-      const body = workerPoolSchema.parse(rawBody);
-      const result = await updateWorkbenchProjectWorkerPool({ userId: actor.userId, projectId, ...body });
-      return NextResponse.json({ ok: true, result });
+      return NextResponse.json({
+        ok: false,
+        code: "legacy_worker_path_retired",
+        error: "项目 Worker Pool 配置已下线，请在公司的执行网关中管理 Worker。",
+        repairRoute: "/companies",
+      }, { status: 410 });
     }
     if (rawBody && typeof rawBody === "object" && "developmentTemplateUpgrade" in rawBody) {
       const body = developmentTemplateUpgradeSchema.parse(rawBody);

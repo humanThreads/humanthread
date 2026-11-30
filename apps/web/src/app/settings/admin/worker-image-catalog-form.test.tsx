@@ -20,6 +20,13 @@ describe("WorkerImageCatalogForm", () => {
     expect(screen.getByLabelText("镜像仓库").getAttribute("maxLength")).toBe("767");
   });
 
+  it("说明镜像版本只由公司执行网关消费", () => {
+    render(<WorkerImageCatalogForm sources={[]} action={vi.fn()} />);
+
+    expect(screen.getByText(/公司执行网关只能使用已启用的镜像版本/u)).toBeTruthy();
+    expect(screen.queryByText(/项目只能从已启用目录选择镜像版本/u)).toBeNull();
+  });
+
   it("新增镜像来源后刷新服务端目录并保留新增版本入口", async () => {
     const user = userEvent.setup();
     const save = vi.fn().mockResolvedValue({ ok: true });
@@ -49,6 +56,20 @@ describe("WorkerImageCatalogForm", () => {
     await user.click(screen.getByRole("button", { name: "新增镜像版本" }));
 
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ kind: "version", sourceId: "a".repeat(32), tag: "20260917-a" }));
+  });
+
+  it("新增版本后提示由执行网关使用，而不是回到项目选择", async () => {
+    const user = userEvent.setup();
+    render(<WorkerImageCatalogForm sources={[{ id: "a".repeat(32), name: "正式 Worker", repository: "registry.example.com/worker", versions: [] }]} action={vi.fn().mockResolvedValue({ ok: true })} />);
+
+    await user.selectOptions(screen.getByLabelText("镜像来源"), "a".repeat(32));
+    await user.type(screen.getByLabelText("镜像 Tag"), "20260917-a");
+    await user.type(screen.getByLabelText("镜像 Digest"), `sha256:${"b".repeat(64)}`);
+    await user.click(screen.getByRole("button", { name: "新增镜像版本" }));
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("执行网关");
+    expect(status.textContent).not.toContain("在项目中选择");
   });
 
   it("按镜像来源筛选版本，并用表格和短按钮管理状态", async () => {
@@ -91,12 +112,12 @@ describe("WorkerImageCatalogForm", () => {
     expect(screen.getByText("20260917-a")).toBeTruthy();
     expect(screen.queryByText("20260918-company")).toBeNull();
 
-    const activeRow = screen.getByText("20260917-a").closest("tr")!;
+    const activeRow = screen.getByText("20260917-a").closest<HTMLElement>('[role="row"]')!;
     await user.click(within(activeRow).getByRole("button", { name: "禁用" }));
     expect(save).toHaveBeenCalledWith({ kind: "version-status", versionId: activeVersionId, status: "disabled" });
     expect(await screen.findByText("镜像版本已禁用")).toBeTruthy();
 
-    const disabledRow = screen.getByText("20260917-b").closest("tr")!;
+    const disabledRow = screen.getByText("20260917-b").closest<HTMLElement>('[role="row"]')!;
     await user.click(within(disabledRow).getByRole("button", { name: "启用" }));
     expect(save).toHaveBeenCalledWith({ kind: "version-status", versionId: disabledVersionId, status: "active" });
     expect(await screen.findByText("镜像版本已启用")).toBeTruthy();

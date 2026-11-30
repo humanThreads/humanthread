@@ -2,13 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../lib/workbench/workbench-route-auth", () => ({
-  requireWorkbenchSession: vi.fn().mockResolvedValue({
+  requireWorkbenchIdentity: vi.fn().mockResolvedValue({
     session: {
       context: { userId: "user_owner", teamId: "team_1" },
-      loginEmail: "alice@example.com",
+      loginEmail: "caoty@example.com",
       account: {
-        name: "Alice",
-        email: "alice@example.com",
+        name: "Caoty",
+        email: "caoty@example.com",
         status: "active",
         avatarUrl: null,
         avatarUpdatedAt: null,
@@ -23,8 +23,8 @@ vi.mock("../../lib/workbench/workbench-settings-context", () => ({
   getWorkbenchSettingsContext: vi.fn().mockResolvedValue({
     user: {
       id: "user_owner",
-      name: "Alice",
-      email: "alice@example.com",
+      name: "Caoty",
+      email: "caoty@example.com",
       avatarUrl: null,
       status: "active",
     },
@@ -57,6 +57,8 @@ describe("settings overview page", () => {
     expect(markup).toContain("HumanThread");
     expect(markup).toContain("owner");
     expect(markup).toContain("平台设置");
+    expect(markup).not.toContain("Linux Worker");
+    expect(markup).not.toContain("/settings/workers");
     expect(markup).not.toContain("通知偏好");
     expect(markup).not.toContain("SSO");
   });

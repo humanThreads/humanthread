@@ -2,10 +2,64 @@ import { describe, expect, it } from "vitest";
 import {
   createLoopDraftRequestSchema,
   disableLoopBindingRequestSchema,
+  loopApiError,
   loopBindingRequestSchema,
   projectWorkerResourceRequestSchema,
   loopDefinitionLifecycleRequestSchema,
 } from "./loop-definition-contracts";
+import { LOOP_CONFIGURATION_WAIT_DTO_SCHEMA_VERSION, buildLoopConfigurationWaitDto } from "@humanthread/shared";
+
+describe("Loop permission repair contracts", () => {
+  it("returns a stable, repairable denial without exposing credentials or topology", () => {
+    const error = Object.assign(new Error("Resource policy denied"), {
+      code: "resource_policy_invalid",
+      projectId: "project_1",
+      configurationVersion: "policy:sha256:resource",
+      credentials: { token: "must-not-leak" },
+      connection: "postgresql://user:password@database.internal/app",
+    });
+
+    const response = loopApiError(error);
+
+    expect(response).toEqual({
+      status: 409,
+      body: {
+        ok: false,
+        code: "resource_policy_invalid",
+        error: "项目资源策略无效，请重新保存策略后继续。",
+        repair: {
+          schemaVersion: LOOP_CONFIGURATION_WAIT_DTO_SCHEMA_VERSION,
+          code: "resource_policy_invalid",
+          waitingReason: "resource_policy_invalid",
+          repairAction: "通过执行网关核对项目执行资源后重试",
+          configurationVersion: "policy:sha256:resource",
+          repairRoute: "/projects/project_1/settings?tab=overview",
+        },
+      },
+    });
+    expect(JSON.stringify(response)).not.toContain("must-not-leak");
+    expect(JSON.stringify(response)).not.toContain("password");
+  });
+
+  it("keeps permission without a resource-policy reason as a generic forbidden response", () => {
+    expect(loopApiError(Object.assign(new Error("Project access denied"), { code: "authorization_denied" }))).toEqual({
+      status: 403,
+      body: { ok: false, code: "authorization_denied", error: "Project access denied" },
+    });
+  });
+
+  it("locks the permission repair shape to the shared wait projection", () => {
+    expect(buildLoopConfigurationWaitDto({
+      waitingReason: "network_not_allowed",
+      configurationVersion: "policy:sha256:resource",
+      projectId: "project_1",
+    })).toMatchObject({
+      code: "network_not_allowed",
+      repairRoute: "/projects/project_1/settings?tab=overview",
+      configurationVersion: "policy:sha256:resource",
+    });
+  });
+});
 
 const request = {
   commandId: "bind_1",
@@ -48,10 +102,31 @@ describe("Loop binding contracts", () => {
   });
 
   it("keeps branch policy at the Project boundary", () => {
+    const resourcePolicy = {
+      schemaVersion: 1,
+      allowedWorkerPoolIds: ["a".repeat(32)],
+      allowedPackageVersions: [],
+      limits: {
+        maxConcurrency: 2,
+        maxCpu: 8,
+        maxMemoryMb: 16_384,
+        maxGpu: 1,
+        maxDurationMs: 3_600_000,
+        maxCostUsd: 10,
+      },
+      network: { mode: "none", targets: [] },
+      dataBoundaries: {
+        allowedAssetKinds: ["text", "image"],
+        desktopCrossProjectRead: false,
+        allowedSecretScopes: ["project"],
+      },
+      approval: { requiredForNewPermissions: true, requiredForProduction: true },
+    };
     const workerResource = {
       commandId: "worker_resource_1",
       expectedVersion: 1,
       workerPoolId: "a".repeat(32),
+      resourcePolicy,
       workerRepositoryUrl: "https://git.example.com/acme/project.git",
       workerBranchPolicy: { allowedBranches: ["2026-HUMANTHR*"] },
     };
@@ -59,6 +134,18 @@ describe("Loop binding contracts", () => {
     expect(projectWorkerResourceRequestSchema.safeParse({
       ...workerResource,
       workerBranchPolicy: { allowedBranches: ["feature name"] },
+    }).success).toBe(false);
+    expect(projectWorkerResourceRequestSchema.safeParse({
+      ...workerResource,
+      resourcePolicy: { ...resourcePolicy, allowedWorkerPoolIds: [] },
+    }).success).toBe(false);
+    expect(projectWorkerResourceRequestSchema.safeParse({
+      ...workerResource,
+      resourcePolicy: { ...resourcePolicy, allowedWorkerPoolIds: ["b".repeat(32)] },
+    }).success).toBe(false);
+    expect(projectWorkerResourceRequestSchema.safeParse({
+      ...workerResource,
+      resourcePolicy: { ...resourcePolicy, schemaVersion: 2 },
     }).success).toBe(false);
     expect(loopBindingRequestSchema.safeParse({
       ...request,

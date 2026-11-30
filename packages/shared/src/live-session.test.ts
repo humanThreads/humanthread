@@ -157,7 +157,7 @@ describe("LiveSession contracts", () => {
       projectId: "project_1",
       taskId: "task_1",
       executionPolicy: "direct",
-      relayUrl: "ws://localhost:3000/live-session/execution",
+      relayUrl: "wss://internal.example.com/live-session/execution",
       authorization: "lst1.payload.signature",
       initialCols: 120,
       initialRows: 36,
@@ -172,11 +172,12 @@ describe("LiveSession contracts", () => {
       projectId: "project_1",
       taskId: null,
       executionPolicy: "direct",
-      relayUrl: "ws://localhost:3000/live-session/execution",
+      relayUrl: "wss://internal.example.com/live-session/execution",
       authorization: "lst1.payload.signature",
       initialCols: 120,
       initialRows: 36,
       runtime: {
+        provider: "deepseek",
         endpoint: "https://model.example.com/v1",
         apiKey: "model-key",
         model: "gpt-5.6-sol",
@@ -185,6 +186,7 @@ describe("LiveSession contracts", () => {
     });
 
     expect(dispatch.runtime).toEqual({
+      provider: "deepseek",
       endpoint: "https://model.example.com/v1",
       apiKey: "model-key",
       model: "gpt-5.6-sol",
@@ -229,6 +231,41 @@ describe("live session model selection", () => {
     });
   });
 
+  it("carries the selected harness provider without defaulting it on the wire", () => {
+    const claude = createLiveSessionInputSchema.parse({
+      ...base,
+      modelSelection: {
+        provider: "claude",
+        siteId: "b".repeat(32),
+        model: "claude-sonnet",
+        reasoningEffort: "high",
+      },
+    });
+    expect(claude.modelSelection).toMatchObject({ provider: "claude" });
+
+    const legacy = createLiveSessionInputSchema.parse({
+      ...base,
+      modelSelection: {
+        siteId: "b".repeat(32),
+        model: "gpt-5.6-terra",
+        reasoningEffort: "high",
+      },
+    });
+    expect(legacy.modelSelection && "provider" in legacy.modelSelection).toBe(false);
+  });
+
+  it("rejects an unsupported selected provider", () => {
+    expect(createLiveSessionInputSchema.safeParse({
+      ...base,
+      modelSelection: {
+        provider: "openai",
+        siteId: "b".repeat(32),
+        model: "m",
+        reasoningEffort: "high",
+      },
+    }).success).toBe(false);
+  });
+
   it("treats an omitted selection as absent rather than rejecting the call", () => {
     const parsed = createLiveSessionInputSchema.parse(base);
     // Both absent and null mean "use the resolved default"; callers may send
@@ -267,7 +304,7 @@ describe("live session model selection", () => {
       projectId: "project_1",
       taskId: null,
       executionPolicy: "direct",
-      relayUrl: "ws://localhost:3000/live-session/execution",
+      relayUrl: "wss://www.humanthread.cn/live-session/execution",
       authorization: "ticket",
       initialCols: 120,
       initialRows: 36,

@@ -17,7 +17,7 @@ export async function GET(request: Request): Promise<Response> {
       if (!projectId) return errorResponse(400, "model_options_project_required", "Worker model options require a project");
       await control.authorizeProject({ userId: actor.userId, projectId });
       const sites = await control.listModelSites({ userId: actor.userId, projectId });
-      let resolved: { siteId: string; model: string; reasoningEffort: string } | null = null;
+      let resolved: { provider: "codex" | "deepseek" | "claude"; siteId: string; model: string; reasoningEffort: string } | null = null;
       let unavailableReason: string | null = null;
       try {
         const runtime = await control.resolveDirectWorkerRuntime({ projectId });
@@ -25,6 +25,7 @@ export async function GET(request: Request): Promise<Response> {
         // this route. The site id is recovered by matching the resolved site.
         const matched = sites.find((site) => site.models.some((entry) => entry.name === runtime.model));
         resolved = {
+          provider: runtime.provider,
           siteId: matched?.id ?? sites[0]?.id ?? "",
           model: runtime.model,
           reasoningEffort: runtime.reasoningEffort,
@@ -35,7 +36,7 @@ export async function GET(request: Request): Promise<Response> {
       return Response.json({
         ok: true,
         result: {
-          sites: sites.map((site) => ({ id: site.id, name: site.name, models: site.models })),
+          sites: sites.map((site) => ({ id: site.id, name: site.name, provider: site.provider, models: site.models })),
           default: unavailableReason ? null : resolved,
           defaultSource: unavailableReason ? null : "project-binding",
           unavailableReason,

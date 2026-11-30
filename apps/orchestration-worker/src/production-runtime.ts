@@ -1,26 +1,41 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  activateGatewayExecutionTarget,
   activateLoopNode,
   acknowledgeLoopNotificationProjection,
   assertCanReadTask,
   assertCanWriteProject,
   claimPlatformLoopAttempt,
+  cleanupWorkerClaimScanCursors,
   completeLoopNode,
   createOutboxPublisherStore,
+  expireUnclaimedGatewayAssignments,
+  parseGatewayExecutionTarget,
   parsePublishedLoopVersionGraph,
   prisma,
   publishOutboxBatch,
+  readGatewayExecutionReadiness,
   recoverOrphanedGraphNode,
   reserveEffectExecution,
+  routeGateDecision,
   resumeLoopNodeAfterConfiguration,
+  resumeDueWorkerPluginWait,
   resumeWaitingLoopNode,
   resolveEffectExecution,
+  resolveProjectPluginExecutionFacts,
   waitForLoopNodeConfiguration,
   updateDocumentIdempotently,
+  isAttemptAbandonedByWorker,
+  isWorkerProcessStillAlive,
+  readTerminalAttemptEventAt,
+  WORKER_ATTEMPT_ABANDONED_REASON,
   waitPlatformLoopAttempt,
   workerResourceScopeWhere,
+  type ActivateGatewayExecutionTargetInput,
+  type ActivateGatewayExecutionTargetResult,
   type ActivateLoopNodeInput,
   type LoopConfigurationReadinessEvidence,
+  type TerminalAttemptEventDb,
 } from "@humanthread/db";
 import {
   evaluateAutomationGrant,
@@ -30,14 +45,18 @@ import {
   parseRunGraphSnapshotV2,
   readLoopGraphFeatureFlags,
   reconcileLiveAutomationGrants,
+  readHumanGateRecommendation,
   type AutomationAction,
 } from "@humanthread/orchestration-core";
 import {
   projectRepositoryConfigurationSchema,
+  repositoryConfigurationAllowsRun,
+  workerExecutionSnapshotSchema,
   type LoopConfigurationWaitingReason,
 } from "@humanthread/shared";
 import { dispatchReadyNode } from "./loop-dispatcher";
 import { handleTaskEventForLoopBindings } from "./loop-task-trigger";
+import { handleLoopContinuationEvent } from "./loop-continuation";
 import {
   executePlatformLoopAttempt,
   type PlatformExecutionMessage,
@@ -53,13 +72,33 @@ import { handleChildLoopTerminalEvent, invokeTaskScopedChildLoop } from "./task-
 import { recoverExpiredRuns } from "./recovery";
 import { createWorkerIteration, readWorkerFlags } from "./runtime";
 import { handleTaskDevelopmentLoopEvent } from "./task-development-loop";
+import { handleSmartTeamExecutionEvent } from "./smart-team-execution";
 import { handleMilestoneReleaseEvent } from "./milestone-release-trigger";
 import { handleReleasePlanLoopEvent } from "@humanthread/db";
 import { claimDueTaskReminders, deliverDueTaskReminders, type ClaimedTaskReminder } from "./task-reminders";
 import { runScheduledTaskIteration } from "./scheduled-task-runner";
 import { createRepositoryVerificationHandler } from "./repository-verification";
+import { ensureLoopRepairTasks } from "./loop-repair-task";
 
-export function createProductionWorkerIteration(environment: NodeJS.ProcessEnv = process.env) {
+/** 每进程门控；不是跨实例全局清理配额。失败同样冷却一小时。 */
+export function createWorkerCursorCleanupGate(cleanup = cleanupWorkerClaimScanCursors) {
+  let nextEligibleAt = -Infinity;
+  let inFlight: Promise<void> | undefined;
+  return async (now: Date): Promise<void> => {
+    const timestamp = now instanceof Date ? now.getTime() : NaN;
+    if (!Number.isFinite(timestamp)) throw new Error("Invalid Worker cursor cleanup time");
+    if (inFlight) return inFlight;
+    if (timestamp < nextEligibleAt) return;
+    nextEligibleAt = timestamp + 60 * 60 * 1000;
+    inFlight = (async () => {
+      await cleanup({ now });
+    })();
+    try { await inFlight; } finally { inFlight = undefined; }
+  };
+}
+
+export function createProductionWorkerIteration(environment: NodeJS.ProcessEnv = process.env, signal?: AbortSignal) {
+  const cleanupCursors = createWorkerCursorCleanupGate();
   const flags = readWorkerFlags(environment);
   const graphFlags = readLoopGraphFeatureFlags(environment);
   const platformExecutionEnabled = flags.loop && graphFlags.graphV1;
@@ -78,6 +117,8 @@ export function createProductionWorkerIteration(environment: NodeJS.ProcessEnv =
   > = {
     "orchestration.event": [
       (payload) => handleTaskEventForLoopBindings(payload).then(() => undefined),
+      (payload) => handleLoopContinuationEvent(payload).then(() => undefined),
+      (payload) => handleSmartTeamExecutionEvent(payload).then(() => undefined),
       (payload) => handleTaskDevelopmentLoopEvent(payload).then(() => undefined),
       (payload) => handleMilestoneReleaseEvent(payload).then(() => undefined),
       (payload) => handleChildLoopTerminalEvent(payload).then(() => undefined),
@@ -141,7 +182,16 @@ export function createProductionWorkerIteration(environment: NodeJS.ProcessEnv =
   }
   const routeOutbox = createOutboxTopicRouter(outboxHandlers);
   return createWorkerIteration({
+    ...(signal ? { signal } : {}),
     flags: { ...flags, loop: flags.loop && graphFlags.graphV1 },
+    maintenance: (dispatchSignal) => dispatchQueuedKnowledgeIndexJobs({
+      signal: dispatchSignal,
+      indexerUrl: environment.HUMANTHREAD_KNOWLEDGE_INDEXER_URL ?? "",
+      ...(environment.HUMANTHREAD_KNOWLEDGE_INDEXER_TOKEN ? { token: environment.HUMANTHREAD_KNOWLEDGE_INDEXER_TOKEN } : {}),
+      concurrency: Number(environment.HUMANTHREAD_KNOWLEDGE_INDEX_DISPATCH_CONCURRENCY ?? "2"),
+      budgetMs: Number(environment.HUMANTHREAD_KNOWLEDGE_INDEX_DISPATCH_BUDGET_MS ?? "5000"),
+    }),
+    onMaintenanceError: (failureType) => console.error(failureType),
     publishOutbox: () => {
       const now = new Date();
       return publishOutboxBatch({
@@ -226,8 +276,8 @@ export function createProductionWorkerIteration(environment: NodeJS.ProcessEnv =
     scheduleScheduledTasks: () => runScheduledTaskIteration(new Date()),
     scheduleLoops: async () => {
       const now = new Date();
+      await ensureLoopRepairTasks({ limit: 100, now });
       await runDueKnowledgeSchedules({ now });
-      await dispatchQueuedKnowledgeIndexJobs({});
       await expirePendingRuntimeSafetyApprovals(now);
       await resumeDueLoopWaits({ limit: 100, now }, {
         loadWaiting: ({ limit, now: scanNow }) => loadWaitingLoopCandidates(
@@ -238,6 +288,10 @@ export function createProductionWorkerIteration(environment: NodeJS.ProcessEnv =
           ...input,
           actor: { type: "system", id: "loop-wait-resumer" },
         }).then(() => undefined),
+        resumePluginWait: (input) => resumeDueWorkerPluginWait({
+          ...input,
+          actor: { type: "system", id: "plugin-wait-resumer" },
+        }),
       });
       await resumeWaitingConfigurationNodes({
         limit: 100,
@@ -257,14 +311,32 @@ export function createProductionWorkerIteration(environment: NodeJS.ProcessEnv =
         dispatch: (candidate, assignment) => dispatchProductionReadyNode(candidate, assignment),
       });
     },
-    recover: () => recoverExpiredRuns({
-      now: new Date(),
-      loadExpired: (now) => prisma.agentRun.findMany({
-        where: { status: { in: ["claimed", "starting", "running", "waiting_approval"] }, leaseExpiresAt: { lte: now } },
-        select: { id: true, loopRunId: true, leaseGeneration: true, workerId: true },
-      }),
-      recoverAtomically: (input) => recoverExpiredRunAtomically(input),
-    }),
+    recover: async () => {
+      const now = new Date();
+      // Unclaimed gateway assignments fail closed here: the Attempt gets the
+      // stable timeout code and the NodeRun returns to Ready for the scheduler.
+      const gateway = await expireUnclaimedGatewayAssignments({ now });
+      const expired = await recoverExpiredRuns({
+        now,
+        loadExpired: (at) => prisma.agentRun.findMany({
+          where: {
+            status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
+            leaseExpiresAt: { lte: at },
+          },
+          select: {
+            id: true,
+            loopRunId: true,
+            leaseGeneration: true,
+            workerId: true,
+            linuxWorkerPoolSessionId: true,
+            workerProcessEpoch: true,
+          },
+        }),
+        recoverAtomically: (input) => recoverExpiredRunAtomically(input),
+      });
+      await cleanupCursors(now);
+      return { ...expired, gateway };
+    },
   });
 }
 
@@ -282,6 +354,7 @@ interface RuntimeSafetyApprovalExpiryTransaction {
 }
 
 interface RuntimeSafetyApprovalExpiryDb {
+  approvalRequest: Pick<RuntimeSafetyApprovalExpiryTransaction["approvalRequest"], "findMany">;
   $transaction<T>(
     callback: (transaction: RuntimeSafetyApprovalExpiryTransaction) => Promise<T>,
   ): Promise<T>;
@@ -291,28 +364,25 @@ export async function expirePendingRuntimeSafetyApprovals(
   now: Date,
   db: RuntimeSafetyApprovalExpiryDb = prisma as unknown as RuntimeSafetyApprovalExpiryDb,
 ): Promise<{ expired: number }> {
-  return db.$transaction(async (tx) => {
-    const approvals = await tx.approvalRequest.findMany({
-      where: {
-        type: "loop_runtime_safety",
-        status: "pending",
-        expiresAt: { lte: now },
-      },
-      select: { id: true, loopRunId: true, loopNodeRunId: true },
-    });
-    let expired = 0;
-    for (const approval of approvals) {
+  const approvals = await db.approvalRequest.findMany({
+    where: { type: "loop_runtime_safety", status: "pending", expiresAt: { lte: now } },
+    orderBy: [{ expiresAt: "asc" }, { id: "asc" }],
+    take: 100,
+    select: { id: true, loopRunId: true, loopNodeRunId: true },
+  });
+  let expired = 0;
+  for (const approval of approvals) {
+    expired += await db.$transaction(async (tx) => {
       const result = await tx.approvalRequest.updateMany({
-        where: { id: approval.id, status: "pending" },
+        where: { id: approval.id, status: "pending", type: "loop_runtime_safety", expiresAt: { lte: now } },
         data: {
           status: "expired",
           decidedAt: now,
           decisionReason: "runtime_safety_expired",
         },
       });
-      if (result.count !== 1) continue;
-      expired += 1;
-      if (!approval.loopRunId || !approval.loopNodeRunId) continue;
+      if (result.count !== 1) return 0;
+      if (!approval.loopRunId || !approval.loopNodeRunId) return 1;
       await tx.loopNodeRun.updateMany({
         where: {
           id: approval.loopNodeRunId,
@@ -336,9 +406,10 @@ export async function expirePendingRuntimeSafetyApprovals(
           projectionVersion: { increment: 1 },
         },
       });
-    }
-    return { expired };
-  });
+      return 1;
+    });
+  }
+  return { expired };
 }
 
 interface ProductionLoopDispatchTransaction {
@@ -349,7 +420,25 @@ interface ProductionLoopDispatchTransaction {
 
 interface ProductionLoopDispatchDependencies {
   activate(input: ActivateLoopNodeInput): Promise<unknown>;
+  /**
+   * Gateway activation owns its own CAS: it either creates the queued AgentRun
+   * or reports the gateway as offline so the node can park without a lease.
+   */
+  activateGatewayExecutionTarget?(
+    input: ActivateGatewayExecutionTargetInput,
+  ): Promise<ActivateGatewayExecutionTargetResult>;
   waitForConfiguration?(input: Parameters<typeof waitForLoopNodeConfiguration>[0]): Promise<unknown>;
+  routeHumanGate?(input: {
+    loopRunId: string;
+    nodeRunId: string;
+    outcome: "pass" | "rework" | "reject";
+    selectedEdgeId: string;
+    targetNodeId?: string;
+    reasonCode: string;
+    summary: string;
+    commandId: string;
+    occurredAt: Date;
+  }): Promise<unknown>;
   db: {
     $transaction<T>(
       callback: (transaction: ProductionLoopDispatchTransaction) => Promise<T>,
@@ -359,7 +448,28 @@ interface ProductionLoopDispatchDependencies {
 
 const PRODUCTION_LOOP_DISPATCH_DEPENDENCIES: ProductionLoopDispatchDependencies = {
   activate: (input) => activateLoopNode(input),
+  activateGatewayExecutionTarget: (input) => activateGatewayExecutionTarget(input),
   waitForConfiguration: (input) => waitForLoopNodeConfiguration(input),
+  routeHumanGate: (input) => routeGateDecision({
+    command: {
+      commandId: input.commandId,
+      correlationId: `loop:${input.loopRunId}`,
+      actor: { type: "system", id: "loop-auto-adopt" },
+      payload: { nodeRunId: input.nodeRunId, autoAdopted: true },
+      issuedAt: input.occurredAt,
+    },
+    loopRunId: input.loopRunId,
+    loopNodeRunId: input.nodeRunId,
+    decision: {
+      outcome: input.outcome,
+      reasonCode: input.reasonCode,
+      message: input.summary,
+      evidenceRefs: [],
+      selectedEdgeId: input.selectedEdgeId,
+      ...(input.targetNodeId === undefined ? {} : { targetNodeId: input.targetNodeId }),
+    },
+    autoAdopted: true,
+  }),
   db: prisma as unknown as ProductionLoopDispatchDependencies["db"],
 };
 
@@ -368,8 +478,39 @@ export async function dispatchProductionReadyNode(
   assignment: ActivateLoopNodeInput,
   dependencies: ProductionLoopDispatchDependencies = PRODUCTION_LOOP_DISPATCH_DEPENDENCIES,
 ) {
+  if (candidate.executionGateway) {
+    const gateway = await (dependencies.activateGatewayExecutionTarget ?? activateGatewayExecutionTarget)({
+      loopRunId: candidate.loopRunId,
+      projectId: candidate.projectId,
+      nodeRunId: candidate.nodeRunId,
+      nodeRunVersion: candidate.nodeRunVersion,
+      nodeKey: candidate.nodeKey,
+      activationNo: candidate.activationNo,
+      attemptCount: candidate.attemptCount,
+      inputSnapshot: candidate.inputSnapshot,
+      occurredAt: assignment.occurredAt,
+      correlationId: assignment.correlationId,
+      actor: assignment.actor,
+    });
+    if (gateway.status === "waiting_configuration") {
+      return (dependencies.waitForConfiguration ?? waitForLoopNodeConfiguration)({
+        loopRunId: candidate.loopRunId,
+        nodeRunId: candidate.nodeRunId,
+        nodeRunVersion: candidate.nodeRunVersion,
+        projectId: candidate.projectId,
+        recipientUserId: gateway.recipientUserId,
+        waitingReason: gateway.reason,
+        configurationVersion: gateway.configurationVersion,
+        evidence: configurationEvidence({ ...gateway.evidence }),
+        occurredAt: assignment.occurredAt,
+        correlationId: assignment.correlationId,
+        actor: assignment.actor,
+      });
+    }
+    return gateway;
+  }
   if (
-    candidate.node.type === "agent_action"
+    (candidate.node.type === "agent_action" || candidate.node.type === "extension_action")
     && candidate.localExecutionReadiness
     && !candidate.localExecutionReadiness.ready
   ) {
@@ -406,10 +547,15 @@ export async function dispatchProductionReadyNode(
     ...(candidate.humanGateRoutes === undefined
       ? {}
       : { humanGateRoutes: candidate.humanGateRoutes }),
+    ...(candidate.autoAdoptRecommendation === undefined
+      ? {}
+      : { autoAdoptRecommendation: candidate.autoAdoptRecommendation }),
+    ...(candidate.recommendation === undefined ? {} : { recommendation: candidate.recommendation }),
     now: assignment.occurredAt,
   }, {
     transaction: (callback) => dependencies.db.$transaction(callback),
     createAssignment: () => dependencies.activate(assignment),
+    routeHumanGate: (input) => (dependencies.routeHumanGate ?? PRODUCTION_LOOP_DISPATCH_DEPENDENCIES.routeHumanGate!)(input),
     createApproval: (approval, transaction) => requireDispatchTransaction(transaction)
       .approvalRequest.create({ data: approval }),
     updateNode: (input, transaction) => requireDispatchTransaction(transaction)
@@ -603,6 +749,10 @@ function readinessConfigurationVersion(evidence: LoopConfigurationReadinessEvide
     evidence.workspaceConfigurationVersion,
     evidence.automationGrantId,
     evidence.automationGrantVersion,
+    "pluginPackageId" in evidence ? evidence.pluginPackageId ?? null : null,
+    "pluginVersion" in evidence ? evidence.pluginVersion ?? null : null,
+    "pluginDigest" in evidence ? evidence.pluginDigest ?? null : null,
+    "pluginScanStatus" in evidence ? evidence.pluginScanStatus ?? null : null,
   ])).digest("hex");
   return `configuration:${digest}`;
 }
@@ -646,6 +796,13 @@ function nullableText(value: unknown, name: string, maxLength: number): string |
 
 function requiresRuntimeSafety(node: ReadyLoopNodeCandidate["node"]): boolean {
   return node.type === "agent_action" || node.type === "platform_action";
+}
+
+function readAutoAdoptRecommendation(policySnapshot: unknown): boolean {
+  return policySnapshot !== null
+    && typeof policySnapshot === "object"
+    && !Array.isArray(policySnapshot)
+    && Reflect.get(policySnapshot, "autoAdoptRecommendation") === true;
 }
 
 function defaultPolicyDecision(
@@ -851,10 +1008,34 @@ interface LocalExecutionReadinessDb {
   };
 }
 
+type PluginExecutionLocator = {
+  companyId: string;
+  packageId: string;
+  version: string;
+  digest: string;
+  nodeType: string;
+  projectGrantId: string;
+};
+
+type PluginReadinessFacts = {
+  projectId: string;
+  projectGrantId: string;
+  packageId: string;
+  version: string;
+  digest: string;
+  nodeType: string;
+  pluginPackage: { scanStatus: "passed" | "pending_scan" };
+};
+
 const WORKER_HEARTBEAT_TIMEOUT_MS = 60_000;
 
 export async function loadPersistedLocalExecutionReadiness(
-  input: { loopRunId: string; nodeRunId: string; now: Date },
+  input: {
+    loopRunId: string;
+    nodeRunId: string;
+    now: Date;
+    resolvePluginFacts?: (locator: PluginExecutionLocator, now: Date) => Promise<PluginReadinessFacts | null>;
+  },
   db: LocalExecutionReadinessDb = prisma as unknown as LocalExecutionReadinessDb,
 ): Promise<{ recipientUserId: string; readiness: LocalExecutionReadiness }> {
   const rowValue = await db.loopNodeRun.findUnique({
@@ -869,6 +1050,9 @@ export async function loadPersistedLocalExecutionReadiness(
           bindingSnapshot: true,
           executionSnapshot: true,
           grantSnapshot: true,
+          loopVersionId: true,
+          runGraphSnapshot: true,
+          loopVersion: { select: { id: true, graph: true } },
           project: {
             select: {
               spaceId: true,
@@ -889,15 +1073,57 @@ export async function loadPersistedLocalExecutionReadiness(
   const projectId = requiredText(run.projectId, "Local execution projectId", 64);
   const project = requireRecord(run.project, "Local execution Project is invalid");
   const spaceId = requiredText(project.spaceId, "Local execution spaceId", 96);
+  const loopVersionId = typeof run.loopVersionId === "string" ? run.loopVersionId : null;
+  const loopVersion = loopVersionId && run.loopVersion && typeof run.loopVersion === "object" && !Array.isArray(run.loopVersion)
+    ? run.loopVersion as Record<string, unknown>
+    : null;
+  const exactGraph = loopVersionId && loopVersion?.id === loopVersionId
+    ? resolveReadyLoopGraph({
+        loopVersionId,
+        runGraphSnapshot: run.runGraphSnapshot,
+        publishedGraph: loopVersion.graph,
+      })
+    : null;
+  const node = exactGraph?.nodes.find((candidate) => candidate.key === nodeKey) ?? null;
+  const isExtension = node?.type === "extension_action";
   const binding = parseLocalExecutionBinding(run.bindingSnapshot);
   const executionTarget = parsePersistedExecutionTarget(run.executionSnapshot);
   const recipientUserId = requiredText(binding.createdByUserId, "Loop binding creator", 64);
+  if (executionTarget?.type === "execution_gateway") {
+    // Gateway nodes run on the company execution gateway, so local device,
+    // Agent Profile and workspace readiness do not apply. Readiness is derived
+    // from the bound HA group and its live leader heartbeat.
+    // start/end are terminal control nodes; the graph runner may probe their
+    // readiness before activating the first agent_action. They do not execute
+    // on the Worker, so only reject action nodes that are neither agent nor
+    // graph control.
+    if (node !== null && !["agent_action", "start", "end"].includes(node.type)) {
+      throw configurationRequired("Gateway execution supports only Agent action nodes");
+    }
+    return {
+      recipientUserId,
+      readiness: await readGatewayExecutionReadiness({
+        projectId,
+        executionSnapshot: run.executionSnapshot,
+        bindingSnapshot: run.bindingSnapshot,
+        now: input.now,
+      }, { db: db as never }),
+    };
+  }
+  const executionRecord = run.executionSnapshot && typeof run.executionSnapshot === "object" && !Array.isArray(run.executionSnapshot)
+    ? run.executionSnapshot as Record<string, unknown>
+    : null;
+  const parsedPlugin = executionRecord?.plugin === undefined
+    ? null
+    : workerExecutionSnapshotSchema.shape.plugin.safeParse(executionRecord.plugin);
+  const frozenPlugin = parsedPlugin?.success ? parsedPlugin.data ?? null : null;
+  const malformedPlugin = parsedPlugin !== null && !parsedPlugin.success;
   if (executionTarget?.type === "linux_worker_pool" || (!executionTarget && binding.workerExecution)) {
     if (executionTarget?.type === "linux_worker_pool" && binding.workerExecution?.workerPoolId !== executionTarget.workerPoolId) {
       throw configurationRequired("Selected Linux Worker Pool does not match the Run configuration");
     }
     if (!binding.workerExecution) throw configurationRequired("Linux Worker configuration is missing");
-    if (!binding.workerExecution.workerStageConfigurations[nodeKey]) {
+    if (!isExtension && !frozenPlugin && !binding.workerExecution.workerStageConfigurations[nodeKey]) {
       throw configurationRequired("Linux Worker stage configuration is missing");
     }
     const projectWorkerScope = workerScopeForProject(project);
@@ -918,7 +1144,7 @@ export async function loadPersistedLocalExecutionReadiness(
             lastSeenAt: true,
             linuxRuns: {
               where: {
-                status: { in: ["claimed", "starting", "running", "waiting_approval"] },
+                status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
                 leaseExpiresAt: { gt: input.now },
               },
               select: { id: true },
@@ -927,14 +1153,82 @@ export async function loadPersistedLocalExecutionReadiness(
         },
       },
     });
+    const extensionExecution = isExtension || Boolean(frozenPlugin) || malformedPlugin;
+    let pluginReadiness: Pick<LocalExecutionReadiness, "reason"> | null = malformedPlugin
+      ? { reason: "plugin_installation_unavailable" }
+      : extensionExecution && !frozenPlugin
+        ? { reason: "plugin_grant_missing" }
+        : null;
+    let scanEvidence: Record<string, unknown> = {};
+    if (frozenPlugin) {
+      const companyId = project.companyId;
+      if (typeof companyId !== "string" || companyId.trim() === "") {
+        pluginReadiness = { reason: "plugin_grant_missing" };
+      } else {
+        const locator = {
+          companyId,
+          packageId: frozenPlugin.packageId,
+          version: frozenPlugin.version,
+          digest: frozenPlugin.digest,
+          nodeType: frozenPlugin.nodeType,
+          projectGrantId: frozenPlugin.projectGrantId,
+        };
+        const resolveFacts = input.resolvePluginFacts ?? ((candidate, at) => resolveProjectPluginExecutionFacts({
+          ...candidate,
+          projectId,
+          now: at,
+          expiresAt: new Date(at.getTime() + 60_000),
+        }, {
+          db: db as never,
+          createId: () => {
+            throw new Error("Plugin fact resolution must not create identifiers");
+          },
+          verifySignature: () => {
+            throw new Error("Plugin fact resolution must not verify signatures");
+          },
+        }));
+        const facts = await resolveFacts(locator, input.now);
+        if (!facts
+          || facts.projectId !== projectId
+          || facts.projectGrantId !== locator.projectGrantId
+          || facts.packageId !== locator.packageId
+          || facts.version !== locator.version
+          || facts.digest !== locator.digest
+          || facts.nodeType !== locator.nodeType) {
+          pluginReadiness = { reason: "plugin_installation_unavailable" };
+        } else if (facts.pluginPackage.scanStatus !== "passed") {
+          pluginReadiness = { reason: "plugin_scan_pending" };
+        }
+        scanEvidence = {
+          pluginPackageId: locator.packageId,
+          pluginVersion: locator.version,
+          pluginDigest: locator.digest,
+          pluginScanStatus: facts?.pluginPackage.scanStatus ?? "unavailable",
+        };
+      }
+    }
+    const readiness = evaluateLinuxWorkerExecutionReadiness({
+      binding,
+      pool,
+      repositoryConfiguration: project.repositoryConfiguration,
+      now: input.now,
+    });
+    const evidence = { ...readiness.evidence, ...scanEvidence };
     return {
       recipientUserId,
-      readiness: evaluateLinuxWorkerExecutionReadiness({
-        binding,
-        pool,
-        repositoryConfiguration: project.repositoryConfiguration,
-        now: input.now,
-      }),
+      readiness: pluginReadiness?.reason
+        ? {
+            ...readiness,
+            ready: false,
+            reason: pluginReadiness.reason,
+            configurationVersion: readinessConfigurationVersion(evidence),
+            evidence,
+          }
+        : {
+            ...readiness,
+            configurationVersion: readinessConfigurationVersion(evidence),
+            evidence,
+          },
     };
   }
   const requestedProfileId = executionTarget?.type === "local_agent"
@@ -1097,7 +1391,10 @@ function parseLocalExecutionBinding(value: unknown): LocalExecutionBinding & { c
 function parsePersistedExecutionTarget(value: unknown):
   | { type: "local_agent"; agentProfileId: string }
   | { type: "linux_worker_pool"; workerPoolId: string }
+  | { type: "execution_gateway"; companyId: string | null; haGroupId: string | null; installationId: string | null }
   | null {
+  const gateway = parseGatewayExecutionTarget(value);
+  if (gateway) return gateway;
   const snapshot = value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
@@ -1178,9 +1475,7 @@ function evaluateLinuxWorkerExecutionReadiness(input: {
 }
 
 function hasUnverifiedRepositoryConfiguration(value: unknown): boolean {
-  if (value === null || value === undefined) return false;
-  const parsed = projectRepositoryConfigurationSchema.safeParse(value);
-  return !parsed.success || parsed.data.verification.status !== "passed";
+  return !repositoryConfigurationAllowsRun(value);
 }
 
 function parseLinuxWorkerPoolReadiness(value: unknown, now: Date): {
@@ -1294,12 +1589,13 @@ export async function loadWaitingLoopCandidates(
 ): Promise<WaitingLoopCandidate[]> {
   const rows = await db.loopNodeAttempt.findMany({
     where: {
-      executorType: "platform",
+      executorType: { in: ["platform", "local"] },
       status: "waiting",
-      AND: [
+      OR: [
         { checkpoint: { path: "$.waitingReason", equals: "timer" } },
-        { checkpoint: { path: "$.wakeAt", lte: now.toISOString() } },
+        { checkpoint: { path: "$.waitingReason", equals: "plugin_wait" } },
       ],
+      AND: [{ checkpoint: { path: "$.wakeAt", lte: now.toISOString() } }],
       loopNodeRun: {
         status: "waiting_input",
         loopRun: {
@@ -1338,8 +1634,37 @@ export async function loadWaitingLoopCandidates(
 }
 
 interface RecoveryTransaction {
-  agentRun: { updateMany(args: unknown): Promise<{ count: number }> };
+  agentRun: {
+    /**
+     * Read before the CAS so a Worker that is still alive is never orphaned
+     * just because its lease TTL lapsed.
+     */
+    findUnique(args: unknown): Promise<{
+      linuxWorkerPoolSessionId: string | null;
+      workerProcessEpoch: string | null;
+      status: string;
+      loopNodeRunId: string | null;
+      loopNodeAttempt: { id: string } | null;
+    } | null>;
+    updateMany(args: unknown): Promise<{ count: number }>;
+  };
+  /**
+   * Read inside the same transaction: the Worker's own terminal stage event is
+   * the only proof that it stopped working on this Attempt.
+   */
+  orchestrationEvent: {
+    findMany(args: unknown): Promise<Array<{ occurredAt: Date; payload: unknown }>>;
+  };
   agentWorker: { updateMany(args: unknown): Promise<{ count: number }> };
+  workerPoolSession: {
+    findUnique(args: unknown): Promise<{
+      id: string;
+      processEpoch: string | null;
+      status: string;
+      revokedAt: Date | null;
+      expiresAt: Date;
+    } | null>;
+  };
   outboxMessage: { upsert(args: unknown): Promise<unknown> };
 }
 
@@ -1358,17 +1683,67 @@ export async function recoverExpiredRunAtomically(
   db: RecoveryDb = prisma as unknown as RecoveryDb,
 ): Promise<boolean> {
   return db.$transaction(async (tx) => {
+    const runIdentity = await tx.agentRun.findUnique({
+      where: { id: input.id },
+      select: {
+        linuxWorkerPoolSessionId: true,
+        workerProcessEpoch: true,
+        status: true,
+        loopNodeRunId: true,
+        loopNodeAttempt: { select: { id: true } },
+      },
+    });
+    if (!runIdentity || runIdentity.status === "orphaned") return false;
+    const session = runIdentity.linuxWorkerPoolSessionId === null
+      ? null
+      : await tx.workerPoolSession.findUnique({
+        where: { id: runIdentity.linuxWorkerPoolSessionId },
+        select: { id: true, processEpoch: true, status: true, revokedAt: true, expiresAt: true },
+      });
+    const processEpoch = runIdentity.workerProcessEpoch;
+    let exitReason = "lease_expired";
+    if (
+      processEpoch !== null
+      && isWorkerProcessStillAlive({
+        run: {
+          linuxWorkerPoolSessionId: runIdentity.linuxWorkerPoolSessionId,
+          workerProcessEpoch: processEpoch,
+          status: runIdentity.status,
+        },
+        session,
+        processEpoch,
+        now: input.now,
+      })
+    ) {
+      // The process is alive, but it may already have ended this Attempt locally
+      // and only failed to deliver the result. Without this second check such a
+      // run keeps its lease forever: nothing reclaims it, and no new Attempt can
+      // start while a human waits on a page that will never be served again.
+      const terminalAttemptEventAt = runIdentity.loopNodeRunId !== null && runIdentity.loopNodeAttempt !== null
+        ? await readTerminalAttemptEventAt(
+          tx as unknown as TerminalAttemptEventDb,
+          { loopNodeRunId: runIdentity.loopNodeRunId, loopNodeAttemptId: runIdentity.loopNodeAttempt.id },
+        )
+        : null;
+      if (!isAttemptAbandonedByWorker({
+        runStatus: runIdentity.status,
+        terminalAttemptEventAt,
+        now: input.now,
+      })) return false;
+      exitReason = WORKER_ATTEMPT_ABANDONED_REASON;
+    }
+
     const result = await tx.agentRun.updateMany({
       where: {
         id: input.id,
         leaseGeneration: input.leaseGeneration,
-        status: { in: ["claimed", "starting", "running", "waiting_approval"] },
+        status: { in: ["claimed", "starting", "running", "waiting_approval", "waiting_tui_interaction"] },
         leaseExpiresAt: { lte: input.now },
       },
       data: {
         status: "orphaned",
         finishedAt: input.now,
-        exitReason: "lease_expired",
+        exitReason,
         version: { increment: 1 },
       },
     });
@@ -1458,11 +1833,12 @@ function assertReadyGraphTopology(
   }
 }
 
-async function loadReadyLoopNodes(
+export async function loadReadyLoopNodes(
   limit: number,
   now: Date,
+  db = prisma,
 ): Promise<ReadyLoopNodeCandidate[]> {
-  const rows = await prisma.loopNodeRun.findMany({
+  const rows = await db.loopNodeRun.findMany({
     where: {
       status: "ready",
       loopRun: {
@@ -1488,7 +1864,9 @@ async function loadReadyLoopNodes(
           bindingId: true,
           version: true,
           bindingSnapshot: true,
+          executionSnapshot: true,
           grantSnapshot: true,
+          policySnapshot: true,
           project: { select: { spaceId: true } },
           loopVersion: { select: { id: true, graph: true } },
         },
@@ -1513,18 +1891,27 @@ async function loadReadyLoopNodes(
     });
     const node = graph.nodes.find((candidate) => candidate.key === row.nodeKey);
     if (!node) throw validationError("Ready NodeRun does not exist in its published graph");
+    const autoAdoptRecommendation = node.type === "human_gate"
+      && readAutoAdoptRecommendation(row.loopRun.policySnapshot) === true;
+    const recommendation = node.type === "human_gate"
+      ? readHumanGateRecommendation({ value: row.inputSnapshot, graph, nodeKey: node.key }) ?? undefined
+      : undefined;
     let agentProfileId: string | undefined;
     let localExecutionReadiness: LocalExecutionReadiness | undefined;
     let configurationRecipientUserId: string | undefined;
-    if (node.type === "agent_action") {
+    const persistedTarget = parsePersistedExecutionTarget(row.loopRun.executionSnapshot);
+    const executionGateway = persistedTarget?.type === "execution_gateway";
+    if (node.type === "agent_action" || node.type === "extension_action") {
       const persisted = await loadPersistedLocalExecutionReadiness({
         loopRunId: row.loopRunId,
         nodeRunId: row.id,
         now,
-      });
+      }, db as never);
       localExecutionReadiness = persisted.readiness;
       configurationRecipientUserId = persisted.recipientUserId;
       agentProfileId = persisted.readiness.evidence.agentProfileId ?? undefined;
+    } else if (node.type === "platform_action" && node.executionTarget === "worker") {
+      agentProfileId = readWorkerActionAgentProfileId(row.loopRun.bindingSnapshot);
     }
     const authorization = node.type === "platform_action"
       ? await evaluateReadyNodeAuthorization({
@@ -1538,7 +1925,7 @@ async function loadReadyLoopNodes(
           node,
           agentProfileId: agentProfileId ?? null,
           now,
-        })
+        }, db)
       : null;
     candidates.push({
       loopRunId: row.loopRunId,
@@ -1551,6 +1938,7 @@ async function loadReadyLoopNodes(
       inputSnapshot: row.inputSnapshot,
       bindingSnapshot: row.loopRun.bindingSnapshot,
       ...(agentProfileId === undefined ? {} : { agentProfileId }),
+      ...(executionGateway ? { executionGateway: true } : {}),
       ...(localExecutionReadiness === undefined ? {} : {
         localExecutionReadiness: {
           ...localExecutionReadiness,
@@ -1563,6 +1951,8 @@ async function loadReadyLoopNodes(
         actionFingerprint: authorization.actionFingerprint,
       }),
       ...(node.type === "human_gate" ? { humanGateRoutes: deriveHumanGateRoutes(graph, node.key) } : {}),
+      ...(autoAdoptRecommendation ? { autoAdoptRecommendation: true } : {}),
+      ...(recommendation === undefined ? {} : { recommendation }),
       node,
     });
   }
@@ -1580,10 +1970,10 @@ async function evaluateReadyNodeAuthorization(input: {
   node: ReadyLoopNodeCandidate["node"];
   agentProfileId: string | null;
   now: Date;
-}) {
+}, db = prisma) {
   if (!input.bindingId) throw validationError("Ready executable node is missing its Loop binding");
   const grantIds = readAutomationGrantIds(input.grantSnapshot);
-  const rows = await prisma.automationGrant.findMany({
+  const rows = await db.automationGrant.findMany({
     where: { id: { in: grantIds } },
     select: {
       id: true,
@@ -1620,7 +2010,7 @@ async function evaluateReadyNodeAuthorization(input: {
       : { outcome: "allow", reasonCode: "platform_policy_allow" },
   });
   if (policyDecision.outcome === "require_approval") {
-    const approvals = await prisma.approvalRequest.findMany({
+    const approvals = await db.approvalRequest.findMany({
       where: {
         loopRunId: input.loopRunId,
         loopNodeRunId: input.nodeRunId,
@@ -1655,11 +2045,13 @@ async function evaluateReadyNodeAuthorization(input: {
     projectId: input.projectId,
     actionFingerprint,
     policyVersion: action.policyVersion,
+    executionPlane: action.executionPlane,
+    operationType: action.operationType,
     outcome: policyDecision.outcome,
     reasonCode: policyDecision.reasonCode,
     matchedGrantId: policyDecision.matchedGrantId,
     occurredAt: input.now,
-  });
+  }, db);
   return {
     policyDecision,
     actionFingerprint,
@@ -1717,12 +2109,14 @@ async function persistReadyNodeAuthorization(input: {
   projectId: string;
   actionFingerprint: string;
   policyVersion: string;
+  executionPlane: AutomationAction["executionPlane"];
+  operationType: string | null;
   outcome: "deny" | "require_approval" | "auto_approve" | "allow";
   reasonCode: string;
   matchedGrantId: string | null;
   occurredAt: Date;
-}): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+}, db = prisma): Promise<void> {
+  await db.$transaction(async (tx) => {
     const sequence = await tx.orchestrationAggregateSequence.upsert({
       where: {
         aggregateType_aggregateId: { aggregateType: "loop", aggregateId: input.loopRunId },
@@ -1738,6 +2132,8 @@ async function persistReadyNodeAuthorization(input: {
       projectId: input.projectId,
       actionFingerprint: input.actionFingerprint,
       policyVersion: input.policyVersion,
+      executionPlane: input.executionPlane,
+      operationType: input.operationType,
       outcome: input.outcome,
       reasonCode: input.reasonCode,
       matchedGrantId: input.matchedGrantId,
@@ -1782,7 +2178,7 @@ async function persistReadyNodeAuthorization(input: {
   });
 }
 
-function assignmentAutomationAction(input: {
+export function assignmentAutomationAction(input: {
   projectId: string;
   spaceId: string;
   bindingId: string | null;
@@ -1792,12 +2188,15 @@ function assignmentAutomationAction(input: {
   const riskRequirements = Reflect.get(input.node, "riskRequirements");
   const risk = isPlainRecord(riskRequirements) ? riskRequirements : {};
   return {
-    requiresUserGrant: true,
+    requiresUserGrant: !(input.node.type === "platform_action" && input.node.executionTarget === "worker"),
     spaceId: input.spaceId,
     projectId: input.projectId,
     bindingId: requiredText(input.bindingId, "Loop binding id", 96),
     nodeKey: input.node.key,
-    executionPlane: input.node.type === "agent_action" ? "local" : "platform",
+    executionPlane: input.node.type === "agent_action"
+      || (input.node.type === "platform_action" && input.node.executionTarget === "worker")
+      ? "local"
+      : "platform",
     deviceId: null,
     workerId: null,
     agentProfileId: input.agentProfileId,
@@ -1857,6 +2256,15 @@ function readRequestedAgentProfileId(bindingSnapshot: unknown): string {
     "Loop binding parameter overrides are invalid",
   );
   return requiredText(overrides.agentProfileId, "agentProfileId", 96);
+}
+
+function readWorkerActionAgentProfileId(bindingSnapshot: unknown): string | undefined {
+  const binding = requireRecord(bindingSnapshot, "Loop binding snapshot is invalid");
+  if (!Array.isArray(binding.allowedAgentProfileIds)) return undefined;
+  const profiles = binding.allowedAgentProfileIds.filter((value): value is string => (
+    typeof value === "string" && value.trim().length > 0
+  ));
+  return profiles.length === 1 ? profiles[0] : undefined;
 }
 
 function parseRecoverySignal(value: unknown): { loopRunId: string; runId: string } {

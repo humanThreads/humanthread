@@ -13,12 +13,12 @@ describe("reportAgentTaskEvent", () => {
         message: "已在本地启动命令",
         localDevice: {
           id: "device_mac_1",
-          name: "agent-macbook",
+          name: "caoty-macbook",
           platform: "macos",
         },
         payload: {
           command: "codex",
-          cwd: "/Users/alice/IdeaProjects/humanThread",
+          cwd: "/Users/caoty/IdeaProjects/humanThread",
           shell: "sh -lc",
           processId: 4242,
         },
@@ -47,11 +47,11 @@ describe("reportAgentTaskEvent", () => {
       message: "已在本地启动命令",
       payload: {
         command: "codex",
-        cwd: "/Users/alice/IdeaProjects/humanThread",
+        cwd: "/Users/caoty/IdeaProjects/humanThread",
         shell: "sh -lc",
         processId: 4242,
         deviceId: "device_mac_1",
-        deviceName: "agent-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
       },
     });
@@ -60,7 +60,7 @@ describe("reportAgentTaskEvent", () => {
       event: result.event,
       localDevice: {
         id: "device_mac_1",
-        name: "agent-macbook",
+        name: "caoty-macbook",
         platform: "macos",
       },
       now: new Date("2026-05-19T01:00:00.000Z"),
@@ -79,12 +79,12 @@ describe("reportAgentTaskEvent", () => {
         eventType: "command_started",
         localDevice: {
           id: "device_mac_1",
-          name: "agent-macbook",
+          name: "caoty-macbook",
           platform: "macos",
         },
         payload: {
           command: "codex",
-          cwd: "/Users/alice/IdeaProjects/humanThread",
+          cwd: "/Users/caoty/IdeaProjects/humanThread",
           shell: "sh -lc",
           processId: 4242,
           sessionName: "ht-workflow-1-device-mac-1",
@@ -129,12 +129,12 @@ describe("reportAgentTaskEvent", () => {
         eventType: "command_exited",
         localDevice: {
           id: "device_mac_1",
-          name: "agent-macbook",
+          name: "caoty-macbook",
           platform: "macos",
         },
         payload: {
           command: "codex",
-          cwd: "/Users/alice/IdeaProjects/humanThread",
+          cwd: "/Users/caoty/IdeaProjects/humanThread",
           shell: "sh -lc",
           processId: 4242,
           status: "completed",
@@ -183,12 +183,12 @@ describe("reportAgentTaskEvent", () => {
         eventType: "command_exited",
         localDevice: {
           id: "device_mac_1",
-          name: "agent-macbook",
+          name: "caoty-macbook",
           platform: "macos",
         },
         payload: {
           command: "codex",
-          cwd: "/Users/alice/IdeaProjects/humanThread",
+          cwd: "/Users/caoty/IdeaProjects/humanThread",
           shell: "sh -lc",
           processId: 4242,
           status: "failed",
@@ -234,7 +234,7 @@ describe("reportAgentTaskEvent", () => {
           eventType: "cli_reported",
           localDevice: {
             id: "device_mac_1",
-            name: "agent-macbook",
+            name: "caoty-macbook",
             platform: "macos",
           },
         },
@@ -257,7 +257,7 @@ describe("reportAgentTaskEvent", () => {
         eventType: "local_opened",
         localDevice: {
           id: "device_mac_1",
-          name: "agent-macbook",
+          name: "caoty-macbook",
           platform: "macos",
         },
       },
@@ -286,7 +286,7 @@ describe("reportAgentTaskEvent", () => {
           eventType: "command_started",
           localDevice: {
             id: "device_mac_1",
-            name: "agent-macbook",
+            name: "caoty-macbook",
             platform: "macos",
           },
         },

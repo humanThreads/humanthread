@@ -299,7 +299,7 @@ describe("POST /api/agent/loop-assignments/claim", () => {
 
     expect(body.result.assignment.liveSession).toMatchObject({
       sessionId,
-      relayUrl: expect.stringContaining("ws://localhost:3000/live-session/execution"),
+      relayUrl: expect.stringContaining("wss://www.humanthread.cn/live-session/execution"),
       authorization: expect.stringMatching(/^lst1\./u),
     });
   });
@@ -388,7 +388,7 @@ describe("POST /api/agent/loop-assignments/claim", () => {
     expect(body.result.assignment).toBeNull();
     expect(body.result.liveSession).toMatchObject({
       sessionId,
-      relayUrl: expect.stringContaining("ws://localhost:3000/live-session/execution"),
+      relayUrl: expect.stringContaining("wss://www.humanthread.cn/live-session/execution"),
       authorization: expect.stringMatching(/^lst1\./u),
     });
     expect(prisma.liveSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({

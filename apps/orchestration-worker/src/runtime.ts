@@ -13,10 +13,30 @@ interface RuntimeDependencies {
   scheduleLoops(): Promise<unknown>;
   recover(): Promise<unknown>;
   deliverTaskReminders(): Promise<unknown>;
+  maintenance?(signal: AbortSignal): Promise<unknown>;
+  onMaintenanceError?(failureType: string): void;
+  signal?: AbortSignal;
 }
 
 export function createWorkerIteration(input: RuntimeDependencies) {
-  return async () => {
+  const controller = new AbortController();
+  let inFlight: Promise<void> | undefined;
+  let nextMaintenanceAt = 0;
+  const abort = () => controller.abort();
+  input.signal?.addEventListener("abort", abort, { once: true });
+  if (input.signal?.aborted) abort();
+  const iteration = async () => {
+    if (controller.signal.aborted) return;
+    if (input.flags.loop && input.maintenance && !inFlight && Date.now() >= nextMaintenanceAt) {
+      inFlight = Promise.resolve().then(() => input.maintenance!(controller.signal))
+        .then(() => undefined, () => {
+          // Never include dependency errors: HTTP responses can contain secrets.
+          try { input.onMaintenanceError?.("knowledge_index_dispatch_failed"); } catch { /* keep the task collected */ }
+        }).finally(() => {
+          inFlight = undefined;
+          nextMaintenanceAt = Date.now() + 5_000;
+        });
+    }
     await input.publishOutbox();
     if (input.flags.taskReminders) await input.deliverTaskReminders();
     if (input.flags.dispatch) await input.dispatch();
@@ -24,6 +44,15 @@ export function createWorkerIteration(input: RuntimeDependencies) {
     if (input.flags.loop) await input.scheduleLoops();
     await input.recover();
   };
+  return Object.assign(iteration, {
+    close: async () => {
+      abort();
+      input.signal?.removeEventListener("abort", abort);
+      // Cancellation is cooperative; a non-cooperative dependency must settle
+      // before shutdown can finish. Never detach it or permit an overlapping run.
+      await inFlight;
+    },
+  });
 }
 
 function isEnabled(value: string | undefined): boolean {

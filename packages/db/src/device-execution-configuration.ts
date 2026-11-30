@@ -1,6 +1,7 @@
 import {
   deviceAgentRuntimeProfileSchema,
   projectDeviceWorkspaceSchema,
+  type AgentProvider,
   type DeviceAgentRuntimeProfile,
   type ProjectDeviceWorkspace,
 } from "@humanthread/shared";
@@ -152,7 +153,7 @@ export async function upsertDeviceAgentRuntimeProfile(input: {
   actorUserId: string;
   localDeviceId: string;
   expectedVersion?: number;
-  provider: "codex" | "claude";
+  provider: AgentProvider;
   label: string;
   status: "ready" | "missing" | "unauthenticated" | "disabled";
   capabilities: string[];
@@ -212,7 +213,7 @@ export async function upsertDeviceAgentRuntimeProfile(input: {
 export async function disableDeviceAgentRuntimeProfile(input: {
   actorUserId: string;
   localDeviceId: string;
-  provider: "codex" | "claude";
+  provider: AgentProvider;
   expectedVersion: number;
   disabledAt: Date;
 }, dependencies: DeviceExecutionConfigurationDependencies = DEFAULTS): Promise<DeviceAgentRuntimeProfile> {

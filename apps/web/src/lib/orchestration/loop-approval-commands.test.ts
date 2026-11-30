@@ -42,6 +42,7 @@ const legacyGraph = {
     { key: "start", label: "Start", type: "start" },
     { key: "confirm_requirement", label: "Confirm requirement", type: "human_gate", executionTarget: "platform" },
     { key: "write_prd", label: "Write PRD", type: "end" },
+    { key: "agent-action-5", label: "Rewrite plan", type: "agent_action", executionTarget: "local", promptTemplate: "Rewrite" },
   ],
   edges: [
     { id: "confirm_write_prd", source: "confirm_requirement", target: "write_prd", kind: "normal", outcome: "success" },
@@ -174,6 +175,74 @@ describe("Loop approval commands", () => {
       outcome: "pass",
       selectedEdgeId: "confirm_write_prd",
     }));
+  });
+
+  it("passes an explicit target node through to the gate router", async () => {
+    const approval = humanApproval({
+      loopNodeRun: {
+        nodeKey: "confirm_requirement",
+        loopRun: { loopVersion: { graph: legacyGraph } },
+      },
+    });
+    const deps = dependencies(approval);
+
+    await applyLoopApprovalDecision({
+      approvalId: approval.id,
+      actorUserId: "user_1",
+      decision: "changes_requested",
+      reason: "Rewrite the plan",
+      selectedEdgeId: "decision:agent-action-5",
+      targetNodeId: "agent-action-5",
+      now,
+    }, deps);
+
+    expect(deps.routeHumanGate).toHaveBeenCalledWith(expect.objectContaining({
+      outcome: "rework",
+      selectedEdgeId: "decision:agent-action-5",
+      targetNodeId: "agent-action-5",
+    }));
+  });
+
+  it("keeps an auto-adopted virtual route valid even though it has no authored edge", async () => {
+    const approval = humanApproval({
+      loopNodeRun: {
+        nodeKey: "confirm_requirement",
+        loopRun: { loopVersion: { graph: legacyGraph } },
+      },
+    });
+    const deps = dependencies(approval);
+
+    await applyLoopApprovalDecision({
+      approvalId: approval.id,
+      actorUserId: "user_1",
+      decision: "approved",
+      reason: "Confirmed",
+      selectedEdgeId: "decision:agent-action-5",
+      targetNodeId: "agent-action-5",
+      now,
+    }, deps);
+
+    expect(deps.routeHumanGate).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a target node together with an authored edge of a different destination", async () => {
+    const approval = humanApproval({
+      loopNodeRun: {
+        nodeKey: "confirm_requirement",
+        loopRun: { loopVersion: { graph: legacyGraph } },
+      },
+    });
+    const deps = dependencies(approval);
+
+    await expect(applyLoopApprovalDecision({
+      approvalId: approval.id,
+      actorUserId: "user_1",
+      decision: "approved",
+      reason: "Confirmed",
+      selectedEdgeId: "confirm_write_prd",
+      targetNodeId: "confirm_requirement",
+      now,
+    }, deps)).rejects.toMatchObject({ code: "validation_failed" });
   });
 
   it("rejects an edge outside the recovered Human Gate routes", async () => {

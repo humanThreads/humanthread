@@ -126,7 +126,15 @@ describe("Stage Package v2 failed-test feedback E2E", () => {
     }, deps);
 
     expect(feedback).toMatchObject({ status: "routed", targetNodeId: "code_dev_a", selectedEdgeId: "test-develop" });
-    expect(feedback.counters).toEqual({ transitions: 2, repeats: 1, edgeTraversals: { "develop-test": 1, "test-develop": 1 } });
+    expect(feedback.counters).toEqual({
+      transitions: 2,
+      repeats: 0,
+      edgeTraversals: { "develop-test": 1, "test-develop": 1 },
+      progressFingerprints: {
+        "develop-test": expect.stringMatching(/^[a-f0-9]{64}$/u),
+        "test-develop": expect.stringMatching(/^[a-f0-9]{64}$/u),
+      },
+    });
     expect(routeAudits).toEqual([
       expect.objectContaining({ sourceNodeId: "code_dev_a", targetNodeId: "test", selectedEdgeId: "develop-test" }),
       expect.objectContaining({ sourceNodeId: "test", targetNodeId: "code_dev_a", selectedEdgeId: "test-develop" }),

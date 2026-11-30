@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import type { WorkbenchSessionAccount } from "./workbench-session";
 import {
   derivedPersistenceId,
   prisma,
@@ -39,9 +40,9 @@ interface CreateWebSessionDb {
   };
 }
 
-interface ResolveWebSessionDb {
+interface ResolveWebSessionDb<Session extends ResolvedSession = ResolvedSession> {
   webSession: {
-    findUnique(input: Record<string, unknown>): Promise<ResolvedSession | null>;
+    findUnique(input: Record<string, unknown>): Promise<Session | null>;
     updateMany(input: Record<string, unknown>): Promise<{ count: number }>;
   };
 }
@@ -156,13 +157,13 @@ export async function createWebSession(input: {
   };
 }
 
-export async function resolveActiveWebSession(input: {
+async function resolveCheckedWebSession<Session extends ResolvedSession>(input: {
   token: string;
   now?: Date;
-  db?: ResolveWebSessionDb;
-}): Promise<WebSessionActor | null> {
+  db?: ResolveWebSessionDb<Session>;
+}, userSelect: Record<string, true>): Promise<Session | null> {
   const now = input.now ?? new Date();
-  const db = input.db ?? (prisma as unknown as ResolveWebSessionDb);
+  const db = input.db ?? (prisma as unknown as ResolveWebSessionDb<Session>);
   const session = await db.webSession.findUnique({
     where: { tokenHash: hashWebSessionToken(input.token) },
     select: {
@@ -172,7 +173,7 @@ export async function resolveActiveWebSession(input: {
       revokedAt: true,
       expiresAt: true,
       lastSeenAt: true,
-      user: { select: { email: true, status: true } },
+      user: { select: userSelect },
     },
   });
 
@@ -199,11 +200,36 @@ export async function resolveActiveWebSession(input: {
     });
   }
 
-  return {
-    userId: session.userId,
-    webSessionId: session.id,
-    email: session.user.email,
-  };
+  return session;
+}
+
+export async function resolveActiveWebSession(input: {
+  token: string;
+  now?: Date;
+  db?: ResolveWebSessionDb;
+}): Promise<WebSessionActor | null> {
+  const session = await resolveCheckedWebSession(input, { email: true, status: true });
+  return session ? { userId: session.userId, webSessionId: session.id, email: session.user.email! } : null;
+}
+
+interface ResolvedIdentitySession extends ResolvedSession {
+  user: WorkbenchSessionAccount & { teamId: string };
+}
+export type WebSessionIdentity = WebSessionActor & { teamId: string; account: WorkbenchSessionAccount };
+
+/** 每次调用重新验证数据库会话；不会读取默认项目/事项，也不跨请求缓存身份或权限。 */
+export async function resolveActiveWebSessionIdentity(input: {
+  token: string;
+  now?: Date;
+  db?: ResolveWebSessionDb<ResolvedIdentitySession>;
+}): Promise<WebSessionIdentity | null> {
+  const session = await resolveCheckedWebSession<ResolvedIdentitySession>(input, {
+    id: true, teamId: true, name: true, email: true, status: true,
+    lastSeenAt: true, avatarUrl: true, avatarUpdatedAt: true, isSiteAdmin: true,
+  });
+  if (!session) return null;
+  const { teamId, ...account } = session.user;
+  return { userId: session.userId, webSessionId: session.id, email: session.user.email!, teamId, account };
 }
 
 export async function listActiveWebSessions(input: {

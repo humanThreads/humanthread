@@ -1,19 +1,29 @@
 import { z } from "zod";
 
+import { agentProviderSchema } from "./agent-provider";
+
 export type Id = string;
 
 export * from "./development-mode";
+export * from "./agent-provider";
+export * from "./harness-version-contract";
 export * from "./loop-group-presets";
 export * from "./build-version";
 export * from "./loop-engine";
 export * from "./runtime-checklist";
+export * from "./worker-communication";
 export * from "./orchestration";
 export * from "./release-artifacts";
 export * from "./workflow-interactions";
 export * from "./worker-pools";
+export * from "./project-resource-policy";
 export * from "./worker-execution-snapshot";
+export * from "./gateway-assignment";
+export * from "./local-gateway";
+export * from "./local-gateway-migration";
 export * from "./worker-branch-policy";
 export * from "./project-repository";
+export * from "./project-mcp";
 export * from "./live-session";
 export * from "./knowledge";
 export * from "./knowledge-safety";
@@ -21,12 +31,15 @@ export * from "./knowledge-index";
 export * from "./knowledge-architecture";
 export * from "./knowledge-bundle";
 export * from "./scheduled-task";
+export * from "./plugin-installation";
+export * from "./plugin-execution";
 
 export type ExecutorType = "human" | "ai";
 
 export type TaskStatus =
   | "pending"
   | "active"
+  | "verifying"
   | "completed"
   | "blocked"
   | "interrupted"
@@ -190,7 +203,7 @@ export const deviceAgentRuntimeProfileSchema = z.object({
   id: deviceExecutionIdSchema,
   userId: deviceExecutionIdSchema,
   localDeviceId: z.string().trim().min(1).max(64),
-  provider: z.enum(["codex", "claude"]),
+  provider: agentProviderSchema,
   label: z.string().trim().min(1).max(191),
   status: z.enum(["ready", "missing", "unauthenticated", "disabled"]),
   version: z.number().int().positive(),

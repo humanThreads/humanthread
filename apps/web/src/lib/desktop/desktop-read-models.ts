@@ -20,7 +20,7 @@ import {
   prisma,
 } from "../../../../../packages/db/src/index";
 
-import { getAgentControlPlane } from "../orchestration/agent-read-model";
+import { getAgentControlPlane, listRecentFailedLoopRuns } from "../orchestration/agent-read-model";
 import {
   getCurrentTaskForUser,
   getTeamOverview,
@@ -34,9 +34,11 @@ import { resolveWorkbenchApiActor, type WorkbenchApiActor } from "../workbench/w
 import { getWorkbenchContext, type WorkbenchContext } from "../workbench/workbench-context";
 import { getWorkbenchDashboardData } from "../workbench/workbench-dashboard";
 import {
+  countAccessibleTasksAwaitingAcceptance,
   getDeliveryHealthReport,
   normalizeDeliveryHealthRange,
 } from "../workbench/workbench-delivery-health-report";
+import { getLiveSessionControl } from "../live-session/live-session-store";
 import {
   listAccessibleProjectDocuments,
   listAccessibleSpaceDocuments,
@@ -85,6 +87,17 @@ interface DesktopReadDependencies {
   listAccessibleProjectDocuments: typeof listAccessibleProjectDocuments;
   getTeamOverview: typeof getTeamOverview;
   getAgentControlPlane: typeof getAgentControlPlane;
+  listRecentFailedLoopRuns: typeof listRecentFailedLoopRuns;
+  countAccessibleTasksAwaitingAcceptance: typeof countAccessibleTasksAwaitingAcceptance;
+  listLiveSessions: (input: { userId: string }) => Promise<Array<{
+    id: string;
+    status: string;
+    taskId: string | null;
+    targetDisplayName: string;
+    businessRun: { type: string } | null;
+    updatedAt: Date | string | null;
+    history?: boolean | undefined;
+  }>>;
   getDeliveryHealthReport: typeof getDeliveryHealthReport;
   getWorkbenchSettingsContext: typeof getWorkbenchSettingsContext;
   getWorkbenchCompanySettingsDetails: typeof getWorkbenchCompanySettingsDetails;
@@ -115,6 +128,9 @@ const DEFAULT_DEPENDENCIES: DesktopReadDependencies = {
   listAccessibleProjectDocuments,
   getTeamOverview,
   getAgentControlPlane,
+  listRecentFailedLoopRuns,
+  countAccessibleTasksAwaitingAcceptance,
+  listLiveSessions: async ({ userId }) => getLiveSessionControl().list({ userId }),
   getDeliveryHealthReport,
   getWorkbenchSettingsContext,
   getWorkbenchCompanySettingsDetails,
@@ -281,6 +297,39 @@ function toDesktopProjectSummary(
 const PROJECT_HEALTH = new Set<ProjectHealth>([
   "healthy", "at_risk", "blocked", "complete", "unknown",
 ]);
+
+const PROJECT_HEALTH_RANK: Record<ProjectHealth, number> = {
+  blocked: 0,
+  at_risk: 1,
+  healthy: 2,
+  complete: 3,
+  unknown: 4,
+};
+
+const LOOP_STATUS_LABELS: Record<string, string> = {
+  created: "待启动",
+  running: "运行中",
+  waiting: "等待处理",
+  waiting_approval: "等待审批",
+  paused: "已暂停",
+  failed: "失败",
+  exhausted: "已耗尽",
+};
+
+function loopStatusLabel(status: string): string {
+  return LOOP_STATUS_LABELS[status] ?? status;
+}
+
+function relativeTimeLabel(value: Date | string | null): string {
+  if (!value) return "刚刚";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "刚刚";
+  const minutes = Math.max(0, Math.round((Date.now() - date.getTime()) / 60_000));
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `${hours} 小时前` : `${Math.round(hours / 24)} 天前`;
+}
 
 export async function readDesktopProjects(
   request: Request,
@@ -492,8 +541,225 @@ export async function readDesktopDashboard(
     ...(selectedTaskId ? { selectedTaskId } : {}),
   });
 
+  // The desktop dashboard mirrors the internal Web workbench tabs, so it reads
+  // the same sources the Web page composes.
+  const scope = projectScope(context);
+  const [projects, controlPlane, recentFailedLoops, awaitingAcceptance, liveSessions] = await Promise.all([
+    dependencies.getProjectListItems(scope),
+    dependencies.getAgentControlPlane({
+      userId: scope.userId,
+      ownerType: scope.ownerType,
+      companyId: scope.companyId ?? null,
+    }),
+    dependencies.listRecentFailedLoopRuns({
+      userId: scope.userId,
+      ownerType: scope.ownerType,
+      companyId: scope.companyId ?? null,
+    }),
+    dependencies.countAccessibleTasksAwaitingAcceptance({
+      userId: scope.userId,
+      spaceId: context.space.id,
+      assignedOnly: true,
+    }),
+    dependencies.listLiveSessions({ userId: scope.userId }),
+  ]);
+
+  const spaceQuery = `space=${encodeURIComponent(context.space.key)}`;
+  const taskSpaceQuery = `spaceKey=${encodeURIComponent(context.space.key)}`;
+
+  const detail = dashboard.detail;
+  const focusTask = detail?.task ?? null;
+  const focusDecision = detail
+    ? detail.risks.find((risk) => !risk.id.startsWith("missing_") && risk.id !== "stale_activity")
+      ?? { id: "next_action", title: detail.nextAction.label, description: detail.nextAction.description }
+    : null;
+  const focus = detail && focusTask
+    ? {
+        projectName: focusTask.project.name,
+        projectHref: focusTask.project.id
+          ? `/projects/${encodeURIComponent(focusTask.project.id)}?${spaceQuery}`
+          : `/projects?${spaceQuery}`,
+        statusLabel: detail.risks.length > 0 ? "需关注" : "推进中",
+        statusTone: (detail.risks.length > 0 ? "amber" : "positive") as "amber" | "positive",
+        title: focusTask.task.title,
+        taskHref: `/tasks/${encodeURIComponent(focusTask.task.id)}`,
+        meta: [
+          { key: "owner", label: "负责人", value: detail.metadata.ownerLabel },
+          {
+            key: "priority",
+            label: "优先级",
+            value: detail.metadata.priorityLabel,
+            ...(focusTask.priority === "high" ? { tone: "amber" as const } : {}),
+          },
+          { key: "due", label: "截止时间", value: detail.metadata.dueLabel },
+          { key: "acceptance", label: "验收", value: `${detail.context.complete} / ${detail.context.total} 就绪` },
+        ],
+        decisionLabel: focusDecision?.title ?? "下一步",
+        decisionCount: `${detail.risks.length} 项`,
+        actions: [
+          {
+            key: "primary",
+            label: "查看任务",
+            href: `/tasks/${encodeURIComponent(focusTask.task.id)}`,
+            tone: "primary" as const,
+          },
+          {
+            key: "approvals",
+            label: "转交与阻塞",
+            href: `/tasks/${encodeURIComponent(focusTask.task.id)}`,
+            tone: "neutral" as const,
+          },
+        ],
+        footerKey: focusTask.task.id,
+        footerProgress: focusTask.task.status === "blocked"
+          ? "已阻塞"
+          : focusTask.timeBucket === "overdue"
+            ? "已逾期"
+            : focusTask.task.status === "verifying"
+              ? "等待验收"
+              : focusTask.task.status === "active"
+                ? "执行中"
+                : "待处理",
+        session: (() => {
+          const match = liveSessions.find((item) => item.taskId === focusTask.task.id);
+          return match
+            ? { label: relativeTimeLabel(match.updatedAt), href: `/agents?${spaceQuery}`, tone: match.status }
+            : null;
+        })(),
+      }
+    : null;
+
+  const queue = dashboard.allTasks
+    .filter((task) => task.ownership === "mine")
+    .slice(0, 8)
+    .map((task) => ({
+      id: task.task.id,
+      state: (task.task.status === "active" ? "running" : "waiting") as "running" | "waiting",
+      title: task.task.title,
+      meta: `${task.project.name} · ${task.timeBucketLabel}`,
+      owner: task.assignee?.name ?? "未指派",
+      time: task.timeBucketLabel,
+      href: `/tasks/${encodeURIComponent(task.task.id)}`,
+    }));
+
+  const loops = [
+    ...(controlPlane.loops ?? [])
+      .filter((loop) => ["created", "running", "waiting", "waiting_approval", "paused"].includes(loop.status))
+      .filter((loop) => loop.ownedByViewer)
+      .map((loop) => ({ loop, failed: false })),
+    ...recentFailedLoops.map((loop) => ({ loop, failed: true })),
+  ].map(({ loop, failed }) => ({
+    id: loop.id,
+    title: loop.taskTitle,
+    loopName: loop.loopName,
+    scopeLabel: loop.scope === "project" ? "项目级 Loop" : "任务级 Loop",
+    status: (failed
+      ? "failed"
+      : loop.status === "running"
+        ? "running"
+        : ["waiting", "waiting_approval"].includes(loop.status)
+          ? "waiting"
+          : "idle") as "failed" | "running" | "waiting" | "idle",
+    statusLabel: failed ? "失败" : loopStatusLabel(loop.status),
+    iteration: `迭代 ${loop.currentIteration}`,
+    detail: failed ? "已失败，可重跑" : loop.waitingReason ?? "",
+    href: `/agents?${spaceQuery}&view=loops&loop=${encodeURIComponent(loop.id)}`,
+  }));
+
+  const projectItems = [...projects]
+    .sort((left, right) => PROJECT_HEALTH_RANK[left.health] - PROJECT_HEALTH_RANK[right.health])
+    .slice(0, 4)
+    .map((project) => ({
+      id: project.id,
+      name: project.name,
+      href: `/projects/${encodeURIComponent(project.id)}?${spaceQuery}`,
+      progressLabel: `${project.stageProgress.completed} / ${project.stageProgress.total} 阶段`,
+      progressWidth: project.stageProgress.percent,
+      ...(project.health === "blocked" || project.health === "at_risk"
+        ? { risk: project.health === "blocked" ? "已阻塞" : "需要关注" }
+        : {}),
+    }));
+
+  const activeRuns = (controlPlane.runs ?? [])
+    .filter((run) => run.ownedByViewer && ["queued", "running"].includes(run.status)).length
+    + (controlPlane.loops ?? [])
+      .filter((loop) => loop.ownedByViewer && ["created", "running", "waiting", "waiting_approval", "paused"].includes(loop.status)).length;
+  const onlineWorkers = (controlPlane.workers ?? []).filter((worker) => worker.status === "online").length;
+  const resources = [
+    {
+      key: "team",
+      label: "团队负载",
+      meta: `${dashboard.members.length} 位成员可协作`,
+      value: `${dashboard.members.length}`,
+      load: Math.min(100, dashboard.members.length * 8),
+      href: `/team?${spaceQuery}`,
+    },
+    {
+      key: "workers",
+      label: "Worker 容量",
+      meta: `在线实例 ${onlineWorkers}`,
+      value: `${onlineWorkers}`,
+      load: Math.min(100, onlineWorkers * 10),
+      href: `/agents?${spaceQuery}`,
+    },
+    {
+      key: "runs",
+      label: "自动化运行",
+      meta: activeRuns > 0 ? `${activeRuns} 项等待或运行中` : "当前没有运行中的 Loop",
+      value: `${activeRuns}`,
+      load: Math.min(100, activeRuns * 10),
+      href: `/agents?${spaceQuery}`,
+    },
+  ];
+
+  const signals: NonNullable<DesktopDashboardData["signals"]> = [
+    ...dashboard.actionSignals.map((signal) => ({
+      key: signal.key,
+      label: signal.label,
+      count: signal.count,
+      tone: (signal.key === "blocked" ? "red" : "blue") as "red" | "blue",
+      href: `/tasks?${taskSpaceQuery}&relation=${signal.key}`,
+    })),
+    {
+      key: "acceptance",
+      label: "待验收",
+      count: awaitingAcceptance,
+      tone: "positive" as const,
+      href: `/tasks?${taskSpaceQuery}&status=in_review`,
+    },
+    {
+      key: "confirmation",
+      label: "待确认",
+      count: (controlPlane.approvals?.length ?? 0)
+        + (controlPlane.loops ?? []).filter((loop) => loop.status === "waiting_approval").length,
+      tone: "amber" as const,
+      href: `/agents?${spaceQuery}&view=approvals`,
+    },
+  ];
+
+  const sessions = liveSessions
+    .filter((item) => !item.history)
+    .slice(0, 3)
+    .map((item) => ({
+      id: item.id,
+      title: item.targetDisplayName,
+      meta: item.businessRun
+        ? item.businessRun.type === "agent_run" ? "Agent 运行" : "Loop 运行"
+        : "执行会话",
+      duration: relativeTimeLabel(item.updatedAt),
+      tone: item.status,
+      href: `/agents?${spaceQuery}`,
+    }));
+
   return {
     currentTask: dashboard.currentTask ? toTaskSummary(dashboard.currentTask) : null,
+    focus,
+    queue,
+    loops,
+    projects: projectItems,
+    resources,
+    sessions,
+    signals,
     stats: dashboard.stats.map(({ key, label, count, description }) => ({
       key,
       label,
@@ -1008,7 +1274,7 @@ export async function readDesktopReports(
   });
 
   return {
-    range: report.range,
+    range: report.range === "quarter" ? "90d" : report.range,
     generatedAt: report.generatedAt.toISOString(),
     metrics: report.metrics,
     trend: report.trend,

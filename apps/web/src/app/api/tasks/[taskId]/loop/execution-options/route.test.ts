@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { assertCanDispatchTaskAgent, prisma } from "@humanthread/db";
+import { assertCanDispatchTaskAgent, listGatewayGroups, prisma, readGatewayProjectBinding } from "@humanthread/db";
 import { resolveWorkbenchApiActor } from "@/lib/workbench/workbench-api-session";
 import { GET } from "./route";
 
 vi.mock("@humanthread/db", () => ({
   assertCanDispatchTaskAgent: vi.fn(),
+  listGatewayGroups: vi.fn(),
+  readGatewayProjectBinding: vi.fn(),
   prisma: { task: { findUnique: vi.fn() }, agentProfile: { findMany: vi.fn() } },
 }));
 vi.mock("@/lib/workbench/workbench-api-session", () => ({ resolveWorkbenchApiActor: vi.fn() }));
@@ -16,9 +18,13 @@ describe("GET /api/tasks/:taskId/loop/execution-options", () => {
     vi.clearAllMocks();
     vi.mocked(resolveWorkbenchApiActor).mockResolvedValue({ userId: "user_1", authKind: "web_session", webSessionId: "a".repeat(32) });
     vi.mocked(assertCanDispatchTaskAgent).mockResolvedValue({ taskId: "task_1", role: "project_admin" });
+    vi.mocked(readGatewayProjectBinding).mockResolvedValue(null);
+    vi.mocked(listGatewayGroups).mockResolvedValue([]);
     vi.mocked(prisma.task.findUnique).mockResolvedValue({
       project: {
+        id: "project_1",
         spaceId: "space_1",
+        companyId: null,
         loopGroupConfig: {
           projectLoopVersionIds: ["loop_version_1"],
           defaultTaskLoopVersionId: "loop_version_1",
@@ -72,6 +78,67 @@ describe("GET /api/tasks/:taskId/loop/execution-options", () => {
         { type: "linux_worker_pool", id: "a".repeat(32), displayName: "Linux Worker · ht-agent", ready: true, reason: null },
       ],
       defaultTarget: { type: "linux_worker_pool", id: "a".repeat(32), displayName: "Linux Worker · ht-agent", ready: true, reason: null },
+    });
+  });
+
+  it("returns only the bound gateway when the project is managed by a healthy execution gateway", async () => {
+    vi.mocked(prisma.task.findUnique).mockResolvedValue({
+      project: {
+        id: "project_1",
+        spaceId: "space_1",
+        companyId: "company_1",
+        loopGroupConfig: {
+          projectLoopVersionIds: ["loop_version_1"],
+          defaultTaskLoopVersionId: "loop_version_1",
+          defaultProjectLoopVersionId: "loop_version_1",
+          taskLoopVersionIds: [],
+          selectedPresetKeys: ["研发交付"],
+          defaultPresetKey: "研发交付",
+        },
+        workerPool: null,
+        loopBindings: [{
+          id: "binding_1", loopDefinitionId: "loop_definition_1", activeVersionId: "loop_version_1", bindingRole: "task_development",
+          allowedAgentProfileIds: ["profile_1"], allowedProviders: ["codex"], workerStageConfigurations: { implement: { model: "gpt-5" } },
+          loopDefinition: { name: "分支开发 Loop", description: null }, activeVersion: { versionNumber: 12 },
+        }],
+      },
+    } as never);
+    vi.mocked(readGatewayProjectBinding).mockResolvedValue({
+      projectId: "project_1",
+      gatewayGroupId: "c".repeat(32),
+      displayName: "HumanThread 内网网关",
+      status: "active",
+      configVersion: 1,
+      updatedAt: "2026-11-03T10:00:00.000Z",
+    });
+    vi.mocked(listGatewayGroups).mockResolvedValue([{
+      id: "c".repeat(32),
+      displayName: "HumanThread 内网网关",
+      status: "ready",
+      endpointHints: ["https://gateway.internal"],
+      configVersion: 1,
+      createdAt: "2026-11-03T09:00:00.000Z",
+      updatedAt: "2026-11-03T10:00:00.000Z",
+      nodes: [{
+        id: "d".repeat(32), deviceId: "gateway-a", fingerprint: `sha256:${"e".repeat(64)}`,
+        endpoint: "https://gateway.internal", role: "leader", epoch: 1,
+        status: "online", lastSeenAt: "2026-11-03T10:00:00.000Z",
+        agentVersion: null, imageDigest: null,
+      }],
+    }]);
+
+    const response = await GET(new Request("http://localhost/api/tasks/task_1/loop/execution-options"), context);
+
+    await expect(response.json()).resolves.toMatchObject({
+      ok: true,
+      options: [{
+        type: "execution_gateway",
+        id: "c".repeat(32),
+        displayName: "执行网关 · HumanThread 内网网关",
+        ready: true,
+        reason: null,
+      }],
+      defaultTarget: { type: "execution_gateway" },
     });
   });
 

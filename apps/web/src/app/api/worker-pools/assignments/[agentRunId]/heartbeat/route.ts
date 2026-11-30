@@ -6,6 +6,11 @@ const heartbeatSchema = z.object({
   poolId: z.string().regex(/^[a-f0-9]{32}$/u),
   leaseGeneration: z.number().int().positive(),
   commandId: z.string().trim().min(1).max(128),
+  /**
+   * Process generation the Worker is currently running. A reconnect that
+   * carries the same generation renews the Attempt even if its lease expired.
+   */
+  processEpoch: z.string().regex(/^[a-f0-9]{32}$/u),
 }).strict();
 
 const agentRunIdSchema = z.string().trim().min(1).max(128);
@@ -28,6 +33,7 @@ export async function POST(
       agentRunId: agentRunIdSchema.parse(agentRunId),
       poolId: session.workerPoolId,
       sessionId: session.sessionId,
+      processEpoch: body.processEpoch,
       leaseGeneration: body.leaseGeneration,
       commandId: body.commandId,
       now,

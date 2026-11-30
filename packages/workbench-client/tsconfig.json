@@ -4,7 +4,8 @@
     "declaration": true,
     "lib": ["ES2022", "DOM"],
     "outDir": "dist",
-    "rootDir": "src"
+    "rootDir": "src",
+    "paths": {}
   },
   "include": ["src/**/*.ts"]
 }

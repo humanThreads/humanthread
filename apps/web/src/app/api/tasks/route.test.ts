@@ -7,7 +7,10 @@ import { GET, POST } from "./route";
 vi.mock("@/lib/workbench/workbench-api-session", () => ({
   resolveWorkbenchApiActor: vi.fn().mockResolvedValue({ userId: "user_session" }),
 }));
-vi.mock("@/lib/tasks/task-commands", () => ({ createUserTask: vi.fn() }));
+vi.mock("@/lib/tasks/task-commands", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/tasks/task-commands")>(),
+  createUserTask: vi.fn(),
+}));
 vi.mock("@/lib/tasks/task-read-model", () => ({ getTaskCollection: vi.fn() }));
 
 describe("/api/tasks", () => {
@@ -95,4 +98,42 @@ describe("/api/tasks", () => {
     vi.mocked(resolveWorkbenchApiActor).mockRejectedValueOnce(new Error("Workbench API authentication required"));
     expect((await GET(new Request("http://localhost/api/tasks"))).status).toBe(401);
   });
+});
+
+vi.mock("@/app/components/projects/project-center", () => ({ ProjectCenter: vi.fn() }));
+vi.mock("@/lib/workbench/workbench-route-auth", () => ({ requireWorkbenchIdentity: vi.fn() }));
+import { requireWorkbenchIdentity as pageSession } from "@/lib/workbench/workbench-route-auth";
+import { getDatabaseRoute as routeContext } from "@humanthread/db";
+import { resolveWorkbenchApiActor as contextActor } from "@/lib/workbench/workbench-api-session";
+
+it("页面与GET并发异步链互不串标签且完成后恢复background", async () => {
+  const ProjectsPage = (await import("../../projects/page")).default;
+  const pageSeen: string[] = [];
+  const apiSeen: string[] = [];
+  const sentinel = new Error("页面并发哨兵");
+  vi.mocked(pageSession).mockImplementationOnce(async () => {
+    pageSeen.push(routeContext()); await Promise.resolve(); pageSeen.push(routeContext()); throw sentinel;
+  });
+  vi.mocked(contextActor).mockImplementationOnce(async () => {
+    apiSeen.push(routeContext()); await Promise.resolve(); apiSeen.push(routeContext()); throw new Error("Workbench API authentication required");
+  });
+  const [page, api] = await Promise.allSettled([ProjectsPage({}), GET(new Request("http://localhost/api/tasks?private=redacted"))]);
+  expect(page).toEqual({ status: "rejected", reason: sentinel });
+  expect(api.status).toBe("fulfilled");
+  expect(pageSeen).toEqual(["page:/projects", "page:/projects"]);
+  expect(apiSeen).toEqual(["GET /api/tasks", "GET /api/tasks"]);
+  expect(routeContext()).toBe("background");
+});
+
+it("GET使用固定模板覆盖异步鉴权且错误响应后恢复上下文", async () => {
+  const seen: string[] = [];
+  vi.mocked(contextActor).mockImplementationOnce(async () => {
+    seen.push(routeContext()); await Promise.resolve(); seen.push(routeContext());
+    throw new Error("Workbench API authentication required");
+  });
+  const response = await GET(new Request("http://localhost/api/private-id?token=redacted"));
+  expect(response).toBeInstanceOf(Response);
+  expect(response.status).toBe(401);
+  expect(seen).toEqual(["GET /api/tasks", "GET /api/tasks"]);
+  expect(routeContext()).toBe("background");
 });

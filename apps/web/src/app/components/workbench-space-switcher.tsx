@@ -130,7 +130,7 @@ export function WorkbenchSpaceSwitcher({
         type="button"
         disabled
         aria-label="暂无可用工作空间"
-        className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-[#d0d7de] bg-[#f6f8fa] text-[#8c959f]"
+        className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-[#ccd5e1] bg-[#f2f5fa] text-[#97a5b7]"
       >
         <Layers3 size={16} aria-hidden="true" />
       </button>
@@ -151,7 +151,7 @@ export function WorkbenchSpaceSwitcher({
         <button
           type="button"
           aria-label={`切换工作空间，当前为 ${activeSpace.label}`}
-          className="inline-flex h-9 max-w-[220px] shrink-0 items-center gap-2 rounded-md border border-[#d0d7de] bg-[#f6f8fa] px-2.5 text-xs font-semibold text-[#24292f] outline-none transition-colors hover:bg-[#eef1f4] focus-visible:ring-2 focus-visible:ring-[#0969da] focus-visible:ring-offset-1 data-[state=open]:border-[#8c959f] sm:max-w-[240px]"
+          className="inline-flex h-9 max-w-[220px] shrink-0 items-center gap-2 rounded-md border border-[#ccd5e1] bg-[#f2f5fa] px-2.5 text-xs font-semibold text-[#17233a] outline-none transition-colors hover:bg-[#eaeff7] focus-visible:ring-2 focus-visible:ring-[#0969da] focus-visible:ring-offset-1 data-[state=open]:border-[#97a5b7] sm:max-w-[240px]"
         >
           <SpaceIcon ownerType={activeSpace.ownerType} />
           <span className="hidden min-w-0 truncate sm:block">{activeSpace.label}</span>
@@ -164,13 +164,13 @@ export function WorkbenchSpaceSwitcher({
           align="start"
           sideOffset={8}
           collisionPadding={8}
-          className="z-[90] w-[min(320px,calc(100vw-16px))] translate-y-1 rounded-lg border border-[#d0d7de] bg-white p-1.5 text-sm text-[#24292f] opacity-0 shadow-[0_12px_32px_rgba(31,35,40,0.16)] outline-none transition duration-150 data-[state=open]:translate-y-0 data-[state=open]:opacity-100 motion-reduce:transition-none"
+          className="z-[90] w-[min(320px,calc(100vw-16px))] translate-y-1 rounded-lg border border-[#ccd5e1] bg-white p-1.5 text-sm text-[#17233a] opacity-0 shadow-[0_12px_32px_rgba(31,35,40,0.16)] outline-none transition duration-150 data-[state=open]:translate-y-0 data-[state=open]:opacity-100 motion-reduce:transition-none"
         >
           <DropdownMenu.Label className="px-2.5 py-2">
-            <span className="block text-xs font-semibold text-[#24292f]">切换工作空间</span>
-            <span className="mt-0.5 block text-xs font-normal text-[#57606a]">选择任务、项目和文档的数据范围</span>
+            <span className="block text-xs font-semibold text-[#17233a]">切换工作空间</span>
+            <span className="mt-0.5 block text-xs font-normal text-[#5d6b83]">选择任务、项目和文档的数据范围</span>
           </DropdownMenu.Label>
-          <DropdownMenu.Separator className="my-1 h-px bg-[#d8dee4]" />
+          <DropdownMenu.Separator className="my-1 h-px bg-[#dde4ee]" />
 
           <DropdownMenu.RadioGroup value={activeSpaceKey}>
             <div
@@ -187,14 +187,14 @@ export function WorkbenchSpaceSwitcher({
                     event.preventDefault();
                     selectSpace(filter.key);
                   }}
-                  className="grid min-h-10 cursor-default select-none grid-cols-[20px_minmax(0,1fr)_16px] items-center gap-2 rounded-md px-2.5 py-1.5 outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-[#f6f8fa]"
+                  className="grid min-h-10 cursor-default select-none grid-cols-[20px_minmax(0,1fr)_16px] items-center gap-2 rounded-md px-2.5 py-1.5 outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-[#f2f5fa]"
                 >
-                  <span className="text-[#57606a]">
+                  <span className="text-[#5d6b83]">
                     <SpaceIcon ownerType={filter.ownerType} />
                   </span>
                   <span className="min-w-0">
-                    <span className="block truncate text-xs font-semibold text-[#24292f]">{filter.label}</span>
-                    <span className="block truncate text-[11px] text-[#57606a]">{getSpaceMeta(filter)}</span>
+                    <span className="block truncate text-xs font-semibold text-[#17233a]">{filter.label}</span>
+                    <span className="block truncate text-[11px] text-[#5d6b83]">{getSpaceMeta(filter)}</span>
                   </span>
                   <DropdownMenu.ItemIndicator>
                     <Check size={15} className="text-[#0969da]" aria-hidden="true" />
@@ -205,12 +205,12 @@ export function WorkbenchSpaceSwitcher({
           </DropdownMenu.RadioGroup>
 
           {pending ? (
-            <div role="status" className="border-t border-[#d8dee4] px-2.5 py-2 text-xs font-medium text-[#57606a]">
+            <div role="status" className="border-t border-[#dde4ee] px-2.5 py-2 text-xs font-medium text-[#5d6b83]">
               正在切换工作空间...
             </div>
           ) : null}
           {error ? (
-            <div role="alert" className="border-t border-[#d8dee4] px-2.5 py-2 text-xs font-medium text-[#cf222e]">
+            <div role="alert" className="border-t border-[#dde4ee] px-2.5 py-2 text-xs font-medium text-[#cf222e]">
               {error}
             </div>
           ) : null}

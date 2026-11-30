@@ -40,7 +40,7 @@ export function RegistrationVerificationButton() {
       data-register-verification-trigger
       onClick={sendVerificationCode}
       disabled={status === "sending"}
-      className="rounded-xl border border-[#d0d7de] bg-[#f6f8fa] px-4 py-3 text-sm font-semibold text-[#24292f] transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
+      className="auth-secondary-button"
     >
       {status === "sending" ? "发送中..." : status === "sent" ? "已发送" : "发送验证码"}
     </button>

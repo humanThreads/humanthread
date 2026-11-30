@@ -17,7 +17,7 @@ describe("temporary review page proxy", () => {
 
   it("serves a registered page back to its own interaction", () => {
     const reference = registerTemporaryReviewPage({
-      fileName: "generated/reviews/TASK-1001-chapter-plan.html",
+      fileName: "generated/reviews/JT100031-chapter-plan.html",
       html: "<!doctype html><title>plan</title>",
       now,
     });
@@ -25,7 +25,7 @@ describe("temporary review page proxy", () => {
 
     // Only the leaf name survives: the page has no repository location, so a
     // path must not leak into the download name.
-    expect(reference.fileName).toBe("TASK-1001-chapter-plan.html");
+    expect(reference.fileName).toBe("JT100031-chapter-plan.html");
     expect(reference.byteSize).toBe(Buffer.byteLength("<!doctype html><title>plan</title>", "utf8"));
     expect(readTemporaryReviewPage({
       token: reference.token,
@@ -33,7 +33,7 @@ describe("temporary review page proxy", () => {
       now,
     })).toMatchObject({
       html: "<!doctype html><title>plan</title>",
-      fileName: "TASK-1001-chapter-plan.html",
+      fileName: "JT100031-chapter-plan.html",
     });
   });
 

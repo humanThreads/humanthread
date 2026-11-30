@@ -1,6 +1,8 @@
 import {
   deriveHumanGateRoutes,
   loopAuthoringGraphSchema,
+  readHumanGateRecommendation,
+  type HumanGateRecommendation,
   type HumanGateRoutes,
 } from "@humanthread/orchestration-core";
 
@@ -70,6 +72,10 @@ export interface ApprovalDecisionItem {
   nodeLabel?: string | null;
   prompt?: string | null;
   routes?: HumanGateRoutes | null;
+  /** Nodes an approver may explicitly send this Human Gate back to. */
+  targetNodes?: ApprovalTargetNode[];
+  /** The upstream proposal, shown even when auto-adoption is disabled. */
+  recommendation?: ApprovalRecommendation | null;
   action: string;
   scope: string;
   policyReason: string;
@@ -79,6 +85,19 @@ export interface ApprovalDecisionItem {
    */
   upstreamOutput?: string | null;
   reviewArtifacts?: ApprovalReviewArtifact[];
+}
+
+export interface ApprovalTargetNode {
+  nodeKey: string;
+  label: string;
+}
+
+export interface ApprovalRecommendation {
+  outcome: keyof HumanGateRoutes;
+  edgeId: string | null;
+  targetNodeId: string | null;
+  reasonCode: string;
+  summary: string;
 }
 
 export function projectApprovalDecisionItem(record: ApprovalDecisionRecord): ApprovalDecisionItem {
@@ -110,11 +129,48 @@ export function projectApprovalDecisionItem(record: ApprovalDecisionRecord): App
       graph,
       nodeKey,
     }),
+    targetNodes: projectHumanGateTargetNodes(graph, nodeKey),
+    recommendation: projectHumanGateRecommendation(graph, nodeKey, record.loopNodeRun?.inputSnapshot),
     action: String(request?.action ?? record.type),
     scope: String(request?.scope ?? request?.actionFingerprint ?? "当前任务范围"),
     policyReason: String(policy?.reason ?? request?.policyReason ?? "该操作需要人工审批"),
     upstreamOutput: projectUpstreamOutput(record.loopNodeRun?.inputSnapshot),
     reviewArtifacts: projectReviewArtifacts(record, request),
+  };
+}
+
+function projectHumanGateTargetNodes(graph: unknown, nodeKey: string | null): ApprovalTargetNode[] {
+  if (!nodeKey) return [];
+  const parsed = loopAuthoringGraphSchema.safeParse(graph);
+  if (!parsed.success) return [];
+  return parsed.data.nodes
+    .filter((node) => isHumanRecoveryTarget(node.type))
+    .map((node) => ({ nodeKey: node.key, label: node.label }));
+}
+
+function isHumanRecoveryTarget(type: string): boolean {
+  return type === "agent_action" || type === "human_gate" || type === "end";
+}
+
+function projectHumanGateRecommendation(
+  graph: unknown,
+  nodeKey: string | null,
+  inputSnapshot: unknown,
+): ApprovalRecommendation | null {
+  if (!nodeKey) return null;
+  const parsed = loopAuthoringGraphSchema.safeParse(graph);
+  if (!parsed.success) return null;
+  const recommendation: HumanGateRecommendation | null = readHumanGateRecommendation({
+    value: inputSnapshot,
+    graph: parsed.data,
+    nodeKey,
+  });
+  return recommendation === null ? null : {
+    outcome: recommendation.outcome,
+    edgeId: recommendation.targetNodeId === undefined ? recommendation.selectedEdgeId : null,
+    targetNodeId: recommendation.targetNodeId ?? null,
+    reasonCode: recommendation.reasonCode,
+    summary: recommendation.summary,
   };
 }
 

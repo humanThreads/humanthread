@@ -2,6 +2,94 @@ import { describe, expect, it, vi } from "vitest";
 import { createWorkerIteration } from "./runtime";
 
 describe("createWorkerIteration", () => {
+  it("慢后台任务不阻塞主循环，且跨轮次不重叠并在关闭时取消收集", async () => {
+    let signal!: AbortSignal;
+    const maintenance = vi.fn((inputSignal: AbortSignal) => {
+      signal = inputSignal;
+      return new Promise<void>((resolve) => inputSignal.addEventListener("abort", () => resolve(), { once: true }));
+    });
+    const scheduleLoops = vi.fn().mockResolvedValue(undefined);
+    const recover = vi.fn().mockResolvedValue(undefined);
+    const iteration = createWorkerIteration({
+      flags: { dispatch: false, loop: true, taskReminders: false, scheduledTasks: false },
+      publishOutbox: vi.fn(), dispatch: vi.fn(), deliverTaskReminders: vi.fn(), scheduleScheduledTasks: vi.fn(),
+      scheduleLoops, recover, maintenance,
+    });
+    await iteration();
+    await iteration();
+    expect(scheduleLoops).toHaveBeenCalledTimes(2);
+    expect(recover).toHaveBeenCalledTimes(2);
+    expect(maintenance).toHaveBeenCalledOnce();
+    await iteration.close();
+    expect(signal.aborted).toBe(true);
+    await iteration();
+    expect(maintenance).toHaveBeenCalledOnce();
+  });
+
+  it("后台拒绝被收集且只报告固定脱敏失败类型", async () => {
+    const onMaintenanceError = vi.fn();
+    const iteration = createWorkerIteration({
+      flags: { dispatch: false, loop: true, taskReminders: false, scheduledTasks: false },
+      publishOutbox: vi.fn(), dispatch: vi.fn(), deliverTaskReminders: vi.fn(), scheduleScheduledTasks: vi.fn(),
+      scheduleLoops: vi.fn(), recover: vi.fn(),
+      maintenance: vi.fn().mockRejectedValue(new Error("secret response body")), onMaintenanceError,
+    });
+    await iteration();
+    await iteration.close();
+    expect(onMaintenanceError).toHaveBeenCalledWith("knowledge_index_dispatch_failed");
+  });
+
+  it("后台失败后至少冷却5秒，不随主循环立即重试", async () => {
+    vi.useFakeTimers();
+    const maintenance = vi.fn().mockRejectedValue(new Error("down"));
+    const iteration = createWorkerIteration({
+      flags: { dispatch: false, loop: true, taskReminders: false, scheduledTasks: false },
+      publishOutbox: vi.fn(), dispatch: vi.fn(), deliverTaskReminders: vi.fn(), scheduleScheduledTasks: vi.fn(),
+      scheduleLoops: vi.fn(), recover: vi.fn(), maintenance,
+    });
+    try {
+      await iteration();
+      await iteration();
+      expect(maintenance).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await iteration();
+      expect(maintenance).toHaveBeenCalledTimes(2);
+    } finally { await iteration.close(); vi.useRealTimers(); }
+  });
+
+  it("不响应取消的依赖在settle前保持占用且关闭等待，不遗弃promise", async () => {
+    let resolve!: () => void;
+    const maintenance = vi.fn(() => new Promise<void>((done) => { resolve = done; }));
+    const controller = new AbortController();
+    const iteration = createWorkerIteration({
+      flags: { dispatch: false, loop: true, taskReminders: false, scheduledTasks: false },
+      publishOutbox: vi.fn(), dispatch: vi.fn(), deliverTaskReminders: vi.fn(), scheduleScheduledTasks: vi.fn(),
+      scheduleLoops: vi.fn(), recover: vi.fn(), maintenance, signal: controller.signal,
+    });
+    await iteration();
+    controller.abort();
+    let closed = false;
+    const closing = iteration.close().then(() => { closed = true; });
+    await Promise.resolve();
+    expect(closed).toBe(false);
+    await iteration();
+    expect(maintenance).toHaveBeenCalledOnce();
+    resolve();
+    await closing;
+    expect(closed).toBe(true);
+  });
+
+  it("loop关闭时不启动后台任务", async () => {
+    const maintenance = vi.fn();
+    const iteration = createWorkerIteration({
+      flags: { dispatch: false, loop: false, taskReminders: false, scheduledTasks: false },
+      publishOutbox: vi.fn(), dispatch: vi.fn(), deliverTaskReminders: vi.fn(), scheduleScheduledTasks: vi.fn(),
+      scheduleLoops: vi.fn(), recover: vi.fn(), maintenance,
+    });
+    await iteration();
+    await iteration.close();
+    expect(maintenance).not.toHaveBeenCalled();
+  });
   it("always publishes outbox and recovers expired runs while dispatch is disabled", async () => {
     const publishOutbox = vi.fn().mockResolvedValue(undefined);
     const dispatch = vi.fn().mockResolvedValue(undefined);

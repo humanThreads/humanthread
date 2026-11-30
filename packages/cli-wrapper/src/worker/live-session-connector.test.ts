@@ -27,7 +27,7 @@ function fakeSocket() {
 
 function baseInput(sessionId: string, socket: ReturnType<typeof fakeSocket>["socket"], extra: Record<string, unknown> = {}) {
   return {
-    relayUrl: "wss://localhost:3000/live-session/execution",
+    relayUrl: "wss://www.humanthread.cn/live-session/execution",
     sessionId,
     workerPoolSessionToken: "htwps_session",
     connect: (() => {
@@ -44,6 +44,70 @@ function baseInput(sessionId: string, socket: ReturnType<typeof fakeSocket>["soc
 }
 
 describe("Worker live session connector", () => {
+  it("routes proxy requests to the attached page handler and publishes the response", async () => {
+    const { socket, sent } = fakeSocket();
+    const connector = createWorkerLiveSessionConnector(baseInput("a".repeat(32), socket));
+    const handler = vi.fn(async () => ({
+      status: 200,
+      contentType: "text/html",
+      bodyBase64: Buffer.from("<p>ok</p>").toString("base64"),
+      checksum: "c".repeat(64),
+    }));
+    connector.attachPageProxyHandler(handler);
+    await connector.start();
+
+    socket.emit("message", JSON.stringify({
+      type: "proxy.request",
+      requestId: "request_1",
+      interactionId: "interaction_1",
+      method: "GET",
+      path: "/pages/index.html",
+      headers: {},
+    }), false);
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+
+    const frames = sent
+      .filter((value): value is string => typeof value === "string")
+      .map((value) => JSON.parse(value) as Record<string, unknown>);
+    expect(frames).toContainEqual(expect.objectContaining({
+      type: "execution.proxyResponse",
+      requestId: "request_1",
+      status: 200,
+    }));
+  });
+
+  it("publishes callbacks and acknowledgements as text control frames", async () => {
+    const { socket, sent } = fakeSocket();
+    const connector = createWorkerLiveSessionConnector(baseInput("b".repeat(32), socket));
+    await connector.start();
+
+    connector.publishPageCallback({
+      interactionId: "interaction_1",
+      submissionId: "submission_1",
+      answers: { decision: ["approve"] },
+      body: "approved",
+      occurredAt: new Date("2026-10-08T00:00:00.000Z"),
+    });
+    connector.publishPageCallbackAck({
+      interactionId: "interaction_1",
+      submissionId: "submission_1",
+      accepted: true,
+      tuiSessionId: "session_1",
+    });
+
+    const frames = sent
+      .filter((value): value is string => typeof value === "string")
+      .map((value) => JSON.parse(value) as Record<string, unknown>);
+    expect(frames).toContainEqual(expect.objectContaining({
+      type: "tui.page.callback",
+      submissionId: "submission_1",
+    }));
+    expect(frames).toContainEqual(expect.objectContaining({
+      type: "tui.page.callbackAck",
+      accepted: true,
+    }));
+  });
+
   it("publishes phase frames as server.phase text without touching terminal bytes", async () => {
     const { socket, sent } = fakeSocket();
     const connector = createWorkerLiveSessionConnector(baseInput("1".repeat(32), socket));
@@ -130,7 +194,7 @@ describe("Worker live session connector", () => {
     const { socket, sent } = fakeSocket();
     const connect = vi.fn(() => socket);
     const connector = createWorkerLiveSessionConnector({
-      relayUrl: "wss://localhost:3000/live-session/execution",
+      relayUrl: "wss://www.humanthread.cn/live-session/execution",
       sessionId: "a".repeat(32),
       workerPoolSessionToken: "htwps_session",
       connect: connect as never,
@@ -243,6 +307,59 @@ describe("Worker live session connector", () => {
 
     await vi.waitFor(() => expect(inputErrors).toHaveLength(1));
     expect(connector.state()).toBe("online");
+    await connector.close();
+  });
+
+  it("asks the platform for a fresh ticket before reconnecting", async () => {
+    const { socket } = fakeSocket();
+    const urls: string[] = [];
+    const connector = createWorkerLiveSessionConnector(baseInput("f".repeat(32), socket, {
+      connect: ((input: { url: string }) => {
+        urls.push(input.url);
+        queueMicrotask(() => socket.emit("open"));
+        return socket;
+      }) as never,
+      refreshRelayUrl: async () => ({
+        relayUrl: "wss://platform.example/live-session/execution?sessionId=" + "f".repeat(32) + "&ticket=refreshed",
+        authorization: "refreshed",
+      }),
+    }));
+
+    await connector.start();
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain("wss://www.humanthread.cn/live-session/execution");
+    expect(urls[0]).not.toContain("ticket=refreshed");
+
+    socket.emit("close");
+    await vi.waitFor(() => expect(urls).toHaveLength(2));
+    expect(urls[1]).toContain("ticket=refreshed");
+    await connector.close();
+  });
+
+  it("keeps retrying when the ticket refresh itself fails", async () => {
+    const { socket } = fakeSocket();
+    const urls: string[] = [];
+    let refreshes = 0;
+    const connector = createWorkerLiveSessionConnector(baseInput("f".repeat(32), socket, {
+      connect: ((input: { url: string }) => {
+        urls.push(input.url);
+        queueMicrotask(() => socket.emit("open"));
+        return socket;
+      }) as never,
+      refreshRelayUrl: async () => {
+        refreshes += 1;
+        if (refreshes < 2) throw Object.assign(new Error("offline"), { code: "live_session_gateway_unavailable" });
+        return {
+          relayUrl: "wss://platform.example/live-session/execution?sessionId=" + "f".repeat(32) + "&ticket=second",
+          authorization: "second",
+        };
+      },
+    }));
+
+    await connector.start();
+    socket.emit("close");
+    await vi.waitFor(() => expect(connector.state()).toBe("online"));
+    expect(urls.at(-1)).toContain("ticket=second");
     await connector.close();
   });
 

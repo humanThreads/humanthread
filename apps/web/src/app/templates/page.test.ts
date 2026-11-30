@@ -21,8 +21,8 @@ describe("Templates page", () => {
     });
   });
 
-  it("exposes the Loop market and my-template tabs", () => {
-    expect(TEMPLATES_PAGE_SECTION_TITLES).toEqual(["Loop 市场", "我的模版"]);
+  it("retires the Loop market and keeps only industry team templates", () => {
+    expect(TEMPLATES_PAGE_SECTION_TITLES).toEqual([]);
     expect(DEVELOPMENT_TEMPLATE_CATEGORY_TABS).toEqual([]);
   });
 });

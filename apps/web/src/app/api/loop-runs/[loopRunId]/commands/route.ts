@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { assertCanDispatchTaskAgent, assertCanWriteProject, handleReleasePlanLoopEvent, invalidateLoopRunAgentLeases, prisma, restartLoopRunFromNode } from "@humanthread/db";
+import { assertCanDispatchTaskAgent, assertCanWriteProject, continueLoopRun, handleReleasePlanLoopEvent, invalidateLoopRunAgentLeases, prisma, restartLoopRunFromNode } from "@humanthread/db";
 import { transitionLoopCommand } from "@/lib/orchestration/loop-commands";
 import { resolveWorkbenchApiActor } from "@/lib/workbench/workbench-api-session";
 import { buildActiveApprovalWhere } from "../../../../../lib/orchestration/approval-visibility";
 
-const COMMANDS = new Set(["start", "pause", "resume", "cancel", "restart_from_node"] as const);
+const COMMANDS = new Set(["start", "pause", "resume", "cancel", "restart_from_node", "continue"] as const);
 
 export async function POST(request: Request, context: { params: Promise<{ loopRunId: string }> }) {
   try {
@@ -31,6 +31,20 @@ export async function POST(request: Request, context: { params: Promise<{ loopRu
       const result = await restartLoopRunFromNode({
         loopRunId,
         targetNodeKey,
+        reason: typeof body.reason === "string" ? body.reason : "",
+        actorUserId: actor.userId,
+        commandId,
+        occurredAt: new Date(),
+      });
+      return NextResponse.json({ ok: true, result });
+    }
+
+    if (command === "continue") {
+      const commandId = typeof body.commandId === "string" && body.commandId.trim()
+        ? body.commandId.trim()
+        : `loop-continue:${loopRunId}:${Date.now()}`;
+      const result = await continueLoopRun({
+        loopRunId,
         reason: typeof body.reason === "string" ? body.reason : "",
         actorUserId: actor.userId,
         commandId,

@@ -19,7 +19,7 @@ function device(
     revokedAt: null,
     user: {
       id: "user_owner",
-      name: "alice",
+      name: "caoty",
     },
   };
 }
@@ -57,11 +57,11 @@ describe("orderWorkbenchDevicesForDisplay", () => {
     expect(
       getWorkbenchDeviceAuthorizationPrompt(
         device({
-          id: "device-agent-macbook",
+          id: "device-caoty-macbook",
           status: "pending",
           lastSeenAt: null,
         }),
       ),
-    ).toContain("确认设备 ID device-agent-macbook");
+    ).toContain("确认设备 ID device-caoty-macbook");
   });
 });

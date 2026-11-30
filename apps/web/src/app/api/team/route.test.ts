@@ -13,8 +13,8 @@ vi.mock("@/lib/overviews/task-overviews", () => ({
       {
         user: {
           id: "user_owner",
-          name: "alice",
-          email: "alice@example.com",
+          name: "caoty",
+          email: "caoty@luckydcms.com",
           status: "active",
           lastSeenAt: null,
         },

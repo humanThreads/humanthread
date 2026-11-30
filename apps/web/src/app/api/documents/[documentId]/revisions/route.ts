@@ -32,6 +32,8 @@ export async function GET(
     const revisions = await listWorkbenchDocumentRevisions({
       documentId,
       userId: (await resolveWorkbenchApiActor(request)).userId,
+      // Metadata only: the body of a version is fetched when it is opened.
+      includeContent: false,
     });
 
     return NextResponse.json({

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentProviderSchema } from "@humanthread/shared";
 
 const commandIdSchema = z.string().trim().min(1).max(128);
 
@@ -13,7 +14,7 @@ export const desktopAgentRuntimeProfileSchema = z.object({
   id: z.string().trim().min(1).max(96),
   userId: z.string().trim().min(1).max(96),
   localDeviceId: z.string().trim().min(1).max(64),
-  provider: z.enum(["codex", "claude"]),
+  provider: agentProviderSchema,
   label: z.string().trim().min(1).max(191),
   status: z.enum(["ready", "missing", "unauthenticated", "disabled"]),
   version: z.number().int().positive(),
@@ -33,7 +34,7 @@ export const desktopAgentRuntimeProfileSchema = z.object({
 export const deviceRuntimeProfileUpsertRequestSchema = z.object({
   commandId: commandIdSchema,
   expectedVersion: z.number().int().positive().optional(),
-  provider: z.enum(["codex", "claude"]),
+  provider: agentProviderSchema,
   label: z.string().trim().min(1).max(191),
   status: z.enum(["ready", "missing", "unauthenticated", "disabled"]),
   capabilities: z.array(z.string().trim().min(1).max(64)).max(64),

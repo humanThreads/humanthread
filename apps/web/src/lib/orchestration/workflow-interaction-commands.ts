@@ -51,6 +51,10 @@ import {
   resolveInteractionNotificationRecipients,
 } from "./workflow-interaction-notifications";
 
+import { saveLoopReviewArtifact } from "./loop-review-artifacts";
+
+export type RequirementReviewPageInput = { relativePath: string; content: string };
+
 type JsonRecord = Record<string, unknown>;
 
 const COLLABORATION_NOTIFICATION_TEMPLATES = {
@@ -143,6 +147,7 @@ export interface WorkflowInteractionOpenState {
 }
 
 interface OpenRequirementDependencies {
+  saveLoopReviewArtifact: typeof saveLoopReviewArtifact;
   db: WorkflowInteractionCommandDb;
   loadAuthorizedNodeForOpen(
     tx: OrchestrationEventsTx,
@@ -226,6 +231,7 @@ export interface RequestRuntimeInterventionCommandInput {
   loopRunId?: string;
   reason: string;
   evidence?: unknown;
+  suggestedRoute?: string;
   reviewPages?: Array<{ token: string; fileName: string; byteSize: number; checksum: string }>;
   occurredAt: Date;
 }
@@ -265,6 +271,7 @@ export async function requestRuntimeIntervention(
     commandId: input.commandId,
     reason: input.reason,
     ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+    ...(input.suggestedRoute === undefined ? {} : { suggestedRoute: input.suggestedRoute }),
     ...(input.reviewPages === undefined ? {} : { reviewPages: input.reviewPages }),
     occurredAt: input.occurredAt,
     correlationId: `loop:${target.loopRunId}`,
@@ -329,6 +336,7 @@ const DEFAULTS: WorkflowInteractionCommandDependencies = {
 };
 
 const OPEN_DEFAULTS: OpenRequirementDependencies = {
+  saveLoopReviewArtifact,
   db: prisma as unknown as WorkflowInteractionCommandDb,
   loadAuthorizedNodeForOpen: loadAuthorizedNodeForOpenWithPrisma,
   createWorkflowInteractionRecord,
@@ -409,6 +417,7 @@ interface WorkflowInteractionOpenTx extends OrchestrationEventsTx {
 }
 
 export interface OpenRequirementConversationInput {
+  reviewPages?: RequirementReviewPageInput[];
   actor: OrchestrationActor;
   actorUserId: string;
   commandId: string;
@@ -456,6 +465,14 @@ export async function openRequirementConversation(
       });
       assertMutationPermission(permission);
 
+      const reviewPages = await Promise.all((input.reviewPages ?? []).map((page) => dependencies.saveLoopReviewArtifact({
+        projectId: state.projectId,
+        taskId: state.taskId,
+        agentRunId: state.agentRunId,
+        loopNodeRunId: state.loopNodeRunId,
+        ...page,
+        now: input.occurredAt,
+      })));
       const opened = await dependencies.createWorkflowInteractionRecord({
         command: {
           commandId: input.commandId,
@@ -470,7 +487,10 @@ export async function openRequirementConversation(
         loopNodeRunId: state.loopNodeRunId,
         activationNo: state.activationNo,
         kind: "requirement_conversation",
-        policySnapshot: state.policySnapshot,
+        policySnapshot: reviewPages.length === 0 ? state.policySnapshot : {
+          ...(state.policySnapshot as JsonRecord),
+          reviewPages,
+        },
       }, tx as WorkflowInteractionTx);
       const question = await dependencies.appendWorkflowInteractionMessageRecord({
         command: {

@@ -185,6 +185,71 @@ describe("scheduleReadyLoopNodes", () => {
     expect(activate).not.toHaveBeenCalled();
   });
 
+  it("dispatches a platform-defined Git sync action to a Linux Worker with an AgentRun lease", async () => {
+    const activate = vi.fn().mockResolvedValue({ nodeRunId: "node", attemptId: "attempt" });
+    const syncCandidate = {
+      ...platformCandidate,
+      nodeRunId: "node_run_sync_1",
+      nodeKey: "sync_worker_git",
+      agentProfileId: "agent_profile_1",
+      node: {
+        key: "sync_worker_git",
+        label: "同步 Worker Git 规则",
+        type: "platform_action" as const,
+        executionTarget: "worker" as const,
+        action: "worker.git.sync",
+      },
+    };
+
+    await expect(scheduleReadyLoopNodes({
+      limit: 10,
+      now,
+      loadReady: vi.fn().mockResolvedValue([syncCandidate]),
+      activate,
+    })).resolves.toEqual({ scanned: 1, activated: 1, contended: 0 });
+
+    expect(activate).toHaveBeenCalledWith(expect.objectContaining({
+      executionTarget: "local",
+      agentRun: expect.objectContaining({
+        agentProfileId: "agent_profile_1",
+        projectId: "project_1",
+      }),
+    }));
+  });
+
+  it("dispatches the Worker Git sync with an execution identity but no model requirement", async () => {
+    const activate = vi.fn().mockResolvedValue({ nodeRunId: "node", attemptId: "attempt" });
+    const syncCandidate = {
+      ...platformCandidate,
+      nodeRunId: "node_run_sync_without_model_1",
+      nodeKey: "sync_worker_git",
+      agentProfileId: "agent_profile_1",
+      bindingSnapshot: { parameterOverrides: {}, allowedAgentProfileIds: ["agent_profile_1"] },
+      node: {
+        key: "sync_worker_git",
+        label: "同步 Worker Git 规则",
+        type: "platform_action" as const,
+        executionTarget: "worker" as const,
+        action: "worker.git.sync",
+      },
+    };
+
+    await expect(scheduleReadyLoopNodes({
+      limit: 10,
+      now,
+      loadReady: vi.fn().mockResolvedValue([syncCandidate]),
+      activate,
+    })).resolves.toEqual({ scanned: 1, activated: 1, contended: 0 });
+
+    expect(activate).toHaveBeenCalledWith(expect.objectContaining({
+      executionTarget: "local",
+      agentRun: expect.objectContaining({
+        projectId: "project_1",
+        agentProfileId: "agent_profile_1",
+      }),
+    }));
+  });
+
   it("routes a configuration-blocked local node without constructing an AgentRun", async () => {
     const activate = vi.fn();
     const dispatch = vi.fn().mockResolvedValue({ status: "waiting_configuration" });
@@ -217,5 +282,92 @@ describe("scheduleReadyLoopNodes", () => {
 
     expect(dispatch).toHaveBeenCalledWith(blocked, expect.not.objectContaining({ agentRun: expect.anything() }));
     expect(activate).not.toHaveBeenCalled();
+  });
+
+  it("routes a configuration-blocked extension to the local execution plane without an AgentRun", async () => {
+    const dispatch = vi.fn().mockResolvedValue({ status: "waiting_configuration" });
+    const blocked = {
+      ...platformCandidate,
+      nodeRunId: "node_run_plugin_1",
+      nodeKey: "trim",
+      localExecutionReadiness: {
+        ready: false,
+        reason: "plugin_scan_pending",
+        configurationVersion: "plugin:scan:pending",
+        evidence: {},
+      },
+      node: {
+        key: "trim",
+        label: "Trim video",
+        type: "extension_action" as const,
+        executionTarget: "worker" as const,
+        packageId: "io.humanthread.examples.video-trim",
+        packageVersion: "0.1.0",
+        packageDigest: `sha256:${"a".repeat(64)}`,
+        nodeType: "video.trim@1",
+        projectGrantId: "b".repeat(32),
+        config: {},
+        offlinePolicy: "online_required" as const,
+      },
+    };
+
+    await expect(scheduleReadyLoopNodes({
+      limit: 10,
+      now,
+      loadReady: vi.fn().mockResolvedValue([blocked]),
+      activate: vi.fn(),
+      dispatch,
+    })).resolves.toEqual({ scanned: 1, activated: 1, contended: 0 });
+
+    expect(dispatch).toHaveBeenCalledWith(blocked, expect.objectContaining({
+      executionTarget: "local",
+      nodeRunId: "node_run_plugin_1",
+    }));
+    expect(dispatch.mock.calls[0]?.[1]).not.toHaveProperty("agentRun");
+  });
+
+  it("dispatches a ready extension with a unified local AgentRun lease", async () => {
+    const dispatch = vi.fn().mockResolvedValue({ status: "assigned" });
+    const extension = {
+      ...platformCandidate,
+      nodeRunId: "node_run_plugin_ready_1",
+      nodeKey: "trim",
+      agentProfileId: "profile_worker_identity",
+      localExecutionReadiness: {
+        ready: true,
+        reason: null,
+        configurationVersion: "configuration:plugin-ready",
+        evidence: {},
+      },
+      node: {
+        key: "trim",
+        label: "Trim video",
+        type: "extension_action" as const,
+        executionTarget: "worker" as const,
+        packageId: "io.humanthread.examples.video-trim",
+        packageVersion: "0.1.0",
+        packageDigest: `sha256:${"a".repeat(64)}`,
+        nodeType: "video.trim@1",
+        projectGrantId: "b".repeat(32),
+        config: {},
+        offlinePolicy: "online_required" as const,
+      },
+    };
+
+    await expect(scheduleReadyLoopNodes({
+      limit: 10,
+      now,
+      loadReady: vi.fn().mockResolvedValue([extension]),
+      activate: vi.fn(),
+      dispatch,
+    })).resolves.toEqual({ scanned: 1, activated: 1, contended: 0 });
+
+    expect(dispatch).toHaveBeenCalledWith(extension, expect.objectContaining({
+      executionTarget: "local",
+      agentRun: expect.objectContaining({
+        agentProfileId: "profile_worker_identity",
+        projectId: "project_1",
+      }),
+    }));
   });
 });

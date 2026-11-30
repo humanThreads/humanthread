@@ -1,6 +1,7 @@
 import {
   buildAccessibleProjectWhere,
   listLoopNotificationIntents,
+  markLoopNotificationIntentsRead,
   prisma,
   type LoopNotificationIntentProjection,
 } from "@humanthread/db";
@@ -52,6 +53,7 @@ export interface WorkbenchNotificationDocument {
 
 export interface WorkbenchNotificationFeedItem {
   id: string;
+  kind: string;
   title: string;
   description: string;
   href: string;
@@ -76,11 +78,13 @@ interface LoopNotificationAccessDependencies {
     };
   };
   listLoopNotificationIntents: typeof listLoopNotificationIntents;
+  markLoopNotificationIntentsRead: typeof markLoopNotificationIntentsRead;
 }
 
 const LOOP_NOTIFICATION_ACCESS_DEPENDENCIES: LoopNotificationAccessDependencies = {
   db: prisma,
   listLoopNotificationIntents,
+  markLoopNotificationIntentsRead,
 };
 
 export interface TaskActivityNotificationSource {
@@ -195,6 +199,34 @@ export async function listAccessibleLoopNotificationIntents(input: {
   });
 }
 
+/** Marks the in-app Loop notifications the viewer can actually see read. The
+    action is scoped to the exact ids the feed renders: an account can carry
+    thousands of unread intents that never reach the in-app list, and marking
+    those read would consume notifications the user never saw. */
+export async function markAccessibleLoopNotificationIntentsRead(input: {
+  userId: string;
+  companyId?: string;
+  ownerType?: "company" | "personal";
+  readAt?: Date;
+  dependencies?: LoopNotificationAccessDependencies;
+}): Promise<number> {
+  const dependencies = input.dependencies ?? LOOP_NOTIFICATION_ACCESS_DEPENDENCIES;
+  const notifications = await listAccessibleLoopNotificationIntents({
+    userId: input.userId,
+    ...(input.companyId ? { companyId: input.companyId } : {}),
+    ...(input.ownerType ? { ownerType: input.ownerType } : {}),
+    ...(input.dependencies ? { dependencies } : {}),
+  });
+  const result = await dependencies.markLoopNotificationIntentsRead({
+    recipientUserId: input.userId,
+    notificationIds: notifications
+      .filter((notification) => notification.channels.includes("in_app"))
+      .map((notification) => notification.id),
+    ...(input.readAt ? { readAt: input.readAt } : {}),
+  });
+  return result.count;
+}
+
 function loopNotificationTone(
   level: LoopNotificationIntentProjection["level"],
 ): WorkbenchNotificationFeedItem["tone"] {
@@ -211,6 +243,7 @@ export function projectLoopNotification(
     : `/loop-runs/${encodeURIComponent(intent.loopRunId)}`;
   return {
     id: intent.id,
+    kind: intent.approvalId ? "审批" : "运行",
     title: intent.title,
     description: intent.description,
     href,
@@ -247,6 +280,7 @@ export function buildWorkbenchNotificationFeed(input: {
     const href = `/projects/${input.currentTask.project.id}`;
     items.push({
       id: notificationId,
+      kind: "任务",
       title: "当前任务",
       description: `${input.currentTask.project.name} · ${input.currentTask.workflow.title} · ${input.currentTask.task.status}`,
       href,
@@ -267,6 +301,7 @@ export function buildWorkbenchNotificationFeed(input: {
     const href = `/workflows/${event.workflowInstanceId}`;
     items.push({
       id: notificationId,
+      kind: "运行",
       title: event.message ?? event.type,
       description:
         [event.task.title, ...payloadLines].filter(Boolean).join(" · ") || event.type,
@@ -291,6 +326,7 @@ export function buildWorkbenchNotificationFeed(input: {
     const href = `/projects/${document.projectId}/documents/${document.id}`;
     items.push({
       id: notificationId,
+      kind: "文档",
       title: "项目文档已更新",
       description: `${document.projectName} · ${document.title} · ${document.path}`,
       href,
@@ -333,6 +369,7 @@ export async function projectTaskActivityNotifications(input: {
     const href = `/tasks/${activity.taskId}`;
     items.push({
       id: notificationId,
+      kind: "任务",
       title: activity.message ?? activity.type,
       description: activity.taskTitle,
       href,

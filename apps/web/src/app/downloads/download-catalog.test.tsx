@@ -28,8 +28,84 @@ describe("DownloadCatalog", () => {
       .toBe("/downloads/artifacts/desktop/macos/arm64");
     expect(screen.getAllByText("尚未发布").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: /当前不可下载/ })).toBeNull();
-    expect(screen.getByText("Android 手机客户端")).toBeTruthy();
+    expect(screen.getAllByText("移动端").length).toBeGreaterThan(0);
+    expect(screen.getByText("Android APK")).toBeTruthy();
     expect(screen.getByText("Agent CLI")).toBeTruthy();
+  });
+
+  it("按分类导航组织下载入口，并复用全局按钮配方", () => {
+    render(<DownloadCatalog catalog={{
+      schemaVersion: 1,
+      publishedAt: macosEntry.publishedAt,
+      artifacts: { "desktop.macos.arm64": macosEntry },
+    }} />);
+
+    const categoryNav = screen.getByRole("navigation", { name: "下载分类" });
+    const desktopLink = within(categoryNav).getByRole("link", { name: /桌面客户端/ });
+    const mobileLink = within(categoryNav).getByRole("link", { name: /移动端/ });
+    const cliLink = within(categoryNav).getByRole("link", { name: /命令行/ });
+    expect(desktopLink.getAttribute("href")).toBe("#downloads-desktop");
+    expect(mobileLink.getAttribute("href")).toBe("#downloads-mobile");
+    expect(cliLink.getAttribute("href")).toBe("#downloads-cli");
+    expect(within(desktopLink).getByText("1/3")).toBeTruthy();
+    expect(within(mobileLink).getByText("0/1")).toBeTruthy();
+    expect(within(cliLink).getByText("0/1")).toBeTruthy();
+
+    // Every category section keeps a stable anchor so the navigation lands.
+    expect(document.getElementById("downloads-desktop")).toBeTruthy();
+    expect(document.getElementById("downloads-mobile")).toBeTruthy();
+    expect(document.getElementById("downloads-cli")).toBeTruthy();
+
+    // Actions use the reviewed workbench button recipe instead of a local blue
+    // one-off, so the page matches every other menu.
+    const download = screen.getByRole("link", { name: /下载 Apple Silicon/i });
+    expect(download.className).toContain("dashboard-primary-button");
+    expect(download.className).not.toContain("bg-[#0969da]");
+    const copy = screen.getByRole("button", { name: "复制 Apple Silicon SHA256" });
+    expect(copy.className).toContain("dashboard-icon-button");
+    expect(copy.textContent?.trim()).toBe("");
+  });
+
+  it("只提供 Apple Silicon，不再列 Intel 构建", () => {
+    render(<DownloadCatalog catalog={{
+      schemaVersion: 1,
+      publishedAt: macosEntry.publishedAt,
+      artifacts: { "desktop.macos.arm64": macosEntry },
+    }} />);
+
+    const canvas = screen.getByRole("tabpanel", { name: "macOS" });
+    expect(within(canvas).getByText("Apple Silicon")).toBeTruthy();
+    expect(within(canvas).queryByText("Intel")).toBeNull();
+    expect(within(canvas).queryByText(/x64/)).toBeNull();
+  });
+
+  it("分类标题的图标独立于标题文本，不塞进 strong 里", () => {
+    render(<DownloadCatalog catalog={{
+      schemaVersion: 1,
+      publishedAt: macosEntry.publishedAt,
+      artifacts: { "desktop.macos.arm64": macosEntry },
+    }} />);
+
+    const heading = document.getElementById("downloads-desktop-title");
+    expect(heading?.tagName).toBe("STRONG");
+    expect(heading?.textContent?.trim()).toBe("桌面客户端");
+    expect(heading?.querySelector("svg")).toBeNull();
+    // 图标仍留在标题行内，只是作为独立的装饰元素。
+    expect(heading?.parentElement?.querySelector("svg")).toBeTruthy();
+  });
+
+  it("把未发布产物显示为状态胶囊而不是失效按钮", () => {
+    render(<DownloadCatalog catalog={{
+      schemaVersion: 1,
+      publishedAt: null,
+      artifacts: {},
+    }} />);
+
+    expect(screen.queryAllByRole("link", { name: /^下载 / })).toHaveLength(0);
+    // Only the active Desktop platform renders, so macOS (1) + mobile + CLI.
+    expect(screen.getAllByText("尚未发布").length).toBe(3);
+    // 未发布的产物只说状态，不再写「等待构建机发布」这类过程文案。
+    expect(screen.queryByText(/等待构建机发布/)).toBeNull();
   });
 
   it("switches Desktop platforms through accessible tabs", async () => {
@@ -66,11 +142,12 @@ describe("DownloadCatalog", () => {
       publishedAt: macosEntry.publishedAt,
       artifacts: { "desktop.macos.arm64": macosEntry },
     }} />);
-    expect(screen.getByText("1.4.0")).toBeTruthy();
-    expect(screen.getByText("11.8 MB")).toBeTruthy();
+    expect(screen.getByText(/版本 1\.4\.0/)).toBeTruthy();
+    expect(screen.getByText(/11\.8 MB/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "复制 Apple Silicon SHA256" }));
     expect(writeText).toHaveBeenCalledWith(macosEntry.sha256);
-    expect(screen.getByText("已复制")).toBeTruthy();
+    // Feedback lives on the control itself so the row keeps a stable width.
+    expect(screen.getByRole("button", { name: "已复制 Apple Silicon SHA256" })).toBeTruthy();
   });
 
   it("shows CLI prerequisites and both local install commands", () => {

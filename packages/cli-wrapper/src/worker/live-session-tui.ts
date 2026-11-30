@@ -113,6 +113,9 @@ export function createWorkerTuiSession(input: {
   let exited: Promise<void> | null = null;
   let attempts = 0;
   let binding: { threadId: string; cwd: string } | null = null;
+  // Worker cleanup stops the PTY itself; that deliberate stop must not be
+  // reported as an unexpected provider exit.
+  let stopping = false;
   // The viewer usually reports its geometry before the PTY exists. Remembering
   // it makes the first paint match the viewer instead of the launch default.
   let pendingSize: { rows: number; cols: number } | null = null;
@@ -152,6 +155,7 @@ export function createWorkerTuiSession(input: {
       onOutput,
       onExit: (info) => {
         process = null;
+        if (stopping) return;
         const diedDuringStartup = Date.now() - launchedAt < retryPolicy.stabilizeMs;
         if (status === "detached" || !diedDuringStartup || attempts >= retryPolicy.maxAttempts) {
           // Terminal exit: report it once, with the output tail that explains
@@ -231,6 +235,7 @@ export function createWorkerTuiSession(input: {
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;
       const active = process;
+      stopping = true;
       process = null;
       status = "detached";
       binding = null;

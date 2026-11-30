@@ -230,9 +230,16 @@ function createFixture(initialMessages: Array<Record<string, unknown>> = []) {
         return data;
       }),
     },
+    agentRun: {
+      findUnique: vi.fn(),
+      findMany: vi.fn(async () => [{ id: "old_agent", workerId: null, leaseGeneration: 3 }]),
+      updateMany: vi.fn(async () => ({ count: 1 })),
+    },
+    agentWorker: { updateMany: vi.fn() },
+    loopNodeAttempt: { updateMany: vi.fn(async () => ({ count: 1 })) },
     loopNodeRun: {
       findUnique: vi.fn(),
-      findFirst: vi.fn(),
+      findFirst: vi.fn(async () => ({ id: "node_run_1", activationNo: 1 })),
       create: vi.fn(),
       updateMany: vi.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
         if (where.status !== state.nodeStatus || where.version !== state.nodeVersion) return { count: 0 };
@@ -264,6 +271,28 @@ function createFixture(initialMessages: Array<Record<string, unknown>> = []) {
 }
 
 describe("workflow intervention collaboration persistence", () => {
+  it("rejects an old activation's open intervention after a replacement was created", async () => {
+    const fixture = createFixture();
+    fixture.tx.loopNodeRun.findFirst.mockResolvedValue({ id: "node_new", activationNo: 7 });
+    await expect(submitWorkflowIntervention({ interactionId: "interaction_1", actorUserId: "user_assignee",
+      commandId: "stale_resume", expectedVersion: 1, reason: "旧干预", action: { type: "resume_checkpoint" }, occurredAt: now,
+    }, { db: fixture.db })).rejects.toMatchObject({ code: "version_conflict" });
+    expect(fixture.tx.agentRun.updateMany).not.toHaveBeenCalled();
+    expect(fixture.state.nodeStatus).toBe("waiting_intervention");
+  });
+
+  it("fences the parked executor before checkpoint recovery makes the node ready", async () => {
+    const fixture = createFixture();
+    await submitWorkflowIntervention({ interactionId: "interaction_1", actorUserId: "user_assignee",
+      commandId: "fence_resume", expectedVersion: 1, reason: "修复后继续", action: { type: "resume_checkpoint" }, occurredAt: now,
+    }, { db: fixture.db });
+    expect(fixture.tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "cancelled", leaseGeneration: 4 }),
+    }));
+    expect(fixture.tx.agentRun.updateMany.mock.invocationCallOrder[0]).toBeLessThan(fixture.tx.loopNodeRun.updateMany.mock.invocationCallOrder[0]);
+    expect(fixture.state.nodeStatus).toBe("ready");
+  });
+
   it("lets a speaker confirm only their own latest position", async () => {
     const fixture = createFixture([position({ sequence: 1, actorUserId: "user_a", body: "意见 A" })]);
 
@@ -338,6 +367,33 @@ describe("workflow intervention collaboration persistence", () => {
 
     expect(fixture.state.decisions).toHaveLength(1);
     expect(fixture.state.effects).toHaveLength(1);
+    expect(fixture.state.nodeStatus).toBe("ready");
+    expect(fixture.state.runStatus).toBe("running");
+  });
+
+  it("resumes a node whose attempt has no checkpoint instead of forcing the human to terminate", async () => {
+    // Codex stages do not write a Loop checkpoint, so `checkpoint` is NULL for
+    // every real Worker attempt. Requiring one made "补齐依赖并恢复" impossible
+    // and left terminating the Run as the only usable action.
+    const fixture = createFixture();
+    fixture.state.interaction.loopNodeRun.attempts = [
+      { id: "attempt_1", attempt: 1, executorType: "local", inputFingerprint: "input:1", checkpoint: null },
+    ];
+
+    await expect(submitWorkflowIntervention({
+      interactionId: "interaction_1",
+      actorUserId: "user_assignee",
+      commandId: "submit:resume-without-checkpoint",
+      expectedVersion: 1,
+      reason: "分支已按 main 重建，请继续。",
+      action: { type: "resume_checkpoint" },
+      occurredAt: now,
+    }, { db: fixture.db })).resolves.toMatchObject({
+      interactionId: "interaction_1",
+      status: "confirmed",
+      recovered: true,
+    });
+
     expect(fixture.state.nodeStatus).toBe("ready");
     expect(fixture.state.runStatus).toBe("running");
   });
@@ -443,7 +499,7 @@ describe("workflow intervention collaboration persistence", () => {
       ],
       edges: [{ id: "feedback_1", source: "implement", target: "analyze", kind: "feedback", outcome: "rework", maxTraversals: 3 }],
     } as never;
-    fixture.tx.loopNodeRun.findFirst.mockResolvedValue({ activationNo: 1, inputSnapshot: { task: "analyze" } });
+    fixture.tx.loopNodeRun.findFirst.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => where.nodeKey === "implement" ? { id: "node_run_1", activationNo: 1 } : { activationNo: 1, inputSnapshot: { task: "analyze" } });
     fixture.tx.loopNodeRun.create.mockResolvedValue({});
 
     await expect(submitWorkflowIntervention({
@@ -463,6 +519,46 @@ describe("workflow intervention collaboration persistence", () => {
       data: expect.objectContaining({ nodeKey: "analyze", activationNo: 2, status: "ready" }),
     });
     expect(fixture.state.nodeStatus).toBe("blocked");
+    expect(fixture.state.runStatus).toBe("running");
+  });
+
+  it("routes a human decision to any snapshot node without requiring a drawn feedback edge", async () => {
+    /*
+     * The graph below only draws the forward path. Returning to `analyze` is
+     * still legitimate: the lines describe the default route, not the set of
+     * nodes a decision may return to.
+     */
+    const fixture = createFixture();
+    fixture.state.interaction.loopNodeRun.loopRun.runGraphSnapshot = {
+      schemaVersion: 1,
+      inputSchema: { type: "object" },
+      outputSchema: { type: "object" },
+      limits: { maxStages: 8, maxRepeatCount: 4 },
+      nodes: [
+        { key: "analyze", label: "Analyze", type: "agent_action", executionTarget: "local", promptTemplate: "Analyze" },
+        { key: "implement", label: "Implement", type: "agent_action", executionTarget: "local", promptTemplate: "Implement" },
+      ],
+      edges: [{ id: "forward_1", source: "analyze", target: "implement", kind: "normal", outcome: "success" }],
+    } as never;
+    fixture.tx.loopNodeRun.findFirst.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => where.nodeKey === "implement" ? { id: "node_run_1", activationNo: 1 } : { activationNo: 1, inputSnapshot: { task: "analyze" } });
+    fixture.tx.loopNodeRun.create.mockResolvedValue({});
+
+    await expect(submitWorkflowIntervention({
+      interactionId: "interaction_1",
+      actorUserId: "user_assignee",
+      commandId: "submit:route_without_edge",
+      expectedVersion: 1,
+      reason: "重新确认任务范围",
+      action: { type: "route_upstream", targetNodeKey: "analyze" },
+      occurredAt: now,
+    }, { db: fixture.db })).resolves.toMatchObject({
+      action: { type: "route_upstream", targetNodeKey: "analyze" },
+      recovered: true,
+    });
+
+    expect(fixture.tx.loopNodeRun.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ nodeKey: "analyze", activationNo: 2, status: "ready" }),
+    });
     expect(fixture.state.runStatus).toBe("running");
   });
 

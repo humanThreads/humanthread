@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "routes": [
+    {
+      "channelId": "primary",
+      "provider": "openai",
+      "protocol": "openai_responses",
+      "model": "provider-model-a",
+      "priority": 10,
+      "sameModelCompatible": false,
+      "routeVersion": 1,
+      "upstreamBaseUrl": "https://provider-a.internal/v1/",
+      "unitPriceMicroUsdPerMillionTokens": {
+        "input": 1000000,
+        "output": 2000000
+      }
+    },
+    {
+      "channelId": "compatible",
+      "provider": "anthropic",
+      "protocol": "anthropic_messages",
+      "model": "provider-model-a",
+      "priority": 20,
+      "sameModelCompatible": true,
+      "routeVersion": 1,
+      "upstreamBaseUrl": "https://provider-b.internal/v1/",
+      "unitPriceMicroUsdPerMillionTokens": {
+        "input": 1500000,
+        "output": 3000000
+      }
+    }
+  ]
+}

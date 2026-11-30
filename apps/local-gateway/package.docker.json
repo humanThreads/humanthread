@@ -1,0 +1,13 @@
+{
+  "name": "humanthread-local-gateway-image",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "jszip": "3.10.2",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.41",
+    "typescript": "5.9.3"
+  }
+}

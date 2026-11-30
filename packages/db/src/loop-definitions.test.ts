@@ -46,6 +46,159 @@ const v2Graph = {
 } as const;
 
 describe("loop definition repositories", () => {
+  const resourcePolicy = {
+    schemaVersion: 1,
+    allowedWorkerPoolIds: ["a".repeat(32)],
+    allowedPackageVersions: [],
+    limits: {
+      maxConcurrency: 2,
+      maxCpu: 8,
+      maxMemoryMb: 16_384,
+      maxGpu: 1,
+      maxDurationMs: 3_600_000,
+      maxCostUsd: 10,
+    },
+    network: { mode: "none", targets: [] },
+    dataBoundaries: {
+      allowedAssetKinds: ["text", "image"],
+      desktopCrossProjectRead: false,
+      allowedSecretScopes: ["project"],
+    },
+    approval: { requiredForNewPermissions: true, requiredForProduction: true },
+  } as const;
+
+  it("persists a canonical ResourcePolicy beside the compatibility Worker Pool", async () => {
+    const fixture = createFixture();
+
+    await upsertProjectWorkerExecutionResource({
+      command: command("configure_project_policy_1"),
+      projectId: "project_1",
+      workerPoolId: "a".repeat(32),
+      resourcePolicy,
+      workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+      workerBranchPolicy: { allowedBranches: ["main"] },
+      expectedVersion: 1,
+    }, fixture.dependencies);
+
+    expect(fixture.tx.project.updateMany).toHaveBeenCalledWith({
+      where: { id: "project_1", version: 1 },
+      data: expect.objectContaining({
+        workerPoolId: "a".repeat(32),
+        resourcePolicy: expect.objectContaining({ schemaVersion: 1, allowedWorkerPoolIds: ["a".repeat(32)] }),
+        version: 2,
+      }),
+    });
+  });
+
+  it("audits a ResourcePolicy update with only bounded authorization facts", async () => {
+    const fixture = createFixture();
+
+    await upsertProjectWorkerExecutionResource({
+      command: command("configure_project_policy_audit_1"),
+      projectId: "project_1",
+      workerPoolId: "a".repeat(32),
+      resourcePolicy,
+      workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+      workerBranchPolicy: { allowedBranches: ["main"] },
+      expectedVersion: 1,
+    }, fixture.dependencies);
+
+    const eventRows = vi.mocked(fixture.tx.orchestrationEvent.createMany).mock.calls[0]?.[0].data;
+    expect(eventRows).toHaveLength(1);
+    expect(eventRows?.[0]).toMatchObject({
+      eventType: "project.worker_resource.updated",
+      aggregateType: "project",
+      aggregateId: "project_1",
+      actorType: "user",
+      actorId: "user_1",
+      commandId: "configure_project_policy_audit_1",
+      payload: {
+        projectId: "project_1",
+        previousVersion: 1,
+        version: 2,
+        workerPoolIds: ["a".repeat(32)],
+        resourcePolicyVersion: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u),
+        allowedWorkerPoolIds: ["a".repeat(32)],
+        deniedWorkerPoolIds: [],
+        reasons: [],
+      },
+    });
+    const serialized = JSON.stringify(eventRows);
+    expect(serialized).not.toMatch(/https:\/\/github\.com|allowedBranches|token|password|database_url|environment/iu);
+  });
+
+  it.each([
+    ["empty Worker Pool allowlist", { ...resourcePolicy, allowedWorkerPoolIds: [] }],
+    ["corrupt policy", { ...resourcePolicy, schemaVersion: 2 }],
+    ["a different Pool than the compatibility field", { ...resourcePolicy, allowedWorkerPoolIds: ["b".repeat(32)] }],
+  ])("rejects %s without writing the Project", async (_name, invalidPolicy) => {
+    const fixture = createFixture();
+
+    await expect(upsertProjectWorkerExecutionResource({
+      command: command(`invalid_policy_${_name}`),
+      projectId: "project_1",
+      workerPoolId: "a".repeat(32),
+      resourcePolicy: invalidPolicy,
+      workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+      workerBranchPolicy: { allowedBranches: ["main"] },
+      expectedVersion: 1,
+    }, fixture.dependencies)).rejects.toMatchObject({ code: "validation_failed" });
+
+    expect(fixture.tx.project.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a Pool owned by another company before any Project write", async () => {
+    const fixture = createFixture({
+      projectScope: { ownerType: "company", ownerUserId: null, companyId: "company_1" },
+      workerPool: { id: "a".repeat(32), ownerType: "company", ownerUserId: null, companyId: "company_2", status: "active" },
+    });
+
+    await expect(upsertProjectWorkerExecutionResource({
+      command: command("cross_company_policy_pool"),
+      projectId: "project_1",
+      workerPoolId: "a".repeat(32),
+      resourcePolicy,
+      workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+      workerBranchPolicy: { allowedBranches: ["main"] },
+      expectedVersion: 1,
+    }, fixture.dependencies)).rejects.toMatchObject({ code: "validation_failed" });
+
+    expect(fixture.tx.project.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("returns the original result for a repeated ResourcePolicy command ID", async () => {
+    const fixture = createFixture();
+    const input = {
+      command: command("repeat_project_policy_1"),
+      projectId: "project_1",
+      workerPoolId: "a".repeat(32),
+      resourcePolicy,
+      workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+      workerBranchPolicy: { allowedBranches: ["main"] },
+      expectedVersion: 1,
+    };
+
+    const first = await upsertProjectWorkerExecutionResource(input, fixture.dependencies);
+    const repeated = await upsertProjectWorkerExecutionResource(input, fixture.dependencies);
+
+    expect(repeated).toEqual(first);
+    expect(fixture.tx.project.updateMany).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a stale ResourcePolicy version", async () => {
+    const fixture = createFixture({ projectUpdateCount: 0 });
+
+    await expect(upsertProjectWorkerExecutionResource({
+      command: command("stale_project_policy_1"),
+      projectId: "project_1",
+      workerPoolId: "a".repeat(32),
+      resourcePolicy,
+      workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+      workerBranchPolicy: { allowedBranches: ["main"] },
+      expectedVersion: 1,
+    }, fixture.dependencies)).rejects.toMatchObject({ code: "version_conflict" });
+  });
+
   it("persists a same-domain Linux Worker resource on the Project", async () => {
     const fixture = createFixture();
 
@@ -53,6 +206,7 @@ describe("loop definition repositories", () => {
       command: command("configure_project_worker_1"),
       projectId: "project_1",
       workerPoolId: "a".repeat(32),
+      resourcePolicy,
       workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
       workerBranchPolicy: { allowedBranches: ["2026-DS*"] },
       expectedVersion: 1,
@@ -82,6 +236,7 @@ describe("loop definition repositories", () => {
       command: command("configure_project_worker_legacy_repository_1"),
       projectId: "project_1",
       workerPoolId: "a".repeat(32),
+      resourcePolicy,
       workerRepositoryUrl: "https://git.example.com/other/repo.git",
       workerBranchPolicy: { allowedBranches: ["main"] },
       expectedVersion: 1,
@@ -524,10 +679,87 @@ describe("loop definition repositories", () => {
     expect(fixture.persistedBindings[0]).not.toHaveProperty("workerBranchPolicy");
   });
 
+  it.each(["deepseek", "claude"] as const)(
+    "persists a %s Worker stage only when its model site uses the same provider",
+    async (provider) => {
+      const fixture = createFixture({
+        workerPool: {
+          id: "a".repeat(32),
+          ownerType: "personal",
+          ownerUserId: "user_1",
+          companyId: null,
+          status: "active",
+        },
+        workerModelSites: [{
+          id: "b".repeat(32),
+          ownerType: "personal",
+          ownerUserId: "user_1",
+          companyId: null,
+          provider,
+          status: "active",
+        }],
+      });
+      const workerExecution = {
+        workerPoolId: "a".repeat(32),
+        workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+        workerBranchPolicy: { allowedBranches: ["main"] },
+        workerStageConfigurations: {
+          work: {
+            provider,
+            siteId: "b".repeat(32),
+            model: "configured-model",
+            reasoningEffort: "high",
+          },
+        },
+      };
+
+      await expect(upsertProjectLoopBinding(bindingInput(workerExecution), fixture.dependencies))
+        .resolves.toMatchObject({ status: "enabled" });
+      expect(fixture.persistedBindings).toContainEqual(expect.objectContaining({
+        workerStageConfigurations: workerExecution.workerStageConfigurations,
+      }));
+    },
+  );
+
+  it("rejects a Worker stage whose selected provider disagrees with its model site", async () => {
+    const fixture = createFixture({
+      workerPool: {
+        id: "a".repeat(32),
+        ownerType: "personal",
+        ownerUserId: "user_1",
+        companyId: null,
+        status: "active",
+      },
+      workerModelSites: [{
+        id: "b".repeat(32),
+        ownerType: "personal",
+        ownerUserId: "user_1",
+        companyId: null,
+        provider: "claude",
+        status: "active",
+      }],
+    });
+
+    await expect(upsertProjectLoopBinding(bindingInput({
+      workerPoolId: "a".repeat(32),
+      workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
+      workerBranchPolicy: { allowedBranches: ["main"] },
+      workerStageConfigurations: {
+        work: {
+          provider: "deepseek",
+          siteId: "b".repeat(32),
+          model: "deepseek-chat",
+          reasoningEffort: "high",
+        },
+      },
+    }), fixture.dependencies)).rejects.toMatchObject({ code: "validation_failed" });
+  });
+
   it("persists a full-string Project Worker branch glob and rejects invalid policy values", async () => {
     const fixture = createFixture();
     const resource = {
       workerPoolId: "a".repeat(32),
+      resourcePolicy,
       workerRepositoryUrl: "https://github.com/humanthread/disaster.git",
       workerBranchPolicy: { allowedBranches: ["2026-HUMANTHR*"] },
       expectedVersion: 1,
@@ -1043,6 +1275,7 @@ function createFixture(input: {
   definitionLifecycle?: { id: string; origin: string; status: string; draftRevision: number } | null;
   referenceCounts?: Partial<Record<"versions" | "bindings" | "runs" | "receipts" | "grants", number>>;
   aggregateSequences?: Record<string, number>;
+  projectUpdateCount?: number;
   projectScope?: { ownerType: "personal" | "company"; ownerUserId: string | null; companyId: string | null };
   workerPool?: {
     id: string; ownerType: "personal" | "company"; ownerUserId: string | null; companyId: string | null; status: string;
@@ -1178,7 +1411,7 @@ function createFixture(input: {
         workerBranchPolicy: { allowedBranches: ["2026-DS*"] },
         repositoryConfiguration: input.repositoryConfiguration ?? null,
       }),
-      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      updateMany: vi.fn().mockResolvedValue({ count: input.projectUpdateCount ?? 1 }),
     },
     workerPool: {
       findFirst: vi.fn(async ({ where }: { where: {
@@ -1207,7 +1440,7 @@ function createFixture(input: {
         ownerType: string;
         ownerUserId: string | null;
         companyId: string | null;
-        provider: string;
+        provider: string | { in: string[] };
         status: string;
       } }) => (input.workerModelSites ?? [{
         id: "b".repeat(32),
@@ -1221,7 +1454,7 @@ function createFixture(input: {
         && site.ownerType === where.ownerType
         && site.ownerUserId === where.ownerUserId
         && site.companyId === where.companyId
-        && site.provider === where.provider
+        && (typeof where.provider === "string" ? site.provider === where.provider : where.provider.in.includes(site.provider))
         && site.status === where.status
       ))),
     },

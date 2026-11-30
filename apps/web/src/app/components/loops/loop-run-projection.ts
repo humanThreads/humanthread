@@ -40,8 +40,45 @@ export function applyPersistedLoopEvent(
   if (event.eventType === "worker.app_server.notification") {
     return { ...projection, eventCursor: event.cursor };
   }
-
   const payload = isRecord(event.payload) ? event.payload : {};
+  if (event.eventType === "loop.run.node_restarted" || event.eventType === "loop.run.resumed") {
+    const resumedNodeKey = readString(payload.nodeKey);
+    const countersReset = payload.countersReset === true;
+    const resumed: LoopRunViewerProjection = {
+      ...projection,
+      eventCursor: event.cursor,
+      activeEdgeId: null,
+      run: {
+        ...projection.run,
+        status: "running",
+        stopReason: null,
+        ...(countersReset ? { transitionCount: 0, repeatCount: 0 } : {}),
+      },
+      activities: [
+        ...projection.activities,
+        {
+          id: event.id,
+          cursor: event.cursor,
+          eventType: event.eventType,
+          occurredAt: event.occurredAt,
+          nodeKey: resumedNodeKey,
+          edgeId: null,
+          summary: event.eventType === "loop.run.resumed"
+            ? `从失败节点继续：${resumedNodeKey ?? "未知节点"}，计数器已重置`
+            : `从节点重新启动：${resumedNodeKey ?? "未知节点"}`,
+        },
+      ],
+    };
+    const nodeRunId = readString(payload.nodeRunId);
+    return resumedNodeKey
+      ? updateNode(resumedEdges(resumed, countersReset), resumedNodeKey, {
+          status: "ready",
+          currentNodeRunId: nodeRunId,
+          waitingReason: null,
+        })
+      : resumedEdges(resumed, countersReset);
+  }
+
   const nodeKey = readString(payload.nodeKey) ?? findNodeKey(projection, event.aggregateId);
   const routeDecision = event.eventType === "loop.agent.route_decided"
     ? readRouteDecision(projection, payload)
@@ -275,6 +312,25 @@ function updateNode(
   };
 }
 
+/**
+ * A counter reset restarts the optimization budget for the whole Run, so the
+ * per-edge traversal counters shown on the graph have to clear as well.
+ */
+function resumedEdges(
+  projection: LoopRunViewerProjection,
+  countersReset: boolean,
+): LoopRunViewerProjection {
+  if (!countersReset) return projection;
+  return {
+    ...projection,
+    edges: projection.edges.map((edge) => ({
+      ...edge,
+      traversalCount: 0,
+      lastTraversalAt: null,
+    })),
+  };
+}
+
 function findNodeKey(projection: LoopRunProjection, aggregateId: string): string | null {
   return projection.nodes.find((node) => node.currentNodeRunId === aggregateId)?.nodeKey ?? null;
 }
@@ -343,6 +399,12 @@ function summarizePersistedEvent(
   if (eventType === "worker.stage.failed") {
     const code = readString(workerPayload.code);
     return code ? `${label} 执行失败：${code}` : `${label} 执行失败`;
+  }
+  if (eventType === "worker.turn.retrying") {
+    const httpStatus = typeof workerPayload.httpStatus === "number" ? workerPayload.httpStatus : null;
+    const reason = readString(workerPayload.code) ?? readString(workerPayload.type);
+    const detail = reason ?? (httpStatus === null ? null : `HTTP ${httpStatus}`);
+    return detail ? `${label} 上游临时故障，自动继续：${detail}` : `${label} 上游临时故障，自动继续`;
   }
   if (eventType === "worker.cleanup.started") return `${label} 正在清理执行环境`;
   if (eventType === "worker.cleanup.completed") return `${label} 已完成执行环境清理`;

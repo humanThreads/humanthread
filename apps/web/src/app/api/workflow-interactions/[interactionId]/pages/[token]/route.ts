@@ -97,8 +97,8 @@ function placeholderPage(title: string, detail: string): string {
     "'": "&#39;",
   })[character] ?? character);
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>${escape(title)}</title>`
-    + "<style>body{margin:0;padding:24px;font:14px/1.7 system-ui,sans-serif;color:#57606a}"
-    + "strong{display:block;margin-bottom:6px;color:#24292f;font-size:15px}</style>"
+    + "<style>body{margin:0;padding:24px;font:14px/1.7 system-ui,sans-serif;color:#5d6b83}"
+    + "strong{display:block;margin-bottom:6px;color:#17233a;font-size:15px}</style>"
     + `<body><strong>${escape(title)}</strong>${escape(detail)}</body></html>`;
 }
 

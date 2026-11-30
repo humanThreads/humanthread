@@ -34,6 +34,11 @@ describe("desktop Agent command contracts", () => {
       ...request,
       credential: "raw",
     }).success).toBe(false);
+
+    expect(deviceRuntimeProfileUpsertRequestSchema.safeParse({
+      ...request,
+      provider: "deepseek",
+    }).success).toBe(true);
   });
 
   it("validates secret-free runtime read and mutation responses", () => {

@@ -61,7 +61,8 @@ describe("ProjectRoadmap", () => {
   it("reveals stages, milestones, and tasks one level at a time", () => {
     render(<ProjectRoadmap projectId="project_1" roadmap={roadmap} projectTasks={projectTasks} />);
 
-    expect(screen.getByRole("progressbar", { name: "实施阶段进度" }).getAttribute("aria-valuenow")).toBe("0");
+    expect(screen.getByText("0/1 个里程碑")).not.toBeNull();
+    expect(document.querySelector(".dashboard-roadmap__phase > [aria-hidden='true']")).toBeNull();
     expect(screen.queryByText("首轮交付")).toBeNull();
     expect(screen.queryByText("待规划任务")).toBeNull();
 
@@ -82,7 +83,52 @@ describe("ProjectRoadmap", () => {
 
     fireEvent.click(unassigned);
     expect(screen.getByText("待规划任务")).not.toBeNull();
-    expect(screen.getByRole("link", { name: "待规划任务" }).getAttribute("href")).toBe("/tasks/task_unassigned");
+    expect(screen.getByRole("link", { name: /待规划任务/u }).getAttribute("href")).toBe("/tasks/task_unassigned");
+  });
+
+  it("hides the unassigned group when every project task already sits in the roadmap", () => {
+    render(<ProjectRoadmap projectId="project_1" roadmap={roadmap} projectTasks={[projectTasks[0]!]} />);
+
+    expect(screen.queryByRole("button", { name: /未分配/ })).toBeNull();
+    expect(screen.queryByText("暂无项目任务")).toBeNull();
+    expect(screen.getByText("1 个阶段 · 1 个里程碑")).not.toBeNull();
+  });
+
+  it("keeps the roadmap footer and stage actions in the reviewed shape", () => {
+    render(<ProjectRoadmap projectId="project_1" roadmap={roadmap} projectTasks={[]} editHref="/projects/project_1?roadmap=edit" />);
+
+    expect(screen.getByRole("link", { name: /新增阶段/u }).getAttribute("href")).toBe("/projects/project_1?roadmap=edit&add=stage");
+    expect(screen.getByRole("link", { name: /在任务中心打开全部任务/u }).getAttribute("href")).toBe("/tasks?project=project_1");
+    expect(screen.getByRole("link", { name: "编辑路线图" }).getAttribute("href")).toBe("/projects/project_1?roadmap=edit");
+    expect(screen.getByRole("button", { name: "发布计划" })).not.toBeNull();
+    expect(screen.getByRole("link", { name: "在实施阶段新增里程碑" }).getAttribute("href")).toBe("/projects/project_1?roadmap=edit&stage=stage_1");
+  });
+
+  it("omits roadmap mutations when the project cannot manage the roadmap", () => {
+    render(<ProjectRoadmap projectId="project_1" roadmap={roadmap} projectTasks={[]} />);
+
+    expect(screen.queryByRole("link", { name: /新增阶段/u })).toBeNull();
+    expect(screen.queryByRole("link", { name: "编辑路线图" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /新增里程碑/u })).toBeNull();
+  });
+
+  it("renders unassigned work as a roadmap row instead of a detached card", () => {
+    render(<ProjectRoadmap projectId="project_1" roadmap={roadmap} projectTasks={projectTasks} />);
+
+    const unassigned = screen.getByRole("button", { name: "展开未分配任务" });
+    expect(unassigned.closest(".dashboard-roadmap__phase")).not.toBeNull();
+    fireEvent.click(unassigned);
+
+    const task = screen.getByRole("link", { name: /待规划任务/u });
+    expect(task.className).toContain("dashboard-roadmap__task");
+    expect(task.textContent).toContain("张三");
+    expect(screen.getByText("推进中").className).toContain("dashboard-status--blue");
+  });
+
+  it("maps roadmap tones onto the reviewed status classes", () => {
+    render(<ProjectRoadmap projectId="project_1" roadmap={roadmap} projectTasks={[]} />);
+
+    expect(screen.getByText("进行中").className).toContain("dashboard-status--blue");
   });
 
   it("keeps the started release Loop reachable from the temporary release plan", async () => {

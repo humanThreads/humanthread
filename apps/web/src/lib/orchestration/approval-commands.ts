@@ -6,6 +6,11 @@ type ApprovalDecisionInput = {
   decision: LoopApprovalDecision;
   reason: string;
   selectedEdgeId?: string;
+  /**
+   * Human Gate may return the Run to any node in the frozen snapshot, so the
+   * decision carries an explicit target instead of an authored edge id.
+   */
+  targetNodeId?: string;
   now: Date;
 };
 

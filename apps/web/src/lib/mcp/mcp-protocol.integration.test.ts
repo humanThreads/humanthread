@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "../../app/api/mcp/route";
 import { createWorkbenchSpaceDocument } from "../workbench/workbench-documents";
 import { createUserTask } from "../tasks/task-commands";
+import { startTaskLoop } from "../orchestration/loop-trigger-commands";
 
 vi.mock("./mcp-auth", () => ({
   authenticateMcpRequest: vi.fn().mockResolvedValue({
@@ -46,6 +47,14 @@ vi.mock("../tasks/task-commands", async () => {
   return {
     ...actual,
     createUserTask: vi.fn().mockResolvedValue({ taskId: "task_mcp", statusCategory: "todo", version: 1 }),
+  };
+});
+
+vi.mock("../orchestration/loop-trigger-commands", async () => {
+  const actual = await vi.importActual<typeof import("../orchestration/loop-trigger-commands")>("../orchestration/loop-trigger-commands");
+  return {
+    ...actual,
+    startTaskLoop: vi.fn().mockResolvedValue({ id: "loop_run:task_mcp", engineKind: "graph_v1" }),
   };
 });
 
@@ -93,12 +102,22 @@ describe("MCP protocol integration", () => {
         contentMarkdown: "# Acceptance",
       },
     });
+    const loop = await client.callTool({
+      name: "start_task_loop",
+      arguments: {
+        commandId: "cmd_loop_mcp",
+        taskId: "task_mcp",
+        bindingId: "binding_task_dev",
+        executionTarget: { type: "local_agent", agentProfileId: "profile_mcp" },
+      },
+    });
 
     expect(client.getServerVersion()).toMatchObject({ name: "humanthread" });
     expect(tools.tools.map((tool) => tool.name)).toContain("append_document");
     expect(tools.tools.map((tool) => tool.name)).toContain("list_document_tree");
     expect(tools.tools.map((tool) => tool.name)).toContain("move_document");
     expect(tools.tools.map((tool) => tool.name)).toContain("create_task");
+    expect(tools.tools.map((tool) => tool.name)).toContain("start_task_loop");
     expect(result.structuredContent).toEqual({
       spaces: [expect.objectContaining({ id: "space:personal:user_owner" })],
     });
@@ -119,5 +138,15 @@ describe("MCP protocol integration", () => {
     expect(createUserTask).toHaveBeenCalledWith(expect.objectContaining({
       actor: { type: "user", id: "user_owner" },
     }));
+    expect(loop.structuredContent).toEqual({
+      result: { id: "loop_run:task_mcp", engineKind: "graph_v1" },
+    });
+    expect(startTaskLoop).toHaveBeenCalledWith({
+      actorUserId: "user_owner",
+      taskId: "task_mcp",
+      commandId: "cmd_loop_mcp",
+      bindingId: "binding_task_dev",
+      executionTarget: { type: "local_agent", agentProfileId: "profile_mcp" },
+    });
   });
 });

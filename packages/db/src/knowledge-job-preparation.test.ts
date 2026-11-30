@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { prepareKnowledgeJobForSubmission } from "./knowledge-job-preparation";
 import { knowledgeId, knowledgeProjectDigest } from "./knowledge-reference";
 
-const PROJECT_ID = "project_1";
+const PROJECT_ID = "project_60e2f955-61a1-40ab-9d60-b8c22e933c77";
 const JOB_ID = "d".repeat(32);
 const TEMPLATE_VERSION_ID = "c".repeat(32);
 const MANUAL_TEMPLATE_VERSION_ID = "b".repeat(32);

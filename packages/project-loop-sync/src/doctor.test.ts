@@ -4,7 +4,7 @@ import { parse, stringify } from "yaml";
 
 import type { ProjectLoopLockV2, ProjectLoopManifestV2 } from "./contracts";
 import { renderConfigurationGuide } from "./configuration-guide";
-import { readProjectLoopStageContract, validateProjectLoopReadiness } from "./doctor";
+import { readProjectLoopStageContract, validateProjectLoopReadiness, validateStageOutput } from "./doctor";
 import { createStagePackageFileGroup } from "./stage-package";
 
 function v2Fixture() {
@@ -130,5 +130,22 @@ describe("Stage Package v2 Doctor", () => {
     const report = await validateProjectLoopReadiness(fixture);
 
     expect(report.errors).toContainEqual(expect.objectContaining({ code: "stage_directory_missing", subloopId: "develop" }));
+  });
+});
+
+
+describe("Stage output JSON Schema validation", () => {
+  it("enforces composed schemas and numeric bounds without mutating the result", () => {
+    const schema = {
+      type: "object", required: ["confidence", "checkpoint"], additionalProperties: false,
+      properties: {
+        confidence: { type: "number", minimum: 0, maximum: 1 },
+        checkpoint: { anyOf: [{ type: "null" }, { type: "object", required: ["commit"], properties: { commit: { type: "string", pattern: "^[a-f0-9]{40}$" } }, additionalProperties: false }] },
+      },
+    };
+    expect(validateStageOutput({ schema, value: { confidence: 0.9, checkpoint: null } })).toBe(true);
+    expect(validateStageOutput({ schema, value: { confidence: 2, checkpoint: null } })).toBe(false);
+    expect(validateStageOutput({ schema, value: { confidence: 0.9, checkpoint: { commit: "fake" } } })).toBe(false);
+    expect(validateStageOutput({ schema, value: { confidence: 0.9, checkpoint: "fake" } })).toBe(false);
   });
 });

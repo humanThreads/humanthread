@@ -9,8 +9,12 @@ import {
   type ProjectListItem,
 } from "./workbench-projects";
 
-export const DELIVERY_HEALTH_RANGES = ["7d", "30d", "90d"] as const;
+export const DELIVERY_HEALTH_RANGES = ["7d", "30d", "90d", "quarter"] as const;
 export type DeliveryHealthRange = (typeof DELIVERY_HEALTH_RANGES)[number];
+
+export function deliveryHealthRangeDays(range: DeliveryHealthRange) {
+  return range === "quarter" ? 90 : Number.parseInt(range, 10);
+}
 
 export function normalizeDeliveryHealthRange(value?: string): DeliveryHealthRange {
   return DELIVERY_HEALTH_RANGES.includes(value as DeliveryHealthRange)
@@ -49,7 +53,12 @@ export function buildDeliveryHealthSnapshot(input: {
     ["succeeded", "failed", "timed_out", "orphaned", "cancelled"].includes(run.status),
   );
   const succeeded = terminalRuns.filter((run) => run.status === "succeeded").length;
+  const waitingRuns = input.runs.filter((run) => ["waiting", "waiting_approval", "paused"].includes(run.status)).length;
+  const inFlightRuns = input.runs.filter((run) => ["created", "pending", "running"].includes(run.status)).length;
+  const completedTotal = input.tasks.filter((task) => task.statusCategory === "completed").length;
   return {
+    taskTotal: input.tasks.length,
+    completionRate: input.tasks.length === 0 ? null : Math.round((completedTotal / input.tasks.length) * 100),
     completedTasks: input.tasks.filter((task) => task.statusCategory === "completed" && task.completedAt && task.completedAt >= input.rangeStart && task.completedAt <= input.now).length,
     overdueTasks: input.tasks.filter((task) => task.dueAt && task.dueAt < input.now && !["completed", "cancelled"].includes(task.statusCategory)).length,
     blockerMedianAgeHours: median(input.tasks.flatMap((task) => task.blockers.map((blocker) => ageHours(input.now, blocker.createdAt)))),
@@ -57,6 +66,15 @@ export function buildDeliveryHealthSnapshot(input: {
     automationSuccess: terminalRuns.length === 0
       ? ({ state: "unavailable", label: "未自动化" } as const)
       : ({ state: "known", succeeded, total: terminalRuns.length, rate: Math.round(succeeded / terminalRuns.length * 100) } as const),
+    // Reviewed "Loop 结果分布" band: terminal runs are split into success and
+    // failure, human-gated runs are counted separately, live runs are excluded.
+    automationOutcome: {
+      succeeded,
+      failed: terminalRuns.length - succeeded,
+      waiting: waitingRuns,
+      inFlight: inFlightRuns,
+      total: terminalRuns.length + waitingRuns,
+    },
   };
 }
 
@@ -65,7 +83,7 @@ export function buildDeliveryHealthTrend(input: {
   range: DeliveryHealthRange;
   tasks: SnapshotTask[];
 }) {
-  const days = Number.parseInt(input.range, 10);
+  const days = deliveryHealthRangeDays(input.range);
   const bucketDays = days <= 14 ? 1 : days <= 30 ? 3 : 7;
   const bucketCount = Math.ceil(days / bucketDays);
   const bucketMs = bucketDays * 86_400_000;
@@ -105,6 +123,9 @@ export interface DeliveryHealthReportData {
 export async function countAccessibleTasksAwaitingAcceptance(input: {
   userId: string;
   spaceId?: string;
+  /** The workbench home counts my own review queue, not every review in the
+      selected space. */
+  assignedOnly?: boolean;
 }) {
   return prisma.task.count({
     where: {
@@ -114,6 +135,7 @@ export async function countAccessibleTasksAwaitingAcceptance(input: {
           ...(input.spaceId ? { spaceId: input.spaceId } : {}),
         }),
         { statusCategory: "in_review" },
+        ...(input.assignedOnly ? [{ assigneeUserId: input.userId }] : []),
       ],
     },
   });
@@ -131,7 +153,7 @@ export async function getDeliveryHealthReport(input: {
 }): Promise<DeliveryHealthReportData> {
   const now = input.now ?? new Date();
   const range = normalizeDeliveryHealthRange(input.range);
-  const days = Number.parseInt(range, 10);
+  const days = deliveryHealthRangeDays(range);
   const rangeStart = new Date(now.getTime() - days * 86_400_000);
   const taskWhere: Prisma.TaskWhereInput = {
     AND: [

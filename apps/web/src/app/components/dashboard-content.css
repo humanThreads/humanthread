@@ -1,0 +1,4087 @@
+/* Bridge between the reviewed 2026M10 content surface (pages.css) and the
+   utility-class markup this app already ships on the menu pages.
+
+   The workbench chrome is generated verbatim from the sample, but the page
+   bodies are still Tailwind. This sheet re-applies the sample's type ramp,
+   control scale and glass fills inside the page content only, so a menu page
+   reads like the reviewed design without rewriting every component. */
+
+.ht-dashboard {
+  --content-font-meta: 9.5px;
+  --content-font-label: 10px;
+  --content-font-title: 11px;
+  --content-font-body: 10.5px;
+  --content-font-control: 12px;
+}
+
+/* The reviewed header leaves the account button on the platform's default
+   button ink, so the user name reads pure black while the metadata stays
+   muted. Tailwind preflight makes form controls inherit `color`, which turned
+   the name navy and made the header read one shade lighter than the design. */
+.ht-dashboard .dashboard-user-button {
+  color: #000;
+}
+
+/* --- type ramp ---------------------------------------------------------- */
+
+.ht-dashboard .dashboard-view h2 {
+  font-size: var(--content-font-title);
+  font-weight: 630;
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.ht-dashboard .dashboard-view h3,
+.ht-dashboard .dashboard-view h4 {
+  font-size: var(--content-font-label);
+  font-weight: 640;
+  line-height: 1.5;
+  letter-spacing: 0;
+}
+
+.ht-dashboard .dashboard-view p {
+  font-size: var(--content-font-body);
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.ht-dashboard .dashboard-view small,
+.ht-dashboard .dashboard-view time,
+.ht-dashboard .dashboard-view figcaption {
+  font-size: var(--content-font-meta);
+  line-height: 1.5;
+}
+
+.ht-dashboard .dashboard-view dt,
+.ht-dashboard .dashboard-view th,
+.ht-dashboard .dashboard-view legend,
+.ht-dashboard .dashboard-view label > span {
+  font-size: var(--content-font-label);
+  font-weight: 640;
+  line-height: 1.5;
+}
+
+.ht-dashboard .dashboard-view dd,
+.ht-dashboard .dashboard-view td {
+  font-size: var(--content-font-body);
+  line-height: 1.5;
+}
+
+.ht-dashboard .dashboard-view pre,
+.ht-dashboard .dashboard-view code,
+.ht-dashboard .dashboard-view kbd {
+  font-size: var(--content-font-meta);
+}
+
+/* Tailwind size utilities used across the page bodies. */
+.ht-dashboard .dashboard-view [class~="text-sm"] {
+  font-size: var(--content-font-title);
+  line-height: 1.35;
+}
+
+.ht-dashboard .dashboard-view [class~="text-xs"] {
+  font-size: var(--content-font-body);
+  line-height: 1.5;
+}
+
+.ht-dashboard .dashboard-view [class~="text-[11px]"] {
+  font-size: var(--content-font-meta);
+  line-height: 1.5;
+}
+
+.ht-dashboard .dashboard-view [class~="text-base"],
+.ht-dashboard .dashboard-view [class~="text-lg"] {
+  font-size: var(--content-font-control);
+  line-height: 1.5;
+}
+
+/* Utility text weights: the sample uses 630/640/650/660, never 600/700. */
+.ht-dashboard .dashboard-view [class~="font-semibold"] {
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-view [class~="font-medium"] {
+  font-weight: 640;
+}
+
+.ht-dashboard .dashboard-view [class~="font-bold"] {
+  font-weight: 660;
+}
+
+.ht-dashboard .dashboard-view [class~="uppercase"] {
+  letter-spacing: 0;
+}
+
+/* --- glass surfaces ----------------------------------------------------- */
+
+.ht-dashboard .dashboard-view [class*="bg-[#fbfdff]"],
+.ht-dashboard .dashboard-view [class*="bg-[#fbfcfe]"],
+.ht-dashboard .dashboard-view [class*="bg-white/"],
+.ht-dashboard .dashboard-view [class~="bg-white"] {
+  background-color: var(--glass-fill);
+}
+
+.ht-dashboard .dashboard-view [class*="border-[#ccd5e1]"],
+.ht-dashboard .dashboard-view [class*="divide-[#ccd5e1]"],
+.ht-dashboard .dashboard-view [class*="border-[#dde4ee]"] {
+  border-color: var(--line);
+}
+
+.ht-dashboard .dashboard-view [class*="divide-[#ccd5e1]"] > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--line);
+}
+
+.ht-dashboard .dashboard-view [class*="bg-[#f2f5fa]"],
+.ht-dashboard .dashboard-view [class*="hover:bg-[#f2f5fa]"]:hover {
+  background-color: rgba(255, 255, 255, 0.36);
+}
+
+.ht-dashboard .dashboard-view [class~="rounded-xl"],
+.ht-dashboard .dashboard-view [class~="rounded-2xl"] {
+  border-radius: var(--radius);
+}
+
+/* --- controls ----------------------------------------------------------- */
+
+.ht-dashboard .dashboard-page-actions button,
+.ht-dashboard .dashboard-page-actions a,
+.ht-dashboard .dashboard-view button:not([class*="dashboard-"]),
+.ht-dashboard .dashboard-view a[class*="px-"]:not([class*="dashboard-"]),
+.ht-dashboard .dashboard-view label[class*="px-"]:not([class*="dashboard-"]) {
+  font-size: var(--content-font-control);
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.ht-dashboard .dashboard-page-actions button,
+.ht-dashboard .dashboard-page-actions a {
+  min-height: var(--control-h-md);
+  padding: 0 var(--control-pad-md);
+  border-radius: var(--control-radius-md);
+}
+
+/* Secondary / ghost controls become the reviewed glass edge. Elements that
+   already carry a reviewed `dashboard-*` class are styled by the generated
+   sheet and must win, otherwise this bridge flattens the frosted controls. */
+.ht-dashboard .dashboard-page-actions a:not([class*="dashboard-"]),
+.ht-dashboard .dashboard-view a[class*="border-[#ccd5e1]"]:not([class*="dashboard-"]),
+.ht-dashboard .dashboard-view button[class*="border-[#ccd5e1]"]:not([class*="dashboard-"]),
+.ht-dashboard .dashboard-view [class*="bg-white/"]:is(a, button):not([class*="dashboard-"]),
+.ht-dashboard .dashboard-view a[class~="bg-white"]:not([class*="dashboard-"]),
+.ht-dashboard .dashboard-view button[class~="bg-white"]:not([class*="dashboard-"]) {
+  border-color: var(--line);
+  background-color: rgba(255, 255, 255, 0.5);
+  color: var(--ink-soft);
+}
+
+/* Primary controls keep the signal fill at the reviewed weight. */
+.ht-dashboard .dashboard-view [class*="bg-[#0969da]"],
+.ht-dashboard .dashboard-page-actions [class*="bg-[#0969da]"] {
+  border-color: var(--signal);
+  background-color: var(--signal);
+  color: #f7faf8;
+}
+
+.ht-dashboard .dashboard-view [class*="bg-[#1f883d]"],
+.ht-dashboard .dashboard-view [class*="bg-[#2da44e]"] {
+  border-color: var(--signal);
+  background-color: transparent;
+  color: var(--signal);
+}
+
+/* Control labels keep the reviewed control scale even when the markup also
+   carries a text-size utility. The text ramp above only describes content. */
+/* Only un-styled controls take the bridge label scale: anything carrying a
+   reviewed `dashboard-*` class already has its own exact type ramp. */
+.ht-dashboard .dashboard-view button[class]:not([class*="dashboard-"]),
+.ht-dashboard .dashboard-view a[class*="px-"]:not([class*="dashboard-"]) {
+  font-size: var(--content-font-control);
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+/* Reviewed status/summary lines keep their own tighter scale. */
+.ht-dashboard .dashboard-view .dashboard-template-summary {
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+/* The reviewed sheet drops the top divider from the first panel in the content
+   region (`:first-child` of .dashboard-view). The app nests panels inside
+   layout wrappers, so re-express that rule structurally. */
+.ht-dashboard .dashboard-view .dashboard-view-panel:first-child,
+.ht-dashboard .dashboard-view > :first-child .dashboard-view-panel:first-child {
+  border-top: 0;
+}
+
+.ht-dashboard .dashboard-view [class*="text-[#116329]"],
+.ht-dashboard .dashboard-view [class*="text-[#1f883d]"] {
+  color: var(--signal);
+}
+
+.ht-dashboard .dashboard-view a[class*="rounded-md"],
+.ht-dashboard .dashboard-view button[class*="rounded-md"] {
+  border-radius: var(--control-radius-md);
+}
+
+.ht-dashboard .dashboard-view input:not([type="checkbox"]):not([type="radio"]),
+.ht-dashboard .dashboard-view select,
+.ht-dashboard .dashboard-view textarea {
+  border-color: var(--line);
+  border-radius: var(--control-radius-md);
+  background-color: rgba(255, 255, 255, 0.44);
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-view input::placeholder,
+.ht-dashboard .dashboard-view textarea::placeholder {
+  color: var(--muted);
+}
+
+.ht-dashboard .dashboard-view input:not([type="checkbox"]):not([type="radio"]),
+.ht-dashboard .dashboard-view select {
+  font-size: 11px;
+}
+
+/* The signal-soft status treatment, replacing the legacy saturated fills. */
+.ht-dashboard .dashboard-view [class*="bg-[#dafbe1]"],
+.ht-dashboard .dashboard-view [class*="bg-[#ddf4ff]"] {
+  border-color: transparent;
+  background-color: var(--signal-soft);
+  color: var(--signal);
+}
+
+.ht-dashboard .dashboard-view [class*="bg-[#fff8c5]"] {
+  border-color: transparent;
+  background-color: rgba(154, 103, 0, 0.1);
+  color: var(--amber);
+}
+
+.ht-dashboard .dashboard-view [class*="bg-[#ffebe9]"] {
+  border-color: transparent;
+  background-color: rgba(207, 34, 46, 0.09);
+  color: var(--red);
+}
+
+/* Inline notices follow the reviewed callout surface. */
+.ht-dashboard .dashboard-view [class*="border-[#b6d7f2]"][class*="bg-[#ddf4ff]"] {
+  border-color: var(--line);
+  background-color: rgba(255, 255, 255, 0.5);
+  color: var(--ink-soft);
+}
+
+/* --- task workspace helpers -------------------------------------------- */
+
+/* Loop run pagination: the app pages the run history with previous/next
+   controls, matching the reviewed button language. */
+
+/* Report control row: range switch, scope summary, project picker and space
+   pills all share the reviewed control language. */
+/* Document workspace: the reviewed grid has three columns; the app adds tree
+   and revision collapse states on top of it. */
+.ht-dashboard .dashboard-doc-workspace.is-tree-collapsed.is-revision-open {
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 248px);
+}
+
+.ht-dashboard .dashboard-doc-workspace.is-tree-collapsed.is-revision-closed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ht-dashboard .dashboard-doc-workspace.is-tree-open.is-revision-open {
+  grid-template-columns: minmax(200px, 232px) minmax(0, 1fr) minmax(210px, 248px);
+}
+
+.ht-dashboard .dashboard-doc-workspace.is-tree-open.is-revision-closed {
+  grid-template-columns: minmax(200px, 232px) minmax(0, 1fr);
+}
+
+/* Collapsed tree: the mobile trigger and the expand button sit on the main
+   column, so the main cell must establish the positioning context. */
+.ht-dashboard .dashboard-doc-main {
+  position: relative;
+}
+
+.ht-dashboard .dashboard-doc-revisions--rail {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+/* The reviewed sheet forces `display: grid` on the doc panels, which outranks
+   Tailwind's `hidden`/`lg:*` utilities. Re-express the app's responsive
+   visibility with matching specificity. */
+@media (max-width: 1023.98px) {
+  .ht-dashboard .dashboard-doc-workspace > .dashboard-doc-sidebar {
+    display: none;
+  }
+
+  .ht-dashboard .dashboard-doc-mobile-drawer {
+    position: fixed;
+    inset: 0 auto 0 0;
+    display: grid;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+
+  .ht-dashboard .dashboard-doc-mobile-drawer .dashboard-doc-tree {
+    max-height: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .ht-dashboard .dashboard-doc-workspace.is-tree-collapsed > .dashboard-doc-sidebar {
+    display: none;
+  }
+
+  .ht-dashboard .dashboard-doc-workspace.is-tree-open > .dashboard-doc-sidebar {
+    display: grid;
+  }
+}
+
+@media (max-width: 1279.98px) {
+  .ht-dashboard .dashboard-doc-revisions {
+    display: none;
+  }
+}
+
+@media (min-width: 1280px) {
+  .ht-dashboard .dashboard-doc-workspace.is-revision-open > .dashboard-doc-revisions {
+    display: grid;
+  }
+
+  .ht-dashboard .dashboard-doc-workspace.is-revision-closed > .dashboard-doc-revisions--rail {
+    display: flex;
+  }
+
+  .ht-dashboard .dashboard-doc-workspace.is-revision-closed > .dashboard-doc-revisions:not(.dashboard-doc-revisions--rail) {
+    display: none;
+  }
+}
+
+/* Document tree internals: preserve drag-and-drop and row actions without
+   changing the reviewed folder / document hierarchy. */
+.ht-dashboard .dashboard-doc-tree__error {
+  border-bottom: 1px solid rgba(207, 34, 46, 0.2);
+  padding: var(--space-2) var(--space-3);
+  background: rgba(255, 235, 233, 0.72);
+  color: var(--red);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.ht-dashboard .dashboard-doc-project-group.is-drop-target,
+.ht-dashboard .dashboard-doc-folder.is-drop-target {
+  border-radius: 7px;
+  background: var(--signal-soft);
+}
+
+.ht-dashboard .dashboard-doc-project-group > .dashboard-doc-item {
+  margin-left: 8px;
+}
+
+.ht-dashboard .dashboard-doc-folder {
+  position: relative;
+}
+
+.ht-dashboard .dashboard-doc-folder__actions,
+.ht-dashboard .dashboard-doc-item__actions {
+  position: absolute;
+  z-index: 5;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.ht-dashboard .dashboard-doc-folder:hover .dashboard-doc-folder__actions,
+.ht-dashboard .dashboard-doc-folder:focus-within .dashboard-doc-folder__actions,
+.ht-dashboard .dashboard-doc-item:hover .dashboard-doc-item__actions,
+.ht-dashboard .dashboard-doc-item:focus-within .dashboard-doc-item__actions {
+  opacity: 1;
+}
+
+.ht-dashboard .dashboard-doc-folder__actions button,
+.ht-dashboard .dashboard-doc-item__actions button {
+  width: 26px;
+  height: 26px;
+}
+
+.ht-dashboard .dashboard-doc-folder__head .dashboard-doc-folder__caret {
+  transition: transform 160ms ease;
+}
+
+.ht-dashboard .dashboard-doc-folder__head .dashboard-doc-folder__caret.is-open {
+  transform: rotate(90deg);
+}
+
+.ht-dashboard .dashboard-doc-item {
+  position: relative;
+}
+
+.ht-dashboard .dashboard-doc-item__body {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-doc-item__body strong,
+.ht-dashboard .dashboard-doc-item__body small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-doc-item__body small {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.ht-dashboard .dashboard-doc-trash-list {
+  display: grid;
+  gap: 1px;
+  margin-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
+}
+
+.ht-dashboard .dashboard-doc-tree__empty {
+  margin: 0;
+  padding: 7px 8px;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-doc-tree__toast {
+  position: absolute;
+  z-index: 40;
+  right: var(--space-3);
+  bottom: 42px;
+  left: var(--space-3);
+  border: 1px solid rgba(31, 136, 61, 0.24);
+  border-radius: 7px;
+  padding: var(--space-2) var(--space-3);
+  background: rgba(238, 251, 242, 0.96);
+  color: #1a7f37;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12);
+  font-size: 10px;
+  font-weight: 620;
+}
+
+/* Revision panel internals. */
+.ht-dashboard .dashboard-doc-content-editor {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ht-dashboard .dashboard-doc-content-body {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.ht-dashboard .dashboard-doc-content--edit {
+  padding: 0;
+}
+
+.ht-dashboard .dashboard-doc-content--edit .cm-editor {
+  height: 100%;
+  font-size: 11px;
+}
+
+.ht-dashboard .dashboard-doc-content--edit .cm-scroller {
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.ht-dashboard .dashboard-doc-breadcrumb > input {
+  min-width: 0;
+  min-height: 0 !important;
+  height: auto !important;
+  flex: 1 1 180px;
+  border: 0;
+  padding: 0 !important;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 640;
+  line-height: 1.2 !important;
+  outline: none;
+}
+
+.ht-dashboard .dashboard-doc-breadcrumb > input:disabled {
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-doc-breadcrumb > span,
+.ht-dashboard .dashboard-doc-breadcrumb > em {
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  .ht-dashboard .dashboard-doc-main__head > .dashboard-doc-breadcrumb {
+    min-width: 0;
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+  }
+}
+
+.ht-dashboard .dashboard-doc-revisions__meta {
+  display: grid;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  padding: var(--space-2) var(--space-3);
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.ht-dashboard .dashboard-doc-revisions__preview {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4);
+  background: rgba(255, 255, 255, 0.55);
+}
+
+/* Project and task detail chrome: one header contract, then tabs and a
+   scrollable panel. */
+.ht-dashboard .dashboard-detail-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  padding: var(--space-4) var(--space-5);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.ht-dashboard .dashboard-detail-header__main {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.ht-dashboard .dashboard-detail-header__main h1 {
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 660;
+  line-height: 1.25;
+}
+
+.ht-dashboard .dashboard-detail-header__main p,
+.ht-dashboard .dashboard-detail-header__back {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.ht-dashboard .dashboard-detail-header__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 620;
+  text-decoration: none;
+}
+
+/* The reviewed detail pages already sit inside the padded .dashboard-view, so
+   their panels must not add a second layer of padding. Keep the section gap
+   from the reviewed stylesheet instead of overriding it. */
+.ht-dashboard .dashboard-project-detail-page,
+.ht-dashboard .dashboard-project-settings > .dashboard-detail-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  padding: 0;
+}
+
+/* The reviewed workbench grid gives every .dashboard-view-panel a 4-column
+   span. Inside project settings the panel container is a single-column stack,
+   so that span silently created four implicit columns and shrank the Worker
+   deployment block down to 381px. */
+.ht-dashboard .dashboard-project-settings > .dashboard-detail-panel {
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: row;
+}
+
+.ht-dashboard .dashboard-project-settings > .dashboard-detail-panel > *,
+.ht-dashboard .dashboard-project-settings > .dashboard-detail-panel .dashboard-view-panel {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.ht-dashboard .dashboard-detail-summary > article {
+  min-width: 0;
+}
+
+.ht-dashboard .dashboard-detail-summary > article + article {
+  border-left: 1px solid var(--line);
+}
+
+.ht-dashboard .dashboard-detail-summary > article > span {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-detail-summary > article > strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 660;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-detail-summary > article > small {
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+
+.ht-dashboard .dashboard-loop-editor-workspace {
+  display: grid;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ht-dashboard .dashboard-loop-definitions,
+.ht-dashboard .dashboard-loop-runs {
+  min-height: 0;
+}
+
+@media (max-width: 900px) {
+  .ht-dashboard .dashboard-detail-summary > article {
+    padding: 0;
+  }
+
+  .ht-dashboard .dashboard-detail-summary > article + article {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+    padding-top: var(--space-3);
+  }
+}
+
+/* Agent center: tab strip reuses the reviewed tab language, and the profile
+   rows reuse the reviewed card list. */
+.ht-dashboard .dashboard-tabs > a.dashboard-tab-link {
+  position: relative;
+  display: inline-flex;
+  min-height: var(--control-h-md);
+  align-items: center;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0 14px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-tabs > a.dashboard-tab-link:hover {
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-agents-profiles {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.ht-dashboard .dashboard-agents-profiles > div {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.ht-dashboard .dashboard-agents-runs {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.ht-dashboard .dashboard-profile-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ht-dashboard .dashboard-project-entry__title > a {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 630;
+  text-overflow: ellipsis;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-project-entry__title > a:hover {
+  color: var(--blue);
+}
+
+/* Secondary project entry points (Loop / knowledge / tasks) stay available
+   without turning the reviewed single-line entry into a card grid. */
+.ht-dashboard .dashboard-project-entry__links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.ht-dashboard .dashboard-project-entry__links > a {
+  color: var(--blue);
+  font-size: 10px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-project-entry__links > a:hover {
+  text-decoration: underline;
+}
+
+.ht-dashboard .dashboard-project-entry__open {
+  color: var(--muted);
+}
+.ht-dashboard .dashboard-report-controls__project {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ht-dashboard .dashboard-report-controls__project .dashboard-field {
+  max-width: 260px;
+  flex: 0 1 260px;
+}
+
+.ht-dashboard .dashboard-report-controls__spaces {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* The reviewed controls row closes with a hairline above the KPI band. */
+.ht-dashboard .dashboard-report-workspace > .dashboard-report-controls {
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ht-dashboard .dashboard-report-workspace > .dashboard-report-controls .dashboard-report-controls__scope {
+  font-size: 10px;
+}
+
+.ht-dashboard .dashboard-report-range > a,
+.ht-dashboard .dashboard-report-range > button {
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 640;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* The report controls are a <header> inside .dashboard-view-panel, so the
+   generic "panel header link" rules (hover underline) would otherwise capture
+   the range switches. The reviewed sheet only styles `<button>`, while the
+   report filter navigates with `<a>`, so both element variants get the same
+   segmented-control recipe here. */
+.ht-dashboard .dashboard-report-workspace .dashboard-report-controls .dashboard-report-range > a,
+.ht-dashboard .dashboard-report-workspace .dashboard-report-controls .dashboard-report-range > button {
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 11px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 640;
+  line-height: 1.4;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-report-workspace .dashboard-report-controls .dashboard-report-range > a:hover,
+.ht-dashboard .dashboard-report-workspace .dashboard-report-controls .dashboard-report-range > button:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-report-workspace .dashboard-report-controls .dashboard-report-range > a.is-active,
+.ht-dashboard .dashboard-report-workspace .dashboard-report-controls .dashboard-report-range > a[aria-pressed="true"],
+.ht-dashboard .dashboard-report-workspace .dashboard-report-controls .dashboard-report-range > button.is-active,
+.ht-dashboard .dashboard-report-workspace .dashboard-report-controls .dashboard-report-range > button[aria-pressed="true"] {
+  background: var(--signal-soft);
+  color: var(--blue);
+}
+
+.ht-dashboard .dashboard-report-range > a.is-active,
+.ht-dashboard .dashboard-report-range > button.is-active,
+.ht-dashboard .dashboard-report-range > a[aria-pressed="true"],
+.ht-dashboard .dashboard-report-range > button[aria-pressed="true"] {
+  background: var(--signal-soft);
+  color: var(--blue);
+}
+.ht-dashboard .dashboard-task-filter-cascade {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  min-width: 340px;
+  grid-template-columns: 108px minmax(0, 1fr);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius-md);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 18px 44px rgba(31, 58, 102, 0.16);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  overflow: hidden;
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__groups {
+  display: grid;
+  align-content: start;
+  gap: 1px;
+  border-right: 1px solid var(--line);
+  padding: 6px;
+  background: rgba(255, 255, 255, 0.4);
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__groups button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--control-radius-sm);
+  padding: 6px 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 620;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__groups button:hover {
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__groups button.is-active {
+  background: var(--signal-soft);
+  color: var(--signal);
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__groups button > em {
+  display: inline-flex;
+  min-width: 16px;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 0 5px;
+  background: rgba(9, 105, 218, 0.12);
+  color: var(--signal);
+  font-size: 9px;
+  font-style: normal;
+}
+
+.ht-dashboard .dashboard-task-filter-cascade--simple {
+  min-width: 180px;
+}
+
+.ht-dashboard .dashboard-task-filter-cascade--simple .dashboard-task-filter-cascade__groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.ht-dashboard .dashboard-task-filter-cascade--simple .dashboard-task-filter-cascade__groups a {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  font-weight: 620;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-task-filter-cascade--simple .dashboard-task-filter-cascade__groups a:hover,
+.ht-dashboard .dashboard-task-filter-cascade--simple .dashboard-task-filter-cascade__groups a.is-active {
+  background: var(--signal-soft);
+  color: var(--blue);
+}
+
+/* Notification footer keeps paging and preference actions on one line. */
+.ht-dashboard .dashboard-notice-footer__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__options {
+  display: grid;
+  align-content: start;
+  max-height: 260px;
+  gap: 1px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__options label {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--control-radius-sm);
+  padding: 6px 8px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__options label:hover {
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__options input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--signal);
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__options label > span.is-selected {
+  color: var(--ink);
+  font-weight: 640;
+}
+
+.ht-dashboard .dashboard-task-filter-cascade__options label > svg {
+  width: 13px;
+  height: 13px;
+  color: var(--signal);
+}
+
+/* Native selects join the same glass control language as the buttons. */
+.ht-dashboard .dashboard-view select.dashboard-filter-select,
+.ht-dashboard .dashboard-filter-select {
+  min-height: var(--control-h-sm);
+  border: 1px solid rgba(197, 211, 229, 0.6);
+  border-radius: var(--control-radius-sm);
+  padding: 0 10px;
+  background-color: rgba(255, 255, 255, 0.44);
+  color: var(--ink-soft);
+  font-size: var(--control-font-xs);
+  font-weight: 650;
+}
+
+/* Sortable headers: sorting moved from the toolbar onto the column titles. */
+.ht-dashboard .dashboard-task-head__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 660;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-task-head__sort:hover,
+.ht-dashboard .dashboard-task-head__sort.is-active {
+  color: var(--signal);
+}
+
+.ht-dashboard .dashboard-task-head__sort > svg {
+  width: 11px;
+  height: 11px;
+}
+
+.ht-dashboard .dashboard-loop-runs__pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ht-dashboard .dashboard-loop-runs__pager .dashboard-secondary-button.is-disabled {
+  border-color: var(--line);
+  background-color: rgba(255, 255, 255, 0.26);
+  color: var(--strong-line);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+/* Relation/scope switches are links in the app but buttons in the reviewed
+   sample. Apply the reviewed control rules to both element types. */
+.ht-dashboard .dashboard-tabs > a {
+  position: relative;
+  display: inline-flex;
+  min-height: var(--control-h-md);
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0 14px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-tabs > a:hover {
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-tabs > a.is-active {
+  border-bottom-color: var(--blue);
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-tabs > a > em {
+  display: inline-flex;
+  min-width: 18px;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 1px 6px;
+  background: rgba(9, 105, 218, 0.1);
+  color: var(--blue);
+  font-size: 10px;
+  font-style: normal;
+}
+
+.ht-dashboard .dashboard-filter-row > a,
+.ht-dashboard .dashboard-segmented > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-filter-row > a.is-active,
+.ht-dashboard .dashboard-segmented > a.is-active {
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 1px 2px rgba(30, 71, 80, 0.08);
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-segmented > a > svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* The reviewed toolbar keeps one flat action row; the app adds a saved-view
+   menu and a result count that reuse the same control language. */
+.ht-dashboard .dashboard-task-toolbar__count {
+  align-self: center;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-task-toolbar__menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.ht-dashboard .dashboard-task-toolbar__menu > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.ht-dashboard .dashboard-task-toolbar__menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ht-dashboard .dashboard-task-toolbar__menu-popover {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  min-width: 210px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius-md);
+  padding: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 18px 44px rgba(31, 58, 102, 0.16);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
+
+.ht-dashboard .dashboard-task-toolbar__menu-popover > label,
+.ht-dashboard .dashboard-task-toolbar__menu-popover > a,
+.ht-dashboard .dashboard-task-toolbar__menu-popover > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--control-radius-sm);
+  padding: 6px 8px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-task-toolbar__menu-popover > label:hover,
+.ht-dashboard .dashboard-task-toolbar__menu-popover > a:hover,
+.ht-dashboard .dashboard-task-toolbar__menu-popover > button:hover {
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-task-toolbar__menu-popover input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--signal);
+}
+
+.ht-dashboard .dashboard-task-toolbar__saved-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px 24px;
+  align-items: center;
+  gap: 2px;
+}
+
+.ht-dashboard .dashboard-task-toolbar__saved-view > a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-task-toolbar__saved-view > button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--control-radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-task-toolbar__saved-view > button:hover {
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-task-toolbar__saved-view > button > svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ht-dashboard .dashboard-task-workspace__message {
+  margin-top: 10px;
+  border-radius: var(--control-radius-sm);
+  padding: 8px 10px;
+  background: rgba(207, 34, 46, 0.09);
+  color: var(--red);
+  font-size: 10.5px;
+}
+
+.ht-dashboard .dashboard-task-row__blocker,
+.ht-dashboard .dashboard-task-row__labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  color: var(--red);
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-task-row__blocker > svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ht-dashboard .dashboard-task-row__labels > span {
+  border: 1px solid var(--label-color, var(--line));
+  border-radius: 999px;
+  padding: 1px 6px;
+  color: var(--label-color, var(--muted));
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-task-row__overdue {
+  color: var(--amber);
+  font-weight: 650;
+}
+
+/* Inline status control: keeps the reviewed pill look while preserving the
+   existing inline status commands. */
+.ht-dashboard .dashboard-task-row select.dashboard-task-row__status,
+.ht-dashboard .dashboard-task-row select.dashboard-filter-button {
+  width: auto;
+  /* The reviewed task row bumps its inline status above the base pill: the
+     table-row span rule wins over `.dashboard-status` (12px / 24px tall). */
+  height: 24px;
+  min-height: 0;
+  appearance: none;
+  border: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-task-toolbar__actions > select.dashboard-filter-button {
+  min-height: var(--control-h-sm);
+  padding: 0 10px;
+  background-color: rgba(255, 255, 255, 0.44);
+  color: var(--ink-soft);
+  font-size: var(--control-font-xs);
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-task-table__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.ht-dashboard .dashboard-task-table__foot > div {
+  display: inline-flex;
+  gap: 10px;
+}
+
+.ht-dashboard .dashboard-task-table__foot a {
+  color: var(--signal);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-task-table__foot a.is-disabled {
+  color: var(--strong-line);
+  pointer-events: none;
+}
+
+.ht-dashboard .dashboard-view [class*="border-[#b6d7f2]"][class*="bg-[#ddf4ff]"] > :first-child {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+/* Company settings reuse the reviewed settings rail; the switcher and role tag
+   are app-only affordances, so they follow the same 34px row rhythm. */
+.ht-dashboard .dashboard-settings-nav__group details {
+  display: grid;
+  gap: 2px;
+}
+
+.ht-dashboard .dashboard-settings-nav__group summary.dashboard-settings-nav__switch {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 7px 9px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 620;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ht-dashboard .dashboard-settings-nav__group summary.dashboard-settings-nav__switch::-webkit-details-marker {
+  display: none;
+}
+
+.ht-dashboard .dashboard-settings-nav__group summary.dashboard-settings-nav__switch:hover {
+  border-color: rgba(9, 105, 218, 0.22);
+  background: var(--signal-soft);
+  color: var(--signal);
+}
+
+.ht-dashboard .dashboard-settings-nav__role {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 650;
+}
+
+/* Loop run detail embeds the interactive canvas inside a reviewed
+   dashboard-loop-block, so the block header owns the title instead of the
+   viewer's own header. */
+.ht-dashboard .dashboard-loop-run-canvas {
+  min-width: 0;
+}
+
+.ht-dashboard .dashboard-loop-run-canvas > div {
+  border: 0;
+}
+
+.ht-dashboard .dashboard-loop-runs > .dashboard-loop-block + .dashboard-loop-block {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+}
+
+/* Project settings overview reuses the reviewed readiness list and inline
+   summary strip inside the project detail sections. */
+.ht-dashboard .dashboard-project-settings .dashboard-config-progress {
+  margin-top: 0;
+}
+
+.ht-dashboard .dashboard-project-detail-page > .dashboard-detail-section + .dashboard-detail-section,
+.ht-dashboard .dashboard-project-detail-page > .dashboard-detail-section + .dashboard-detail-section--inline {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+}
+
+.ht-dashboard .dashboard-project-detail-page .dashboard-resource-strip {
+  margin-top: 6px;
+}
+
+/* Section headers that wrap their title in a <div> must keep the reviewed
+   type ramp. Without this the inner <strong> falls back to the UA 16px/700
+   and the metadata keeps the body colour. */
+.ht-dashboard .dashboard-detail-section > header > div:not(.dashboard-roadmap__header-actions) {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.ht-dashboard .dashboard-detail-section > header > div > strong {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 660;
+  line-height: 1.45;
+}
+
+.ht-dashboard .dashboard-detail-section > header > div > small {
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+/* Roadmap header utilities and the editable unassigned row. */
+.ht-dashboard .dashboard-project-member-list {
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+
+.ht-dashboard .dashboard-project-member {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+
+.ht-dashboard .dashboard-project-member--manageable {
+  grid-template-columns: 30px minmax(0, 1fr) auto 30px;
+}
+
+.ht-dashboard .dashboard-icon-button--danger {
+  border-color: rgba(207, 34, 46, 0.32);
+  color: var(--red);
+}
+
+.ht-dashboard .dashboard-icon-button--danger:hover {
+  border-color: rgba(207, 34, 46, 0.5);
+  background: rgba(255, 235, 233, 0.6);
+}
+
+.ht-dashboard .dashboard-project-member-candidates {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.ht-dashboard .dashboard-project-member-candidate {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 2px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-project-member-candidate:last-child {
+  border-bottom: 0;
+}
+
+.ht-dashboard .dashboard-project-member-candidate:hover {
+  background: rgba(242, 245, 250, 0.8);
+}
+
+.ht-dashboard .dashboard-project-member-candidate.is-active {
+  background: var(--signal-soft);
+}
+
+.ht-dashboard .dashboard-project-member-candidate > span:last-child {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.ht-dashboard .dashboard-project-member-candidate strong {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 640;
+}
+
+.ht-dashboard .dashboard-project-member-candidate small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-project-member__body,
+.ht-dashboard .dashboard-project-member__head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ht-dashboard .dashboard-project-member__body {
+  flex-wrap: wrap;
+}
+
+.ht-dashboard .dashboard-project-member__head > strong {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 640;
+}
+
+.ht-dashboard .dashboard-project-member__body > small {
+  flex: 1 1 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-project-member__meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.ht-dashboard .dashboard-project-member__meta > span {
+  display: grid;
+  gap: 1px;
+  text-align: right;
+}
+
+.ht-dashboard .dashboard-project-member__meta small {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.ht-dashboard .dashboard-project-member__meta strong {
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .ht-dashboard .dashboard-project-member {
+    grid-template-columns: 30px minmax(0, 1fr);
+  }
+
+  .ht-dashboard .dashboard-project-member--manageable {
+    grid-template-columns: 30px minmax(0, 1fr) 30px;
+  }
+
+  .ht-dashboard .dashboard-project-member__meta {
+    grid-column: 2;
+    justify-content: flex-start;
+    gap: var(--space-3);
+  }
+
+  .ht-dashboard .dashboard-project-member__meta > span {
+    text-align: left;
+  }
+}
+
+.ht-dashboard .dashboard-team-workspace > .dashboard-task-scopes {
+  margin-top: var(--space-3);
+}
+
+.ht-dashboard .dashboard-team-scope__label {
+  flex: none;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 660;
+}
+
+.ht-dashboard .dashboard-team-workspace > .dashboard-task-scopes > .dashboard-footnote {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.ht-dashboard .dashboard-team-access__projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+
+.ht-dashboard .dashboard-team-access__project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: rgba(255, 255, 255, 0.46);
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-team-access__project:hover {
+  border-color: var(--strong-line);
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-team-access__project > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ht-dashboard .dashboard-team-access__project strong {
+  font-size: 10.5px;
+  font-weight: 640;
+}
+
+.ht-dashboard .dashboard-team-access__project small {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-project-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+}
+
+.ht-dashboard .dashboard-project-filters__group {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.ht-dashboard .dashboard-project-filters__group > small {
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 620;
+}
+
+.ht-dashboard .dashboard-project-filters__clear {
+  margin-left: auto;
+  color: var(--blue);
+  font-size: 10px;
+  font-weight: 620;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-project-filters__clear:hover {
+  text-decoration: underline;
+}
+
+.ht-dashboard .dashboard-roadmap__header-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* The footer link rule must not restyle a real secondary button. The app
+   routes 新增阶段 with a link so the button keeps its navigation semantics. */
+.ht-dashboard .dashboard-roadmap__footer a.dashboard-secondary-button {
+  gap: 7px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-roadmap__footer a.dashboard-secondary-button:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-roadmap__footer a.dashboard-secondary-button > svg {
+  width: 13px;
+  height: 13px;
+}
+
+.ht-dashboard .dashboard-roadmap > .dashboard-roadmap__phase + .dashboard-roadmap__phase,
+.ht-dashboard .dashboard-roadmap + .dashboard-roadmap__phase--unassigned {
+  border-top: 1px dashed var(--line);
+}
+
+.ht-dashboard .dashboard-roadmap__task--editable {
+  grid-template-columns: minmax(0, 1fr) auto minmax(150px, 200px);
+}
+
+.ht-dashboard .dashboard-roadmap__task--editable > span > a {
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-roadmap__task--editable select {
+  width: 100%;
+  min-height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink);
+  font: inherit;
+  font-size: 10.5px;
+}
+
+@media (max-width: 900px) {
+  .ht-dashboard .dashboard-roadmap__task--editable {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ht-dashboard .dashboard-roadmap__task--editable > select {
+    grid-column: 1 / -1;
+  }
+}
+
+
+/* Reviewed tab strips render as links in the app so each tab is a real route.
+   Mirror the reviewed button rules for anchors. */
+.ht-dashboard .dashboard-detail-tabs a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 8px 12px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 630;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-detail-tabs a:hover {
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-detail-tabs a.is-active {
+  border-bottom-color: var(--blue);
+  color: var(--blue);
+}
+
+.ht-dashboard .dashboard-detail-tabs a:focus-visible {
+  outline: 2px solid rgba(9, 105, 218, 0.4);
+  outline-offset: 2px;
+}
+
+/* Button tabs follow the reviewed horizontal icon + label rhythm. The
+   workbench resets make inline SVGs block-level, which previously stacked the
+   knowledge tabs into 48x60 columns instead of one row of 35px tabs. */
+.ht-dashboard .dashboard-detail-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-detail-tabs button > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.ht-dashboard .dashboard-loop-definition__tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 7px 10px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 640;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-loop-definition__tabs a em {
+  color: var(--muted);
+  font-size: 9px;
+  font-style: normal;
+}
+
+.ht-dashboard .dashboard-loop-definition__tabs a.is-active {
+  border-bottom-color: var(--blue);
+  color: var(--blue);
+}
+
+.ht-dashboard .dashboard-settings-tabs a {
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 11px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-settings-tabs a.is-active {
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 1px 2px rgba(31, 58, 102, 0.12);
+  color: var(--ink);
+}
+
+/* The reviewed project objective sets its own 11px rhythm; the shared
+   .dashboard-view paragraph rule would otherwise win on specificity. */
+.ht-dashboard .dashboard-view .dashboard-project-objective {
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+
+/* The reviewed settings rail renders its group items as buttons with a denser
+   rhythm than the stylesheet's anchor rule. The app uses links so each entry is
+   a real route; mirror the button metrics. */
+.ht-dashboard .dashboard-settings-nav .dashboard-settings-nav__group a {
+  min-height: 28px;
+  gap: var(--space-2);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+
+/* Detail header titles inherit the reviewed 1.5 line-height; the shared
+   .dashboard-view h2 rhythm would otherwise compress them to 1.35. */
+.ht-dashboard .dashboard-view .dashboard-loop-definitions__detail-main h2,
+.ht-dashboard .dashboard-view .dashboard-loop-runs__detail-main h2 {
+  line-height: 1.5;
+}
+
+
+/* -------------------------------------------------------------------------
+   2026M10 settings parity
+   Project settings still carry legacy utility containers around functional
+   forms. Flatten those wrappers to the reviewed section rhythm and keep the
+   visible controls on the shared dashboard button language.
+   ------------------------------------------------------------------------- */
+.ht-dashboard .dashboard-project-settings .dashboard-project-settings-panels,
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel > .grid {
+  display: contents;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel > .dashboard-view-panel,
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel > .grid > .dashboard-view-panel,
+.ht-dashboard .dashboard-project-settings .dashboard-project-settings-panels > .dashboard-view-panel,
+.ht-dashboard .dashboard-loop-settings > section {
+  display: grid;
+  gap: var(--space-3);
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: var(--space-3) 0;
+  background: transparent;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel > .dashboard-view-panel:first-child,
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel > .grid > .dashboard-view-panel:first-child,
+.ht-dashboard .dashboard-project-settings .dashboard-project-settings-panels > .dashboard-view-panel:first-child,
+.ht-dashboard .dashboard-loop-settings > section:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel .dashboard-view-panel > header,
+.ht-dashboard .dashboard-loop-settings > section > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel .dashboard-view-panel > header h2,
+.ht-dashboard .dashboard-loop-settings > section > header h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 660;
+  line-height: 1.45;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel .dashboard-view-panel > header small,
+.ht-dashboard .dashboard-loop-settings > section > header p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.ht-dashboard .dashboard-loop-settings {
+  max-width: none;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+}
+
+.ht-dashboard .dashboard-loop-settings > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+/* The reviewed subloop row is a four-track grid on desktop. Stack it on narrow
+   viewports so the selects are not clipped by the settings panel. */
+@media (max-width: 900px) {
+  .ht-dashboard .dashboard-loop-settings .dashboard-subloop-config__stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ht-dashboard .dashboard-loop-advanced {
+  border-top: 1px solid var(--line);
+}
+
+.ht-dashboard .dashboard-loop-advanced > summary {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 11px 0;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+
+.ht-dashboard .dashboard-loop-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ht-dashboard .dashboard-loop-advanced > summary > span:first-child {
+  display: grid;
+  gap: 2px;
+}
+
+.ht-dashboard .dashboard-loop-advanced > summary strong {
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-loop-advanced > summary small,
+.ht-dashboard .dashboard-loop-advanced > summary > span:last-child {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-loop-advanced[open] > summary > span:last-child {
+  font-size: 0;
+}
+
+.ht-dashboard .dashboard-loop-advanced[open] > summary > span:last-child::after {
+  font-size: 9.5px;
+  content: "收起";
+}
+
+.ht-dashboard .dashboard-loop-advanced__body {
+  display: grid;
+  gap: 0;
+}
+
+.ht-dashboard .dashboard-settings-advanced {
+  border-top: 1px solid var(--line);
+}
+
+.ht-dashboard .dashboard-settings-advanced > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 11px 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ht-dashboard .dashboard-settings-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ht-dashboard .dashboard-settings-advanced > summary > span:first-child {
+  display: grid;
+  gap: 2px;
+}
+
+.ht-dashboard .dashboard-settings-advanced > summary strong {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-settings-advanced > summary small,
+.ht-dashboard .dashboard-settings-advanced > summary > span:last-child {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-settings-advanced[open] > summary > span:last-child {
+  font-size: 0;
+}
+
+.ht-dashboard .dashboard-settings-advanced[open] > summary > span:last-child::after {
+  font-size: 9.5px;
+  content: "收起";
+}
+
+.ht-dashboard .dashboard-settings-advanced > fieldset,
+.ht-dashboard .dashboard-settings-advanced > section,
+.ht-dashboard .dashboard-settings-advanced > div {
+  margin-top: var(--space-2);
+}
+
+/* Project onboarding is a checklist, not a stack of cards. */
+.ht-dashboard .dashboard-project-settings .dashboard-view-panel > ol {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-view-panel > ol > li > button {
+  display: grid;
+  width: 100%;
+  min-height: 0;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  border: 0 !important;
+  border-top: 1px solid var(--line) !important;
+  border-radius: 0 !important;
+  padding: 10px 0 !important;
+  background: transparent !important;
+  color: inherit;
+  text-align: left;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-view-panel > ol > li:first-child > button {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-view-panel > ol > li > button > span:first-child {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--signal-soft);
+  color: var(--blue);
+  font-size: 10px;
+  font-weight: 640;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-view-panel > ol > li > button > span:last-child > span:last-child {
+  display: block;
+  max-width: 78ch;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel :is(div, section, fieldset)[class*="rounded-md"][class*="border"],
+.ht-dashboard .dashboard-loop-settings :is(div, section, fieldset)[class*="rounded-md"][class*="border"] {
+  border-right: 0 !important;
+  border-left: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel :is(div, section, fieldset)[class*="rounded-md"][class*="border"]:not(:first-child),
+.ht-dashboard .dashboard-loop-settings :is(div, section, fieldset)[class*="rounded-md"][class*="border"]:not(:first-child) {
+  border-top-color: var(--line);
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-detail-panel fieldset {
+  padding: var(--space-3) 0 0;
+}
+
+.ht-dashboard .dashboard-environment-list {
+  max-height: 340px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 4px 0;
+}
+
+/* Environment and credentials share one full-width column. The variable form
+   used to stop at 760px while the credential block stretched to 1230px, so the
+   two halves of the same tab looked like different pages. */
+.ht-dashboard .dashboard-project-settings .dashboard-settings-environment .dashboard-settings-form {
+  max-width: none;
+}
+
+.ht-dashboard .dashboard-environment-list > div {
+  padding: 8px 0 !important;
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-settings-form,
+.ht-dashboard .dashboard-project-settings .dashboard-settings-form--narrow {
+  width: 100%;
+  max-width: 760px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ht-dashboard .dashboard-project-settings .dashboard-settings-form > .dashboard-field--wide,
+.ht-dashboard .dashboard-project-settings .dashboard-settings-form > .dashboard-detail-field,
+.ht-dashboard .dashboard-project-settings .dashboard-settings-form > .dashboard-decision-actions,
+.ht-dashboard .dashboard-project-settings .dashboard-settings-form > .dashboard-footnote,
+.ht-dashboard .dashboard-project-settings .dashboard-settings-form > .dashboard-toast,
+.ht-dashboard .dashboard-project-settings .dashboard-settings-form > * {
+  grid-column: 1 / -1;
+}
+
+/* Tabs should read as a compact control, not a full-width divider. */
+.ht-dashboard .dashboard-settings-tabs {
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.ht-dashboard .dashboard-settings-tabs a,
+.ht-dashboard .dashboard-settings-tabs button {
+  min-height: 28px;
+}
+
+/* Devices and Worker Pools are scan rows, so keep each record near two lines. */
+.ht-dashboard .dashboard-settings-device {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "head action"
+    "meta action"
+    "id action";
+  align-items: center;
+  gap: 4px 16px;
+  padding: 10px 0;
+}
+
+.ht-dashboard .dashboard-settings-device > header {
+  grid-area: head;
+  justify-content: flex-start;
+}
+
+.ht-dashboard .dashboard-settings-device > p {
+  grid-area: meta;
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-settings-device__id {
+  grid-area: id;
+  align-self: end;
+  display: flex;
+  min-width: 0;
+  gap: 10px;
+  border: 0;
+  padding: 0;
+  justify-self: end;
+}
+
+.ht-dashboard .dashboard-settings-device__id > span {
+  max-width: 34ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-settings-device__id > span:last-child {
+  display: none;
+}
+
+.ht-dashboard .dashboard-settings-device > footer {
+  grid-area: action;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+}
+
+.ht-dashboard .dashboard-settings-pool {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "head action"
+    "facts action";
+  align-items: center;
+  gap: 6px 16px;
+  padding: 10px 0;
+}
+
+.ht-dashboard .dashboard-settings-pool > header {
+  grid-area: head;
+  justify-content: flex-start;
+}
+
+.ht-dashboard .dashboard-settings-pool__facts {
+  grid-area: facts;
+  grid-template-columns: repeat(3, max-content);
+  justify-content: start;
+  gap: 18px;
+  border: 0;
+  padding: 0;
+}
+
+.ht-dashboard .dashboard-settings-pool > footer {
+  grid-area: action;
+  align-items: center;
+  justify-content: flex-end;
+  border: 0;
+  padding: 0;
+}
+
+/* Task detail follows the reviewed sample: the workbench page header owns the
+   title, while the detail body is a transparent 6-column field row, one meta
+   line, tabs and the editor/panel. Keep every layer transparent so the glass
+   surface is not covered by a second white sheet. */
+.ht-dashboard .dashboard-view .dashboard-task-detail,
+.ht-dashboard .dashboard-view .dashboard-task-detail > div,
+.ht-dashboard .dashboard-view .dashboard-task-editor,
+.ht-dashboard .dashboard-view .dashboard-task-collaboration-workspace {
+  background: transparent;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-detail__page-body {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 12px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-detail .dashboard-detail-header {
+  display: grid;
+  gap: 8px;
+  border-bottom: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-detail .dashboard-detail-fields {
+  margin-top: 0;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-detail--panel .dashboard-detail-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 600px) {
+  .ht-dashboard .dashboard-view .dashboard-task-detail--panel .dashboard-detail-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-detail .dashboard-detail-field > select,
+.ht-dashboard .dashboard-view .dashboard-task-detail .dashboard-detail-field > input {
+  width: 100%;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly-field {
+  display: flex;
+  min-width: 0;
+  min-height: 30px;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--ink);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-control-with-icon {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-control-with-icon > svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--muted);
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-control-with-icon > input,
+.ht-dashboard .dashboard-view .dashboard-detail-schedule > input,
+.ht-dashboard .dashboard-view .dashboard-detail-schedule > select {
+  width: 100%;
+  min-width: 0;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-schedule {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-title-edit {
+  display: grid;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  border: 0;
+  border-radius: 3px;
+  padding: 0;
+  background: transparent;
+  color: var(--blue);
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-title-edit:hover {
+  background: var(--signal-soft);
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-title-edit svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-detail__title-editor,
+.ht-dashboard .dashboard-view .dashboard-detail-reject {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px 32px;
+  gap: 5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-reject {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-detail__title-editor > input,
+.ht-dashboard .dashboard-view .dashboard-detail-reject > input {
+  min-width: 0;
+  border: 1px solid var(--strong-line);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-detail__title-editor > button {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.44);
+  color: var(--muted);
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-detail__title-editor > button:first-of-type {
+  color: var(--positive);
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-detail__title-editor svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-reject > button {
+  min-height: 30px;
+  border: 1px solid rgba(207, 34, 46, 0.35);
+  border-radius: 6px;
+  padding: 0 10px;
+  background: rgba(207, 34, 46, 0.08);
+  color: var(--red);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-message {
+  color: var(--red);
+  font-size: 10.5px;
+}
+
+/* The detail panel is the tab scroll container. Its implicit grid track is
+   `auto`, which sizes to the widest markdown line/max-content and makes the
+   reading column wider than the viewport; the surrounding page body then clips
+   it with `overflow: hidden`, so the right edge becomes unreachable on narrow
+   screens. Pin one shrinkable column and let the content wrap instead. */
+.ht-dashboard .dashboard-view .dashboard-detail-panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-panel > * {
+  min-width: 0;
+}
+
+/* The same `auto`-track trap exists one level down: the reading column, the
+   detail lists and the split columns each own a single-column grid whose
+   max-content sizing can exceed the card. Pin those tracks and let the
+   Markdown column cap itself at 78ch without forcing the row wider. */
+.ht-dashboard .dashboard-view .dashboard-task-content-read,
+.ht-dashboard .dashboard-view .dashboard-detail-list,
+.ht-dashboard .dashboard-view .dashboard-detail-main-column,
+.ht-dashboard .dashboard-view .dashboard-detail-side {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly,
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Markdown children carry Tailwind `break-words` (overflow-wrap: break-word),
+   which overrides the inherited `anywhere` and does not shrink a line box.
+   Long loop-run ids and hashes then stretch the reading column past the card.
+   Re-assert `anywhere` for the document body; code blocks keep their own
+   horizontal scroller. */
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown :is(h1, h2, h3, h4, p, li, a, code, blockquote, td, th) {
+  overflow-wrap: anywhere;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-collaboration-workspace {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* Collaboration mirrors the reviewed split: comments own the reading column;
+   evidence, collaboration settings and activity form the side rail. */
+.ht-dashboard .dashboard-view .dashboard-collaboration-comments {
+  gap: 4px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-main-column {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: var(--space-3);
+}
+
+.ht-dashboard .dashboard-view .dashboard-collaboration-comment {
+  align-items: start;
+}
+
+.ht-dashboard .dashboard-view .dashboard-collaboration-comment > span {
+  gap: 4px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-collaboration-comment .github-markdown-body,
+.ht-dashboard .dashboard-view .dashboard-collaboration-comment .markdown-body {
+  font-size: 10.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-evidence-slot > section {
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-evidence__head {
+  align-items: flex-start;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-evidence__head > span {
+  flex: 1 1 180px;
+  min-width: 0;
+  line-height: 1.55;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-evidence__head > button {
+  min-height: 30px;
+  margin-left: auto;
+}
+
+/* The evidence form lives in the 467px side rail, so viewport `sm:` columns
+   cannot be used. Keep explicit columns: check/result, then a summary row that
+   reserves room for the submit button on its right. */
+.ht-dashboard .dashboard-view .dashboard-evidence-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-evidence-form > label {
+  min-width: 0;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 620;
+}
+
+.ht-dashboard .dashboard-view .dashboard-evidence-form > .dashboard-evidence-form__submit-row,
+.ht-dashboard .dashboard-view .dashboard-evidence-form > label:last-child {
+  grid-column: 1 / -1;
+}
+
+.ht-dashboard .dashboard-view .dashboard-evidence-form__submit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-evidence-form__submit-row > label {
+  min-width: 0;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 620;
+}
+
+.ht-dashboard .dashboard-view .dashboard-evidence-form__submit-row > button {
+  min-height: var(--control-h-sm);
+  align-self: end;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-view .dashboard-evidence-form :is(select, input, textarea) {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.44);
+  color: var(--ink);
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-evidence-form :is(select, input) {
+  min-height: 32px;
+  padding: 0 8px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-evidence-form textarea {
+  min-height: 64px;
+  padding: 7px 8px;
+  resize: vertical;
+}
+
+@media (max-width: 520px) {
+  .ht-dashboard .dashboard-view .dashboard-evidence-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ht-dashboard .dashboard-view .dashboard-evidence-form > label:last-child {
+    grid-column: auto;
+  }
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-side > *,
+.ht-dashboard .dashboard-view .dashboard-detail-setting-group,
+.ht-dashboard .dashboard-view .dashboard-detail-inline-form,
+.ht-dashboard .dashboard-view .dashboard-detail-compose {
+  width: 100%;
+  min-width: 0;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-blocker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-left: 2px solid var(--red);
+  padding: 6px 8px;
+  background: rgba(207, 34, 46, 0.06);
+  color: var(--red);
+  font-size: 10px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-blocker > button {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-setting-group {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-setting-group > strong {
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-chip-row > span,
+.ht-dashboard .dashboard-view .dashboard-detail-chip-row > button {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.36);
+  color: var(--muted);
+  font: inherit;
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-chip-row > button {
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-inline-form > input,
+.ht-dashboard .dashboard-view .dashboard-detail-inline-form > select,
+.ht-dashboard .dashboard-view .dashboard-detail-setting-group > select,
+.ht-dashboard .dashboard-view .dashboard-document-picker > input {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--ink);
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-inline-form > input,
+.ht-dashboard .dashboard-view .dashboard-detail-inline-form > select {
+  flex: 1 1 auto;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-inline-form > button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.44);
+  color: var(--muted);
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-meta-list {
+  display: grid;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-inline-disclosure {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-inline-disclosure > summary {
+  cursor: pointer;
+  color: var(--blue);
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-inline-disclosure > form {
+  display: flex;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-inline-disclosure input {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Relations use the reviewed three-block document flow: two paired sections
+   followed by a full-width child/dependency section. */
+.ht-dashboard .dashboard-view .dashboard-detail-list > .has-icon > a {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-list > .has-icon > a > strong {
+  color: var(--ink);
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-list > .has-icon > a > small {
+  color: var(--muted);
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-row-actions {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 3px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-row-actions > a,
+.ht-dashboard .dashboard-view .dashboard-detail-row-actions > button,
+.ht-dashboard .dashboard-view .dashboard-detail-list > .has-icon > button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-row-actions > button,
+.ht-dashboard .dashboard-view .dashboard-detail-list > .has-icon > button {
+  color: var(--red);
+}
+
+.ht-dashboard .dashboard-view .dashboard-upload-button {
+  cursor: pointer;
+}
+
+/* Loop uses the reviewed stacked detail flow: binding/progress first, then run
+   records and human interaction as separate sections. */
+.ht-dashboard .dashboard-view .dashboard-task-loop-workspace {
+  width: 100%;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-progress-head {
+  display: grid;
+  gap: 7px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-progress-head > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-progress-head > div:first-child strong {
+  color: var(--ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-progress-head .dashboard-detail-meta > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-progress-head .dashboard-detail-meta svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-automation-block {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-automation-block > section {
+  border: 0;
+  background: transparent;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-run-records {
+  display: grid;
+  gap: 0;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-run-records > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px 140px;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 7px 0;
+  color: var(--ink-soft);
+  font-size: 10px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-run-records > div > span:first-child {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-run-records svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--muted);
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-run-records strong {
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-view .dashboard-loop-run-records small {
+  color: var(--muted);
+  font-size: 9.5px;
+  text-align: right;
+}
+
+/* Automation is a disclosure row, not a nested card: the current mode stays on
+   one line and the controls only appear when the row is expanded. */
+.ht-dashboard .dashboard-view .dashboard-automation {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation > div:first-child {
+  gap: 8px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__summary {
+  display: inline-flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 620;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__summary > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--muted);
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__start {
+  min-height: var(--control-h-xs);
+  flex: none;
+  padding: 0 8px;
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__run-row,
+.ht-dashboard .dashboard-view .dashboard-automation__loop {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+  font-size: 10px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__loop {
+  justify-content: space-between;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__loop .dashboard-loop-run-summary,
+.ht-dashboard .dashboard-view .dashboard-automation__loop > :first-child {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 620;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__field > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__field > select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-h-sm);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.44);
+  color: var(--ink);
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__target {
+  justify-self: start;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__dispatch {
+  display: grid;
+  grid-template-columns: minmax(0, 280px) auto;
+  justify-content: start;
+  align-items: end;
+  gap: 8px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__dispatch .dashboard-automation__field > select {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__dispatch > button {
+  min-height: var(--control-h-sm);
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-view .dashboard-automation__message {
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+
+@media (max-width: 520px) {
+  .ht-dashboard .dashboard-view .dashboard-automation__dispatch {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ht-dashboard .dashboard-view .dashboard-automation__dispatch .dashboard-automation__field > select {
+    max-width: none;
+  }
+
+  .ht-dashboard .dashboard-view .dashboard-automation__dispatch > button {
+    width: 100%;
+  }
+}
+
+/* Child tasks and dependencies keep the reviewed document rows: a header with
+   two compact create/link entries, an inline composer, then flat relation rows
+   without extra cards or nested panels. */
+.ht-dashboard .dashboard-view .dashboard-detail-section > header > .dashboard-decision-actions {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 0;
+  margin-left: auto;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-section > header > .dashboard-decision-actions > button {
+  min-height: var(--control-h-xs);
+  padding: 0 9px;
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-compose {
+  display: grid;
+  gap: 8px;
+  border-left: 2px solid var(--blue);
+  padding: 8px 0 8px 10px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-compose__field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 620;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-compose__field > input,
+.ht-dashboard .dashboard-view .dashboard-relation-compose__field > select,
+.ht-dashboard .dashboard-view .dashboard-relation-search > input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-h-sm);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.44);
+  color: var(--ink);
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-search {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-search > svg {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-search > input {
+  padding-left: 26px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-compose__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-compose__actions > button {
+  min-height: var(--control-h-xs);
+  padding: 0 9px;
+  font-size: 9.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-results {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-results__row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.34);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-results__row:hover {
+  background: var(--signal-soft);
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-results__row > span:first-child {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 1px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-results__row strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 640;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-results__row small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-results__action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--blue);
+  font-size: 9.5px;
+  font-weight: 620;
+}
+
+.ht-dashboard .dashboard-view .dashboard-relation-rows > .has-icon > a {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* The Loop tab reuses the queue row and adds the two states a task queue cannot
+   express: a failed run awaiting retry, and a created/paused run that is not
+   consuming a worker yet. */
+.ht-dashboard .dashboard-view .dashboard-queue-row__state--failed {
+  background: var(--red);
+  box-shadow: 0 0 0 3px rgba(207, 34, 46, 0.1);
+}
+
+.ht-dashboard .dashboard-view .dashboard-queue-row__state--idle {
+  background: var(--strong-line);
+}
+
+.ht-dashboard .dashboard-view .dashboard-queue-row > .dashboard-status {
+  justify-self: end;
+  white-space: nowrap;
+}
+
+/* The reviewed sample only ever draws an unread dot, so its 7x7 rule clipped
+   the real count (a 16px glyph inside a 7px box). Render a real counter pill
+   instead, with a ring that matches the header glass. */
+.ht-dashboard .dashboard-notification-button > .dashboard-notification-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: grid;
+  width: auto;
+  min-width: 16px;
+  height: 16px;
+  place-items: center;
+  border-radius: 999px;
+  padding: 0 4px;
+  background: var(--red);
+  box-shadow: 0 0 0 2px rgba(249, 252, 255, 0.92);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* The reviewed mobile rule collapses the row to four tracks and hides the
+   owner cell. Loop rows have no owner cell (their fourth slot is the status
+   pill), so pin their tracks explicitly and drop the iteration label instead
+   of letting the chevron spill into an implicit column. */
+@media (max-width: 767px) {
+  .ht-dashboard .dashboard-view .dashboard-queue-row[data-loop-state] {
+    grid-template-columns: 8px minmax(0, 1fr) auto 14px;
+    gap: var(--space-2);
+  }
+
+  .ht-dashboard .dashboard-view .dashboard-queue-row[data-loop-state] > .dashboard-queue-row__time {
+    display: none;
+  }
+
+  /* Four status filters next to the title squeezed the heading to 25px and
+     wrapped it into a 145px column. Give the filters their own row instead. */
+  .ht-dashboard .dashboard-view .dashboard-workbench-filter-head {
+    flex-wrap: wrap;
+  }
+
+  .ht-dashboard .dashboard-view .dashboard-workbench-filter-head > .dashboard-filter-row {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+}
+
+/* The editor keeps its real toolbar but the document surface follows the
+   reviewed reading column instead of displaying as a large white pane. */
+.ht-dashboard .dashboard-view .dashboard-task-editor > div:first-child,
+.ht-dashboard .dashboard-view .dashboard-task-editor > div:last-child {
+  background: transparent;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-editor .ProseMirror {
+  max-width: 78ch;
+  margin: 0;
+  padding: 16px 20px;
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+/* Read mode is the reviewed task-document layout: a 78ch left-aligned
+   Markdown column followed by the edit action. Markdown element typography
+   follows the sample's browser-default document rhythm instead of the larger
+   document-center preview defaults. */
+.ht-dashboard .dashboard-view .dashboard-task-content-read {
+  display: grid;
+  gap: 0;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown {
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 21px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown h1,
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown h2,
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown h3,
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown h4 {
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown h1 {
+  margin: 14.94px 0;
+  font-size: 24px;
+  line-height: 42px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown h2 {
+  margin: 14.94px 0;
+  font-size: 18px;
+  line-height: 31.5px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown h3 {
+  margin: 14.94px 0;
+  font-size: 14.04px;
+  line-height: 24.57px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown h4 {
+  margin: 14.94px 0;
+  font-size: 12px;
+  line-height: 21px;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown p {
+  margin: 12px 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown ul,
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown ol {
+  margin: 12px 0;
+  padding-left: 40px;
+  list-style-position: outside;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown ul {
+  list-style-type: disc;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown ol {
+  list-style-type: decimal;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown li + li {
+  margin-top: 0;
+}
+
+.ht-dashboard .dashboard-view .dashboard-detail-readonly .document-markdown blockquote {
+  margin: 12px 0;
+  border-left: 4px solid var(--strong-line);
+  padding: 0 12px;
+  background: transparent;
+  color: var(--ink-soft);
+}
+
+/* Page-level editing must not create a second scroll container inside the
+   already scrollable task detail panel. The side drawer keeps its own
+   fixed-height editor scroll. */
+.ht-dashboard .dashboard-view .dashboard-task-editor--page,
+.ht-dashboard .dashboard-view .dashboard-task-editor--page .dashboard-task-editor__body,
+.ht-dashboard .dashboard-view .dashboard-task-editor--page [data-task-editor-scroll] {
+  overflow: visible;
+}
+
+.ht-dashboard .dashboard-view .dashboard-task-editor--page .ProseMirror {
+  min-height: 320px;
+}
+
+/* Settings forms are data-entry surfaces, not compact filter bars. The shared
+   .dashboard-field recipe puts a label and control on one line for search and
+   toolbar filters; reusing it here squeezed inputs (the mail password field
+   dropped to 122px on desktop and 36px on mobile). Keep settings fields on a
+   label-above-control stack with the control owning the visible border. */
+.ht-dashboard .dashboard-settings-form > .dashboard-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  align-content: start;
+  align-items: start;
+  gap: 5px;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 660;
+  line-height: 1.4;
+}
+
+.ht-dashboard .dashboard-settings-form > .dashboard-field > label {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 660;
+  line-height: 1.4;
+}
+
+.ht-dashboard .dashboard-settings-form > .dashboard-field :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 10px;
+  background: rgba(255, 255, 255, 0.44);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.ht-dashboard .dashboard-settings-form > .dashboard-field textarea {
+  min-height: 96px;
+  padding: 8px 10px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.ht-dashboard .dashboard-settings-form > .dashboard-field :is(input, select, textarea):focus-visible {
+  outline: 0;
+  border-color: rgba(9, 105, 218, 0.55);
+  background: rgba(255, 255, 255, 0.68);
+  box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.12);
+}
+
+.ht-dashboard .dashboard-settings-form > .dashboard-field > .dashboard-footnote {
+  margin: 0;
+  font-size: 9.5px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+/* Company mail is a focused form; keep the action row visible from first load. */
+.ht-dashboard .dashboard-company-mail-form {
+  max-width: 760px;
+}
+
+/* The template toolbar contains real controls at the same visual weight as the
+   task toolbar. Keep the create action inline, icon-sized and non-wrapping. */
+.ht-dashboard .dashboard-template-toolbar .dashboard-primary-button {
+  min-height: 30px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-template-toolbar .dashboard-primary-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Template list mode should scan like a register, not repeat the expanded
+   card stack once per row. Keep one compact line per template with metadata
+   and actions aligned into stable columns. */
+.ht-dashboard .dashboard-template-results--list {
+  display: block;
+  overflow: visible;
+  border-top: 1px solid var(--line);
+}
+
+.ht-dashboard .dashboard-template-list-head {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.4fr) minmax(180px, 1fr) auto;
+  gap: 12px;
+  padding: 0 12px 7px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 660;
+}
+
+.ht-dashboard .dashboard-template-list-head > span:last-child {
+  min-width: 126px;
+  text-align: right;
+}
+
+.ht-dashboard .dashboard-template-results--list .dashboard-template-card {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.4fr) minmax(180px, 1fr) auto;
+  grid-template-areas:
+    "head meta actions"
+    "description meta actions";
+  align-content: center;
+  align-items: center;
+  gap: 3px 12px;
+  min-height: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 10px 12px;
+  background: transparent;
+}
+
+.ht-dashboard .dashboard-template-results--list .dashboard-template-card:hover,
+.ht-dashboard .dashboard-template-results--list .dashboard-template-card:focus-within {
+  border-bottom-color: var(--line);
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.ht-dashboard .dashboard-template-results--list .dashboard-template-card > header {
+  grid-area: head;
+}
+
+.ht-dashboard .dashboard-template-results--list .dashboard-template-card > p {
+  grid-area: description;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-template-results--list .dashboard-template-card__meta {
+  grid-area: meta;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 14px;
+}
+
+.ht-dashboard .dashboard-template-results--list .dashboard-template-card > footer {
+  grid-area: actions;
+  flex-wrap: nowrap;
+  justify-self: end;
+  gap: 4px;
+  border-top: 0;
+  padding-top: 0;
+}
+
+.ht-dashboard .dashboard-template-results--list .dashboard-template-card__open {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 5px;
+  margin-left: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 10px;
+  background: rgba(255, 255, 255, 0.44);
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-template-results--list .dashboard-template-card__open:hover {
+  background: rgba(255, 255, 255, 0.66);
+}
+
+@media (max-width: 900px) {
+  .ht-dashboard .dashboard-template-list-head {
+    display: none;
+  }
+
+  .ht-dashboard .dashboard-template-results--list .dashboard-template-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "head actions"
+      "description description"
+      "meta meta";
+    align-items: start;
+    gap: 6px 12px;
+  }
+
+  .ht-dashboard .dashboard-template-results--list .dashboard-template-card__meta {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 600px) {
+  .ht-dashboard .dashboard-template-results--list .dashboard-template-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "head"
+      "description"
+      "meta"
+      "actions";
+    padding: 12px;
+  }
+
+  .ht-dashboard .dashboard-template-results--list .dashboard-template-card > footer {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+/* Report project filtering uses the shared secondary action instead of a
+   compact stripped link-button. */
+.ht-dashboard .dashboard-report-controls__project .dashboard-secondary-button,
+.ht-dashboard .dashboard-report-controls__project .dashboard-filter-button {
+  flex: none;
+  min-height: 30px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+/* Below the small breakpoint the project filter keeps its own row: the field
+   shrinks, while the 应用 action stays at its natural width instead of being
+   squeezed below its label. */
+@media (max-width: 767px) {
+  .ht-dashboard .dashboard-report-controls__project {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .ht-dashboard .dashboard-report-controls__project .dashboard-field {
+    flex: 1 1 180px;
+    max-width: none;
+  }
+}
+
+/* Online sessions keep the real xterm client, but use the reviewed three-pane
+   surface. The aliases preserve the legacy hooks used by the terminal tests. */
+.ht-dashboard .dashboard-live {
+  display: block;
+  min-height: 620px;
+}
+
+.ht-dashboard .dashboard-live > .tui-layout {
+  min-height: 620px;
+  height: auto;
+}
+
+.ht-dashboard .dashboard-live .dashboard-live__host {
+  position: absolute;
+  inset: 0;
+}
+
+.ht-dashboard .dashboard-live__empty-copy {
+  margin: 0;
+  padding: 14px 12px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.ht-dashboard .dashboard-live .tui-terminal-history {
+  color: var(--live-terminal-muted);
+}
+
+/* Knowledge is a reading and filtering surface. Results, queue items and
+   architecture views are rows on one glass panel instead of a card stack. */
+.ht-dashboard .dashboard-knowledge-workspace {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.ht-dashboard .dashboard-knowledge-workspace > .dashboard-detail-tabs {
+  margin-bottom: 0;
+}
+
+.ht-dashboard .dashboard-knowledge-workspace > .dashboard-detail-section {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > article,
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > a {
+  display: grid;
+  gap: 7px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 12px 0;
+  background: transparent;
+  color: inherit;
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > :first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > article > header,
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > a > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > article > header > span,
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > a > header > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > article p {
+  max-width: 75ch;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > article > footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > article > footer a,
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > a strong {
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 640;
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > a > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--blue);
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-detail-list > a {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-chip-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.ht-dashboard .dashboard-knowledge-workspace .dashboard-chip-row em {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 7px;
+  color: var(--muted);
+  font-size: 9px;
+  font-style: normal;
+}
+
+.ht-dashboard.dashboard-modal-layer {
+  min-height: 0;
+  background: transparent;
+}
+
+.ht-dashboard .dashboard-live-form > .dashboard-live-form__target,
+.ht-dashboard .dashboard-live-form > .dashboard-live-form__model-grid,
+.ht-dashboard .dashboard-live-form > .dashboard-live__model-fallback {
+  grid-column: 1 / -1;
+}
+
+.ht-dashboard .dashboard-live-form > .dashboard-live-form__target {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+}
+
+.ht-dashboard .dashboard-live-form > .dashboard-live-form__model-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.ht-dashboard .dashboard-live-form__model-grid .dashboard-field {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+.ht-dashboard .dashboard-live-form .dashboard-live__readonly {
+  display: flex;
+  min-width: 0;
+  min-height: 32px;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.ht-dashboard .dashboard-live-form .dashboard-live__readonly strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-live-form .dashboard-live__readonly-state {
+  flex: none;
+  font-size: 9.5px;
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-live-form .dashboard-live__readonly-state[data-tone="success"] {
+  color: #1a7f37;
+}
+
+.ht-dashboard .dashboard-live-form .dashboard-live__readonly-state[data-tone="warning"] {
+  color: #8a5a00;
+}
+
+.ht-dashboard .dashboard-live-form > .dashboard-live__model-fallback {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  border: 1px solid rgba(9, 105, 218, 0.18);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: rgba(9, 105, 218, 0.045);
+}
+
+.ht-dashboard .dashboard-live-form > .dashboard-live__model-fallback > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 1px;
+  color: var(--blue);
+}
+
+.ht-dashboard .dashboard-live-form > .dashboard-live__model-fallback > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.ht-dashboard .dashboard-live-form > .dashboard-live__model-fallback strong {
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.ht-dashboard .dashboard-live-form > .dashboard-live__model-fallback p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+
+@media (max-width: 900px) {
+  .ht-dashboard .dashboard-live-form > .dashboard-live-form__model-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Reviewed button language: anchors must not fall back to the browser link
+   palette, and utility-heavy callers must not override the glass variants. */
+.ht-dashboard .dashboard-page-actions a.dashboard-primary-button,
+.ht-dashboard .dashboard-page-actions a.dashboard-secondary-button,
+.ht-dashboard .dashboard-view a.dashboard-primary-button,
+.ht-dashboard .dashboard-view a.dashboard-secondary-button,
+.ht-dashboard .dashboard-view button.dashboard-primary-button,
+.ht-dashboard .dashboard-view button.dashboard-secondary-button {
+  color: var(--button-ink);
+  text-decoration: none;
+}
+
+.ht-dashboard .dashboard-view .dashboard-secondary-button--ghost {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Project rows are the click target, as in the reviewed sample. */
+.ht-dashboard .dashboard-project-entry {
+  cursor: pointer;
+}
+
+.ht-dashboard .dashboard-project-entry:focus-visible {
+  outline: 2px solid rgba(9, 105, 218, 0.4);
+  outline-offset: -2px;
+}
+
+/* Unassigned work extends the roadmap as a flat row, not another card or a
+   page-sized progress wash. */
+.ht-dashboard .dashboard-roadmap__unassigned {
+  display: grid;
+  border-top: 1px dashed var(--line);
+  margin-top: var(--space-2);
+  padding-top: var(--space-1);
+  background: transparent;
+}
+
+/* Downloads: one artifact per detail row. The row keeps the reviewed metadata
+   rhythm, so actions stay on the right edge instead of repeating per platform. */
+.ht-dashboard .dashboard-download-nav {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-2);
+}
+
+/* Section heading: the icon is its own badge, so the title stays a clean
+   two-character-per-word label instead of an inline svg inside the text run. */
+.ht-dashboard .dashboard-download-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ht-dashboard .dashboard-download-section-title__icon {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--muted);
+}
+
+.ht-dashboard .dashboard-download-section-title > strong {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 660;
+  line-height: 1.45;
+}
+
+.ht-dashboard .dashboard-download-nav__item {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius-md);
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.4);
+  color: var(--ink-soft);
+  text-decoration: none;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.ht-dashboard .dashboard-download-nav__item:hover {
+  border-color: rgba(9, 105, 218, 0.42);
+  background: var(--signal-soft);
+}
+
+.ht-dashboard .dashboard-download-nav__item:focus-visible {
+  outline: 2px solid rgba(9, 105, 218, 0.4);
+  outline-offset: 2px;
+}
+
+.ht-dashboard .dashboard-download-nav__icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: var(--control-radius-sm);
+  background: rgba(9, 105, 218, 0.08);
+  color: var(--blue);
+}
+
+.ht-dashboard .dashboard-download-nav__copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.ht-dashboard .dashboard-download-nav__copy strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-download-nav__copy small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ht-dashboard .dashboard-download-nav__item > em {
+  color: var(--muted);
+  font-size: 10px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.ht-dashboard .dashboard-download-row__actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.ht-dashboard .dashboard-download-row__actions .dashboard-primary-button {
+  min-height: 26px;
+  padding: 3px 9px;
+  font-size: 10px;
+}
+
+.ht-dashboard .dashboard-download-row__actions .dashboard-icon-button {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+
+/* Narrow rows: metadata takes the full width and the actions move onto their
+   own row, so neither the version string nor the buttons get compressed. */
+@media (max-width: 560px) {
+  .ht-dashboard .dashboard-detail-list > .has-icon {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+
+  .ht-dashboard .dashboard-download-row__actions {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}
+
+.ht-dashboard .dashboard-download-sha {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 9px;
+  letter-spacing: 0;
+}
+
+.ht-dashboard .dashboard-detail-list code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 9.5px;
+  color: var(--ink-soft);
+}
+
+/* Gateway nodes carry an endpoint and fingerprint beside role and heartbeat.
+   Keep long machine identifiers on their own row on narrow settings pages. */
+@media (max-width: 560px) {
+  .ht-dashboard .gateway-node-list .gateway-node-row {
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .ht-dashboard .gateway-node-list .gateway-node-row .dashboard-settings-row__actions {
+    grid-column: 2;
+    grid-row: 2;
+    justify-content: flex-start;
+    text-align: left;
+  }
+}
+
+.ht-dashboard .dashboard-settings-pool.gateway-group {
+  grid-template-areas:
+    "head action"
+    "facts action"
+    "nodes nodes";
+}
+
+.ht-dashboard .gateway-group > .gateway-node-list {
+  grid-area: nodes;
+}
+
+.ht-dashboard .gateway-group-maintenance {
+  grid-area: facts;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
+}
+
+.ht-dashboard .gateway-group-maintenance__actions,
+.ht-dashboard .gateway-group-maintenance__actions > button {
+  white-space: nowrap;
+}
+
+.ht-dashboard .gateway-group-maintenance__actions {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.ht-dashboard .gateway-group-maintenance__actions > button {
+  min-height: 32px;
+}
+
+.ht-dashboard .gateway-group-role,
+.ht-dashboard .gateway-group-rename .dashboard-field {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.ht-dashboard .gateway-group-role > span,
+.ht-dashboard .gateway-group-rename .dashboard-field > span {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.ht-dashboard .gateway-group-role select,
+.ht-dashboard .gateway-group-rename input {
+  width: 100%;
+  min-height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius-sm);
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+}
+
+.ht-dashboard .gateway-group-role {
+  min-width: 120px;
+  flex: 0 1 150px;
+}
+
+.ht-dashboard .gateway-group-rename {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto auto;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.ht-dashboard .gateway-group-rename > button {
+  min-height: 32px;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .ht-dashboard .gateway-group-maintenance__actions > *,
+  .ht-dashboard .gateway-group-rename > * {
+    width: 100%;
+  }
+
+  .ht-dashboard .gateway-group-rename {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ht-dashboard .gateway-group-maintenance__actions > button,
+  .ht-dashboard .gateway-group-rename > button {
+    justify-content: center;
+  }
+}

@@ -24,15 +24,19 @@ describe("MarkdownDocumentEditor", () => {
     const markup = renderToStaticMarkup(
       <MarkdownDocumentEditor document={document} />,
     );
-    expect(markup).toContain("查看");
     expect(markup).toContain("编辑");
     expect(markup).not.toContain("源码");
     expect(markup).not.toContain("分栏");
     expect(markup).not.toContain("预览");
     expect(markup).toContain("上传图片或附件");
-    expect(markup).toContain("flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden");
-    expect(markup).toContain("grid min-h-0 flex-1 overflow-hidden");
-    expect(markup).toContain("h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain");
+    // Reviewed document chrome: the editor fills the main column with a
+    // dedicated head and content body.
+    expect(markup).toContain("dashboard-doc-content-editor");
+    expect(markup).toContain("dashboard-doc-main__head");
+    expect(markup).toContain("dashboard-doc-content-body");
+    expect(markup).toContain("dashboard-doc-content");
+    expect(markup).toContain("dashboard-doc-readonly");
+    expect(markup).not.toContain("当前版本 v1");
     expect(markup).not.toContain("min-h-[560px]");
   });
 

@@ -31,6 +31,17 @@ interface LoopWaitDependencies {
     occurredAt: Date;
     correlationId: string;
   }): Promise<void>;
+  resumePluginWait?(input: {
+    loopRunId: string;
+    nodeRunId: string;
+    nodeRunVersion: number;
+    attemptId: string;
+    attemptNo: number;
+    attemptVersion: number;
+    commandId: string;
+    occurredAt: Date;
+    correlationId: string;
+  }): Promise<{ resumed: boolean; duplicate: boolean }>;
 }
 
 export async function resumeDueLoopWaits(
@@ -46,7 +57,7 @@ export async function resumeDueLoopWaits(
     limit: Math.min(input.limit * 4, 1_000),
     now: input.now,
   });
-  const due: Array<{ candidate: WaitingLoopCandidate; wakeAt: Date }> = [];
+  const due: Array<{ candidate: WaitingLoopCandidate; kind: "timer" | "plugin_wait"; wakeAt: Date }> = [];
   let invalid = 0;
   for (const candidate of candidates) {
     const checkpoint = parseCheckpoint(candidate.checkpoint);
@@ -54,8 +65,8 @@ export async function resumeDueLoopWaits(
       invalid += 1;
       continue;
     }
-    if (checkpoint.status !== "timer" || checkpoint.wakeAt > input.now) continue;
-    due.push({ candidate, wakeAt: checkpoint.wakeAt });
+    if ((checkpoint.status !== "timer" && checkpoint.status !== "plugin_wait") || checkpoint.wakeAt > input.now) continue;
+    due.push({ candidate, kind: checkpoint.status, wakeAt: checkpoint.wakeAt });
     if (due.length === input.limit) break;
   }
 
@@ -64,24 +75,37 @@ export async function resumeDueLoopWaits(
   for (const dueWait of due) {
     const { candidate } = dueWait;
     try {
-      await dependencies.completeWaitingNode({
+      const identity = {
         loopRunId: requiredText(candidate.loopRunId, "loopRunId", 96),
         nodeRunId: requiredText(candidate.nodeRunId, "nodeRunId", 96),
         nodeRunVersion: positiveInteger(candidate.nodeRunVersion, "nodeRunVersion"),
         attemptId: requiredText(candidate.attemptId, "attemptId", 128),
         attemptNo: positiveInteger(candidate.attemptNo, "attemptNo"),
         attemptVersion: positiveInteger(candidate.attemptVersion, "attemptVersion"),
-        commandId: timerCommandId(candidate.attemptId, dueWait.wakeAt),
-        waitingReason: "timer",
-        result: {
-          outcome: "success",
-          output: candidate.inputSnapshot,
-          artifactRefs: [],
-          effectReceipts: [],
-        },
-        occurredAt: input.now,
-        correlationId: `loop:${candidate.loopRunId}`,
-      });
+      };
+      if (dueWait.kind === "plugin_wait") {
+        if (!dependencies.resumePluginWait) throw configurationRequired();
+        await dependencies.resumePluginWait({
+          ...identity,
+          commandId: pluginWaitCommandId(identity.attemptId, dueWait.wakeAt),
+          occurredAt: input.now,
+          correlationId: `loop:${identity.loopRunId}`,
+        });
+      } else {
+        await dependencies.completeWaitingNode({
+          ...identity,
+          commandId: timerCommandId(identity.attemptId, dueWait.wakeAt),
+          waitingReason: "timer",
+          result: {
+            outcome: "success",
+            output: candidate.inputSnapshot,
+            artifactRefs: [],
+            effectReceipts: [],
+          },
+          occurredAt: input.now,
+          correlationId: `loop:${identity.loopRunId}`,
+        });
+      }
       resumed += 1;
     } catch (error) {
       if (errorCode(error) !== "stale_lease") throw error;
@@ -99,17 +123,29 @@ function timerCommandId(attemptId: string, wakeAt: Date): string {
   return `loop_timer:${digest}`;
 }
 
+function pluginWaitCommandId(attemptId: string, wakeAt: Date): string {
+  const digest = createHash("sha256")
+    .update(JSON.stringify([attemptId, wakeAt.toISOString()]))
+    .digest("hex");
+  return `loop_plugin_wait:${digest}`;
+}
+
 type ParsedCheckpoint =
   | { status: "timer"; wakeAt: Date }
+  | { status: "plugin_wait"; wakeAt: Date }
   | { status: "callback" }
   | { status: "invalid" };
 
 function parseCheckpoint(value: unknown): ParsedCheckpoint {
   if (!isRecord(value)) return { status: "invalid" };
   if (value.waitingReason === "callback") return { status: "callback" };
-  if (value.waitingReason !== "timer" || typeof value.wakeAt !== "string") return { status: "invalid" };
+  if ((value.waitingReason !== "timer" && value.waitingReason !== "plugin_wait") || typeof value.wakeAt !== "string") {
+    return { status: "invalid" };
+  }
   const wakeAt = new Date(value.wakeAt);
-  return Number.isFinite(wakeAt.getTime()) ? { status: "timer", wakeAt } : { status: "invalid" };
+  return Number.isFinite(wakeAt.getTime())
+    ? { status: value.waitingReason, wakeAt }
+    : { status: "invalid" };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -134,4 +170,8 @@ function errorCode(error: unknown): string {
 
 function validationError(message: string): Error {
   return Object.assign(new Error(message), { code: "validation_failed" });
+}
+
+function configurationRequired(): Error {
+  return Object.assign(new Error("Plugin wait recovery is not configured"), { code: "executor_not_configured" });
 }

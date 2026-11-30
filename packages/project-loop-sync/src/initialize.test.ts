@@ -79,6 +79,21 @@ function memoryFilesystem(initial: Record<string, string> = {}) {
 }
 
 describe("initializeProjectLoops", () => {
+  it("refreshes a catalog containing Worker actions while preserving configured project resources", async () => {
+    const fixture = memoryFilesystem();
+    const run = async (current: ProjectLoopCatalogV2) => initializeProjectLoops({ fs: fixture.fs, catalog: current, previousState: await readProjectLoopInitializationState(fixture.fs), now: new Date("2026-10-21T05:00:00Z") });
+    await run(catalog());
+    const promptPath = [...fixture.files.keys()].find((path) => path.endsWith("/prompts/main.md"))!;
+    fixture.files.set(promptPath, "project-owned prompt\n");
+    const updated = catalog();
+    updated.catalogVersion = `sha256:${"b".repeat(64)}`;
+    const nodes = updated.publishedLoops[0]!.publishedVersions[0]!.graph.nodes;
+    nodes.splice(1, 0, { key: "sync", nodeId: "sync", label: "同步规则", type: "platform_action", executionTarget: "worker", offlinePolicy: "online_required", responsibility: "同步当前规则", allowedRouteTargets: ["develop"] } as unknown as typeof nodes[number]);
+    await expect(run(updated)).resolves.toMatchObject({ synchronized: true, catalogVersion: updated.catalogVersion });
+    expect(fixture.files.get(promptPath)).toBe("project-owned prompt\n");
+    expect(fixture.files.get(".humanthread/structure/manifest.json")).toContain('"worker"');
+  });
+
   it("does not read runtime logs while collecting migration state", async () => {
     const fixture = memoryFilesystem({ ".humanthread/runtime/run_1/provider.log": "large runtime output" });
     const readText = fixture.fs.readText;

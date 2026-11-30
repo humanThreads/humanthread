@@ -133,11 +133,11 @@ describe("Worker model site repository", () => {
         $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
           workerModelSite: {
             findUnique: async () => null,
-            findFirst: async ({ where }: { where: { id: string; ownerUserId: string; provider: string; status: string } }) => {
+            findFirst: async ({ where }: { where: { id: string; ownerUserId: string; provider: { in: string[] }; status: string } }) => {
               const row = sites.get(where.id);
               return row
                 && row.ownerUserId === where.ownerUserId
-                && row.provider === where.provider
+                && where.provider.in.includes(String(row.provider))
                 && row.status === where.status
                 ? row
                 : null;
@@ -180,6 +180,7 @@ describe("Worker model site repository", () => {
       siteId: created.id,
     }, dependencies)).resolves.toEqual({
       id: created.id,
+      provider: "codex",
       endpoint: "https://codex.example.com/v1",
       apiKeyReference: created.id,
       apiKey: "configured-key",
@@ -201,6 +202,38 @@ describe("Worker model site repository", () => {
       actorUserId: "user_other",
       siteId: "a".repeat(32),
     }, dependencies)).rejects.toMatchObject({ code: "configuration_required" });
+  });
+
+  it("supports DeepSeek and Claude model sites without changing the legacy codex default", async () => {
+    const sites = new Map<string, Record<string, unknown>>([
+      ["b".repeat(32), {
+        id: "b".repeat(32), ownerType: "personal", ownerUserId: "user_owner", companyId: null,
+        provider: "deepseek", status: "active", name: "deepseek", endpoint: "https://deepseek.example.com/v1",
+        encryptedApiKey: "", models: [], createdAt: new Date("2026-08-23T08:00:00.000Z"), updatedAt: new Date("2026-08-23T08:00:00.000Z"),
+      }],
+      ["c".repeat(32), {
+        id: "c".repeat(32), ownerType: "personal", ownerUserId: "user_owner", companyId: null,
+        provider: "claude", status: "active", name: "claude", endpoint: "https://claude.example.com/v1",
+        encryptedApiKey: "", models: [], createdAt: new Date("2026-08-23T08:00:00.000Z"), updatedAt: new Date("2026-08-23T08:00:00.000Z"),
+      }],
+    ]);
+    const dependencies = {
+      db: {
+        $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+          workerModelSite: {
+            findMany: async () => [...sites.values()],
+          },
+        }),
+      },
+      encryptionKey: TOKEN_KEY,
+      createId: () => "d".repeat(32),
+    } satisfies WorkerModelSiteDependencies;
+
+    await expect(listWorkerModelSites({ actorUserId: "user_owner" }, dependencies))
+      .resolves.toEqual(expect.arrayContaining([
+        expect.objectContaining({ provider: "deepseek" }),
+        expect.objectContaining({ provider: "claude" }),
+      ]));
   });
 
   it("resolves a company model-site key only for the exact company scope", async () => {
@@ -256,12 +289,12 @@ function createModelSiteFixture(sites: Map<string, Record<string, unknown>>) {
           findFirst: async ({ where }: { where: Record<string, unknown> }) => {
             const row = sites.get(String(where.id));
             return row
-              && Object.entries(where).every(([key, value]) => row[key] === value)
+              && matchesWhere(row, where)
               ? row
               : null;
           },
           findMany: async ({ where }: { where: Record<string, unknown> }) => (
-            [...sites.values()].filter((site) => Object.entries(where).every(([key, value]) => site[key] === value))
+            [...sites.values()].filter((site) => matchesWhere(site, where))
           ),
           create: async ({ data }: { data: Record<string, unknown> }) => {
             sites.set(String(data.id), { ...data });
@@ -269,7 +302,7 @@ function createModelSiteFixture(sites: Map<string, Record<string, unknown>>) {
           },
           updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
             const row = sites.get(String(where.id));
-            if (!row || !Object.entries(where).every(([key, value]) => row[key] === value)) return { count: 0 };
+            if (!row || !matchesWhere(row, where)) return { count: 0 };
             Object.assign(row, data);
             return { count: 1 };
           },
@@ -279,6 +312,16 @@ function createModelSiteFixture(sites: Map<string, Record<string, unknown>>) {
     encryptionKey: TOKEN_KEY,
     createId: () => "a".repeat(32),
   } satisfies WorkerModelSiteDependencies;
+}
+
+function matchesWhere(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
+  return Object.entries(where).every(([key, expected]) => {
+    if (expected && typeof expected === "object" && "in" in expected) {
+      const candidates = (expected as { in: unknown[] }).in;
+      return candidates.includes(row[key]);
+    }
+    return row[key] === expected;
+  });
 }
 
 describe("Worker model site model catalogue", () => {

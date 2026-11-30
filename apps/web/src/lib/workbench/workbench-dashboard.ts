@@ -1,5 +1,9 @@
 import {
   getTeamOverview,
+  listWorkbenchInboxTaskProjections,
+  hydrateWorkbenchInboxTasks,
+  getLatestWorkbenchTaskStatusMessage,
+  type WorkbenchInboxTaskProjection,
   getWorkflowTimeline,
   listWorkbenchInboxTasks,
   type TeamOverviewResult,
@@ -217,11 +221,11 @@ function isSameLocalDay(left: Date | undefined, right: Date): boolean {
   return left.toDateString() === right.toDateString();
 }
 
-function hasRecentTaskActivity(task: UserTaskOverview, now: Date): boolean {
+function hasRecentTaskActivity(task: WorkbenchInboxTaskProjection, now: Date): boolean {
   return isSameLocalDay(task.task.updatedAt, now);
 }
 
-function getDashboardTimeBucket(task: UserTaskOverview, now: Date) {
+function getDashboardTimeBucket(task: WorkbenchInboxTaskProjection, now: Date) {
   if (hasRecentTaskActivity(task, now) || task.task.status === "active") {
     return { key: "today" as const, label: "今天" };
   }
@@ -242,7 +246,7 @@ function getDashboardTimeBucket(task: UserTaskOverview, now: Date) {
 }
 
 function getDashboardPriority(input: {
-  task: UserTaskOverview;
+  task: WorkbenchInboxTaskProjection;
   timeBucket: WorkbenchDashboardTask["timeBucket"];
 }): WorkbenchDashboardTask["priority"] {
   if (
@@ -260,12 +264,14 @@ function getDashboardPriority(input: {
   return "low";
 }
 
-function createDashboardTask(input: {
-  task: UserTaskOverview;
+type DashboardTaskProjection = WorkbenchInboxTaskProjection & Omit<WorkbenchDashboardTask, keyof UserTaskOverview>;
+
+function createDashboardTask<T extends WorkbenchInboxTaskProjection>(input: {
+  task: T;
   hasDocuments: boolean;
   hasCredentials: boolean;
   now: Date;
-}): WorkbenchDashboardTask {
+}): T & Omit<WorkbenchDashboardTask, keyof UserTaskOverview> {
   const contextMissingKeys: string[] = [];
 
   if (!input.hasDocuments) {
@@ -291,6 +297,7 @@ function createDashboardTask(input: {
   const requiresAttention =
     timeBucket.key === "overdue" ||
     input.task.task.status === "active" ||
+    input.task.task.status === "verifying" ||
     input.task.task.status === "blocked" ||
     input.task.task.status === "follow_up" ||
     input.task.task.status === "interrupted" ||
@@ -298,6 +305,7 @@ function createDashboardTask(input: {
   const riskIds = [
     ...(timeBucket.key === "overdue" ? ["overdue"] : []),
     ...(input.task.task.status === "blocked" ? ["blocked"] : []),
+    ...(input.task.task.status === "verifying" ? ["in_review"] : []),
     ...(input.task.task.status === "follow_up" ? ["follow_up"] : []),
     ...(input.task.task.status === "interrupted" ? ["interrupted"] : []),
     ...contextMissingKeys.map((key) => `missing_${key}`),
@@ -321,17 +329,23 @@ function createDashboardTask(input: {
   };
 }
 
-function selectCurrentTask(tasks: WorkbenchDashboardTask[]): WorkbenchDashboardTask | null {
-  return tasks.find((task) => task.task.status === "active")
-    ?? tasks.find((task) => task.task.queuePosition === 0)
-    ?? tasks[0]
+function selectCurrentTask<T extends DashboardTaskProjection>(tasks: T[]): T | null {
+  // "当前焦点" answers "我现在该做什么", so it stays on my own work. Tasks I only
+  // created (or that nobody owns) remain visible in the inbox but never take
+  // the focus card while I have something assigned to me.
+  const mine = tasks.filter((task) => task.ownership === "mine");
+  const candidates = mine.length > 0 ? mine : tasks.filter((task) => task.ownership === "created");
+  return candidates.find((task) => task.task.status === "active")
+    ?? candidates.find((task) => task.task.status === "verifying")
+    ?? candidates.find((task) => task.task.queuePosition === 0)
+    ?? candidates[0]
     ?? null;
 }
 
-function filterDashboardTasks(
-  tasks: WorkbenchDashboardTask[],
+function filterDashboardTasks<T extends DashboardTaskProjection>(
+  tasks: T[],
   filterKey: WorkbenchDashboardFilterKey,
-): WorkbenchDashboardTask[] {
+): T[] {
   switch (filterKey) {
     case "today":
       return tasks.filter((task) => task.isToday);
@@ -339,7 +353,7 @@ function filterDashboardTasks(
       return tasks.filter((task) => task.timeBucket === "overdue");
     case "blocked":
       return tasks.filter((task) =>
-        ["blocked", "follow_up", "interrupted"].includes(task.task.status),
+        ["blocked", "follow_up", "interrupted", "verifying"].includes(task.task.status),
       );
     case "queue":
       return tasks.filter((task) => task.task.status === "pending");
@@ -639,7 +653,7 @@ function groupDashboardTasks(input: {
 }
 
 function buildDashboardStats(input: {
-  tasks: WorkbenchDashboardTask[];
+  tasks: DashboardTaskProjection[];
   devices: WorkbenchDeviceOverview[];
 }): WorkbenchDashboardStat[] {
   const queuedCount = input.tasks.filter(
@@ -683,10 +697,13 @@ function buildDashboardStats(input: {
   ];
 }
 
-function buildDashboardActionSignals(tasks: WorkbenchDashboardTask[]): WorkbenchDashboardActionSignal[] {
+function buildDashboardActionSignals(tasks: DashboardTaskProjection[]): WorkbenchDashboardActionSignal[] {
+  // Both signals describe work waiting on me, so they count my assigned tasks
+  // only instead of every accessible task in the space.
+  const mine = tasks.filter((task) => task.ownership === "mine");
   return [
-    { key: "assigned", label: "待我处理", count: tasks.filter((task) => ["pending", "active", "follow_up", "interrupted"].includes(task.task.status)).length, description: "需要确认、推进或重新安排的事项。" },
-    { key: "blocked", label: "已阻塞", count: tasks.filter((task) => task.task.status === "blocked").length, description: "等待人工解除或补充关键上下文。" },
+    { key: "assigned", label: "待我处理", count: mine.filter((task) => ["pending", "active", "follow_up", "interrupted"].includes(task.task.status)).length, description: "需要确认、推进或重新安排的事项。" },
+    { key: "blocked", label: "已阻塞", count: mine.filter((task) => task.task.status === "blocked").length, description: "等待人工解除或补充关键上下文。" },
   ];
 }
 
@@ -714,6 +731,7 @@ function buildDashboardDetail(input: {
   relatedDocuments: WorkbenchAccessibleProjectDocumentSummary[];
   credentials: WorkbenchMcpCredentialSettings[];
   timelineEvents: WorkflowTimelineResult["events"];
+  statusMessage?: string | null;
   now: Date;
 }): WorkbenchDashboardDetail {
   const contextItems: WorkbenchDashboardContextItem[] = [
@@ -758,10 +776,21 @@ function buildDashboardDetail(input: {
   ];
 
   const risks: WorkbenchDashboardRiskItem[] = [];
-  const statusMessage = getLatestStatusMessage(
+  const statusMessage = input.statusMessage !== undefined ? input.statusMessage : getLatestStatusMessage(
     input.timelineEvents,
     input.task.task.id,
   );
+
+  // Actionable task state first; project context gaps stay visible but must not
+  // outrank an overdue or blocked task in the focus decision slot.
+  if (input.task.timeBucket === "overdue") {
+    risks.push({
+      id: "overdue",
+      tone: "danger",
+      title: "任务已逾期",
+      description: "当前事项已超过建议处理窗口，建议优先清理。",
+    });
+  }
 
   if (input.task.task.status === "blocked") {
     risks.push({
@@ -769,6 +798,15 @@ function buildDashboardDetail(input: {
       tone: "danger",
       title: "任务已阻塞",
       description: statusMessage ?? "当前任务等待人工解除阻塞。",
+    });
+  }
+
+  if (input.task.task.status === "verifying") {
+    risks.push({
+      id: "in_review",
+      tone: "warning",
+      title: "等待验收",
+      description: "任务已提交验收，确认证据后即可关闭。",
     });
   }
 
@@ -790,33 +828,6 @@ function buildDashboardDetail(input: {
     });
   }
 
-  if (input.task.timeBucket === "overdue") {
-    risks.push({
-      id: "overdue",
-      tone: "danger",
-      title: "任务已逾期",
-      description: "当前事项已超过建议处理窗口，建议优先清理。",
-    });
-  }
-
-  if (!input.task.project.localPath) {
-    risks.push({
-      id: "missing_local_path",
-      tone: "warning",
-      title: "未配置本地目录",
-      description: "当前任务还不能一键打开到本地工程。",
-    });
-  }
-
-  if (!input.task.project.defaultCommand) {
-    risks.push({
-      id: "missing_default_command",
-      tone: "warning",
-      title: "未配置默认命令",
-      description: "Agent 还没有默认执行入口。",
-    });
-  }
-
   if (input.relatedDocuments.length === 0) {
     risks.push({
       id: "missing_documents",
@@ -832,6 +843,24 @@ function buildDashboardDetail(input: {
       tone: "default",
       title: "缺少 MCP 凭据",
       description: "需要先签发凭据，后续才能稳定接入 MCP 能力。",
+    });
+  }
+
+  if (!input.task.project.localPath) {
+    risks.push({
+      id: "missing_local_path",
+      tone: "default",
+      title: "未配置本地目录",
+      description: "当前任务还不能一键打开到本地工程。",
+    });
+  }
+
+  if (!input.task.project.defaultCommand) {
+    risks.push({
+      id: "missing_default_command",
+      tone: "default",
+      title: "未配置默认命令",
+      description: "Agent 还没有默认执行入口。",
     });
   }
 
@@ -852,10 +881,30 @@ function buildDashboardDetail(input: {
     description: "上下文已足够时，直接进入执行并持续记录结果。",
   };
 
-  if (input.task.task.status === "blocked") {
+  if (input.task.timeBucket === "overdue") {
+    nextAction = {
+      label: "优先清理逾期事项",
+      description: "先确认阻塞点和交付预期，再把逾期任务重新推进到执行状态。",
+    };
+  } else if (input.task.task.status === "blocked") {
     nextAction = {
       label: "解除阻塞并继续推进",
       description: statusMessage ?? "先补齐阻塞前置条件，再恢复执行。",
+    };
+  } else if (input.task.task.status === "verifying") {
+    nextAction = {
+      label: "确认验收证据",
+      description: "复核交付结果与证据，通过后任务即可关闭。",
+    };
+  } else if (input.task.task.status === "active") {
+    nextAction = {
+      label: "继续推进当前任务",
+      description: "记录进展并在完成后提交验收证据。",
+    };
+  } else if (input.task.task.status === "pending") {
+    nextAction = {
+      label: "开始任务",
+      description: "任务已进入队列，开始后进入执行并记录进展。",
     };
   } else if (!input.task.project.localPath && !input.task.project.defaultCommand) {
     nextAction = {
@@ -871,11 +920,6 @@ function buildDashboardDetail(input: {
     nextAction = {
       label: "配置默认命令",
       description: "补上默认命令，避免启动 Agent 时反复手填。",
-    };
-  } else if (input.task.timeBucket === "overdue") {
-    nextAction = {
-      label: "优先清理逾期事项",
-      description: "先确认阻塞点和交付预期，再把逾期任务重新推进到执行状态。",
     };
   } else if (input.relatedDocuments.length === 0) {
     nextAction = {
@@ -946,6 +990,131 @@ function buildDashboardDetail(input: {
   };
 }
 
+// 页面每次调用新建闭包，不在模块或不同请求之间保留 Promise。
+export function createDashboardDocumentsLoader(
+  scope: Parameters<typeof listAccessibleProjectDocuments>[0],
+  load: typeof listAccessibleProjectDocuments = listAccessibleProjectDocuments,
+): typeof listAccessibleProjectDocuments {
+  let promise: ReturnType<typeof listAccessibleProjectDocuments> | undefined;
+  return () => promise ??= load(scope);
+}
+
+function buildDashboardDecision<T extends WorkbenchInboxTaskProjection>(
+  inboxTasks: T[], documents: WorkbenchAccessibleProjectDocumentSummary[],
+  credentials: WorkbenchMcpCredentialSettings[], now: Date,
+  activeFilter: WorkbenchDashboardFilterKey, input: WorkbenchDashboardInput,
+) {
+  const documentCountByProjectId = new Map<string, number>();
+
+  for (const document of documents) {
+    documentCountByProjectId.set(
+      document.projectId,
+      (documentCountByProjectId.get(document.projectId) ?? 0) + 1,
+    );
+  }
+
+  let visibleQueueOrder = 0;
+  const allTasks = inboxTasks.map((task) => {
+    const dashboardTask = createDashboardTask({
+      task,
+      hasDocuments: (documentCountByProjectId.get(task.project.id) ?? 0) > 0,
+      hasCredentials: credentials.length > 0,
+      now,
+    });
+
+    if (
+      dashboardTask.task.status === "active" ||
+      dashboardTask.task.status === "pending"
+    ) {
+      visibleQueueOrder += 1;
+
+      return {
+        ...dashboardTask,
+        displayQueueOrder: visibleQueueOrder,
+        displayQueueLabel: `队列 #${visibleQueueOrder}`,
+      };
+    }
+
+    return dashboardTask;
+  });
+  const currentTask = selectCurrentTask(allTasks);
+  const filteredTasks = filterDashboardTasks(allTasks, activeFilter);
+  // An explicit ?taskId= link always wins. Otherwise the focus card follows the
+  // same "my own work" task the queue is built from, not merely the first task
+  // in the filtered list.
+  const requestedTask = filteredTasks.find((task) => task.task.id === input.selectedTaskId);
+  const currentTaskIsVisible = Boolean(currentTask && filteredTasks.some((task) => task.task.id === currentTask.task.id));
+  const selectedTask =
+    requestedTask
+    ?? (currentTaskIsVisible ? currentTask : null)
+    ?? filteredTasks[0]
+    ?? allTasks.find((task) => task.task.id === input.selectedTaskId)
+    ?? currentTask;
+
+  return { allTasks, currentTask, filteredTasks, selectedTask };
+}
+
+export interface WorkbenchDashboardHomeData extends Omit<WorkbenchDashboardData, "allTasks" | "inboxGroups"> {
+  queueTasks: WorkbenchDashboardTask[];
+  totalInboxCount: number;
+  filteredInboxCount: number;
+  relatedDocumentTotal: number;
+}
+
+type HomeDependencies = WorkbenchDashboardDependencies & {
+  listWorkbenchInboxTaskProjections: typeof listWorkbenchInboxTaskProjections;
+  hydrateWorkbenchInboxTasks: typeof hydrateWorkbenchInboxTasks;
+  getLatestWorkbenchTaskStatusMessage: typeof getLatestWorkbenchTaskStatusMessage;
+};
+
+export async function getWorkbenchDashboardHomeData(
+  input: WorkbenchDashboardInput,
+  dependencies: Partial<HomeDependencies> = {},
+): Promise<WorkbenchDashboardHomeData> {
+  const deps = { ...DEFAULT_DEPENDENCIES, listWorkbenchInboxTaskProjections, hydrateWorkbenchInboxTasks, getLatestWorkbenchTaskStatusMessage, ...dependencies };
+  const now = deps.getNow();
+  const scope = { teamId: input.teamId, userId: input.userId, ...(input.companyId ? { companyId: input.companyId } : {}), ...(input.ownerType ? { ownerType: input.ownerType } : {}) };
+  const activeFilter = normalizeDashboardFilterKey(input.filterKey);
+  const activeView = normalizeDashboardViewKey(input.viewKey);
+  const [projections, teamOverview, devices, documents, credentials, projects] = await Promise.all([
+    deps.listWorkbenchInboxTaskProjections(scope), deps.getTeamOverview(scope), deps.getWorkbenchDevices({ teamId: input.teamId }),
+    deps.listAccessibleProjectDocuments({ userId: input.userId, ...(input.companyId ? { companyId: input.companyId } : {}), ...(input.ownerType ? { ownerType: input.ownerType } : {}) }),
+    deps.listWorkbenchMcpCredentials({ userId: input.userId }),
+    deps.getWorkbenchProjects({ userId: input.userId, ...(input.companyId ? { companyId: input.companyId } : {}), ...(input.ownerType ? { ownerType: input.ownerType } : {}) }),
+  ]);
+  const decision = buildDashboardDecision(projections, documents, credentials, now, activeFilter, input);
+  const queue = decision.allTasks.filter((task) => task.ownership === "mine").slice(0, 8);
+  const taskIds = [...new Set([...queue.map((task) => task.task.id), ...(decision.currentTask ? [decision.currentTask.task.id] : []), ...(decision.selectedTask ? [decision.selectedTask.task.id] : [])])];
+  const hydrated = await deps.hydrateWorkbenchInboxTasks({ ...scope, taskIds });
+  const byId = new Map(hydrated.map((task) => [task.task.id, task]));
+  const resolve = (projection: DashboardTaskProjection | null): WorkbenchDashboardTask | null => {
+    if (!projection) return null;
+    const full = byId.get(projection.task.id);
+    // 并发删除/权限变化时不泄漏轻投影，也不绕过水合时的权限约束。
+    return full ? { ...projection, ...full } : null;
+  };
+  const currentTask = resolve(decision.currentTask);
+  const selectedTask = resolve(decision.selectedTask);
+  let detail: WorkbenchDashboardDetail | null = null;
+  let relatedDocumentTotal = 0;
+  if (selectedTask) {
+    const [timeline, statusMessage] = await Promise.all([
+      deps.getWorkflowTimeline({ workflowId: selectedTask.workflow.id, limit: 8 }),
+      deps.getLatestWorkbenchTaskStatusMessage({ workflowId: selectedTask.workflow.id, taskId: selectedTask.task.id }),
+    ]);
+    const relatedDocuments = documents.filter((document) => document.projectId === selectedTask.project.id);
+    relatedDocumentTotal = relatedDocuments.length;
+    detail = buildDashboardDetail({ task: selectedTask, workflowDescription: timeline.workflow?.description ?? null, relatedDocuments: relatedDocuments.slice(0, 3), credentials, timelineEvents: timeline.events, statusMessage, now });
+  }
+  return {
+    queueTasks: queue.map(resolve).filter((task): task is WorkbenchDashboardTask => task !== null),
+    totalInboxCount: decision.allTasks.length, filteredInboxCount: decision.filteredTasks.length, relatedDocumentTotal,
+    currentTask, selectedTaskId: selectedTask?.task.id ?? null, activeFilter, activeView, detail,
+    stats: buildDashboardStats({ tasks: decision.allTasks, devices }), actionSignals: buildDashboardActionSignals(decision.allTasks),
+    team: teamOverview.team, members: teamOverview.members, devices, quickCreateProjects: projects,
+  };
+}
+
 export async function getWorkbenchDashboardData(
   input: WorkbenchDashboardInput,
   dependencies: Partial<WorkbenchDashboardDependencies> = {},
@@ -990,46 +1159,9 @@ export async function getWorkbenchDashboardData(
       }),
     ]);
 
-  const documentCountByProjectId = new Map<string, number>();
-
-  for (const document of documents) {
-    documentCountByProjectId.set(
-      document.projectId,
-      (documentCountByProjectId.get(document.projectId) ?? 0) + 1,
-    );
-  }
-
-  let visibleQueueOrder = 0;
-  const allTasks = inboxTasks.map((task) => {
-    const dashboardTask = createDashboardTask({
-      task,
-      hasDocuments: (documentCountByProjectId.get(task.project.id) ?? 0) > 0,
-      hasCredentials: credentials.length > 0,
-      now,
-    });
-
-    if (
-      dashboardTask.task.status === "active" ||
-      dashboardTask.task.status === "pending"
-    ) {
-      visibleQueueOrder += 1;
-
-      return {
-        ...dashboardTask,
-        displayQueueOrder: visibleQueueOrder,
-        displayQueueLabel: `队列 #${visibleQueueOrder}`,
-      };
-    }
-
-    return dashboardTask;
-  });
-  const currentTask = selectCurrentTask(allTasks);
-  const filteredTasks = filterDashboardTasks(allTasks, activeFilter);
-  const selectedTask =
-    filteredTasks.find((task) => task.task.id === input.selectedTaskId)
-    ?? filteredTasks[0]
-    ?? allTasks.find((task) => task.task.id === input.selectedTaskId)
-    ?? currentTask;
+  const { allTasks, currentTask, filteredTasks, selectedTask } = buildDashboardDecision(
+    inboxTasks, documents, credentials, now, activeFilter, input,
+  );
 
   let detail: WorkbenchDashboardDetail | null = null;
 

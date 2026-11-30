@@ -35,6 +35,21 @@ interface WorkbenchOverviewDependencies {
   getWorkflowTimeline: typeof getWorkflowTimeline;
 }
 
+/** 通知只需 legacy 当前任务与完整时间线，不附带团队和设备重查询。 */
+export async function getWorkbenchNotificationOverview(
+  input: WorkbenchOverviewInput,
+  dependencies: Pick<WorkbenchOverviewDependencies, "getCurrentTaskForUser" | "getWorkflowTimeline"> = {
+    getCurrentTaskForUser,
+    getWorkflowTimeline,
+  },
+): Promise<Pick<WorkbenchOverviewResult, "currentTask" | "timeline">> {
+  const { currentTask } = await dependencies.getCurrentTaskForUser(input);
+  const timeline = currentTask
+    ? await dependencies.getWorkflowTimeline({ workflowId: currentTask.workflow.id })
+    : { workflow: null, events: [] };
+  return { currentTask, timeline };
+}
+
 export async function getWorkbenchOverview(
   input: WorkbenchOverviewInput,
   dependencies: WorkbenchOverviewDependencies = {

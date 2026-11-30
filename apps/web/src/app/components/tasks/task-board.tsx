@@ -53,12 +53,12 @@ function statusMoveCommand(from: string, to: string) {
 
 function DraggableTask({ task, queryString, currentTaskId }: { task: TaskListItem; queryString: string; currentTaskId?: string | undefined }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: `task:${task.id}`, data: { taskId: task.id } });
-  return <article ref={setNodeRef} className={isDragging ? "min-h-28 rounded-md border border-[#0969da] bg-white p-3 opacity-60 shadow-sm" : "min-h-28 rounded-md border border-[#d0d7de] bg-white p-3 shadow-sm"}>
+  return <article ref={setNodeRef} className={isDragging ? "min-h-28 rounded-md border border-[#0969da] bg-white p-3 opacity-60 shadow-sm" : "min-h-28 rounded-md border border-[#ccd5e1] bg-white p-3 shadow-sm"}>
     <div className="flex items-start gap-2">
-      <button type="button" aria-label={`移动${task.title}`} title={`移动${task.title}`} {...attributes} {...listeners} className="grid h-7 w-7 shrink-0 place-items-center text-[#8c959f]"><GripVertical size={15} /></button>
-      <div className="min-w-0 flex-1">{task.shortId ? <div className="mb-0.5 font-mono text-[11px] text-[#57606a]">{task.shortId}</div> : null}<Link data-task-detail-trigger="" aria-current={currentTaskId === task.id ? "true" : undefined} href={buildTaskCenterHref(queryString, task.id)} className="block break-words text-sm font-semibold text-[#0969da] hover:underline">{task.title}</Link><div className="mt-1 text-xs text-[#57606a]">{task.status.name}</div></div>
+      <button type="button" aria-label={`移动${task.title}`} title={`移动${task.title}`} {...attributes} {...listeners} className="grid h-7 w-7 shrink-0 place-items-center text-[#97a5b7]"><GripVertical size={15} /></button>
+      <div className="min-w-0 flex-1">{task.shortId ? <div className="mb-0.5 font-mono text-[11px] text-[#5d6b83]">{task.shortId}</div> : null}<Link data-task-detail-trigger="" aria-current={currentTaskId === task.id ? "true" : undefined} href={buildTaskCenterHref(queryString, task.id)} className="block break-words text-sm font-semibold text-[#0969da] hover:underline">{task.title}</Link><div className="mt-1 text-xs text-[#5d6b83]">{task.status.name}</div></div>
     </div>
-    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#57606a]">
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#5d6b83]">
       {task.blocker ? <span className="inline-flex items-center gap-1 text-[#cf222e]"><AlertTriangle size={12} />阻塞</span> : null}
       {task.dueAt ? <span className="inline-flex items-center gap-1"><CalendarClock size={12} />{new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit" }).format(new Date(task.dueAt))}</span> : null}
       <span>{task.assignee?.name ?? "未指派"}</span>
@@ -68,9 +68,9 @@ function DraggableTask({ task, queryString, currentTaskId }: { task: TaskListIte
 
 function BoardColumn({ groupKey, label, tasks, queryString, currentTaskId }: { groupKey: string; label: string; tasks: readonly TaskListItem[]; queryString: string; currentTaskId?: string | undefined }) {
   const { setNodeRef, isOver } = useDroppable({ id: `group:${groupKey}`, data: { groupKey } });
-  return <section ref={setNodeRef} role="group" aria-label={label} className={isOver ? "flex h-full w-[288px] shrink-0 flex-col border-r border-[#d0d7de] bg-[#ddf4ff]" : "flex h-full w-[288px] shrink-0 flex-col border-r border-[#d0d7de] bg-[#f6f8fa]"}>
-    <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#d0d7de] px-3 text-sm font-semibold"><span>{label}</span><span className="text-xs font-normal text-[#57606a]">{tasks.length}</span></div>
-    <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2">{tasks.map((task) => <DraggableTask key={task.id} task={task} queryString={queryString} currentTaskId={currentTaskId} />)}{tasks.length === 0 ? <div className="px-2 py-6 text-center text-xs text-[#8c959f]">暂无任务</div> : null}</div>
+  return <section ref={setNodeRef} role="group" aria-label={label} className={isOver ? "flex h-full w-[288px] shrink-0 flex-col border-r border-[#ccd5e1] bg-[#ddf4ff]" : "flex h-full w-[288px] shrink-0 flex-col border-r border-[#ccd5e1] bg-[#f2f5fa]"}>
+    <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#ccd5e1] px-3 text-sm font-semibold"><span>{label}</span><span className="text-xs font-normal text-[#5d6b83]">{tasks.length}</span></div>
+    <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2">{tasks.map((task) => <DraggableTask key={task.id} task={task} queryString={queryString} currentTaskId={currentTaskId} />)}{tasks.length === 0 ? <div className="px-2 py-6 text-center text-xs text-[#97a5b7]">暂无任务</div> : null}</div>
   </section>;
 }
 

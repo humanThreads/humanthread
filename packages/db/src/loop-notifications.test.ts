@@ -70,6 +70,9 @@ const baseInput = {
 } as const;
 
 describe("Loop notification intents", () => {
+  it("shows a stopped automatic continuation as an actionable notification", () => {
+    expect(deriveLoopNotificationLevel("loop.continuation.blocked")).toBe("action_required");
+  });
   it.each([
     "workflow_requirement_pending",
     "workflow_mention",

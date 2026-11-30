@@ -97,10 +97,10 @@ function WorkbenchAvatar({
 }
 
 const ACCOUNT_MENU_ITEM_CLASS_NAME =
-  "flex min-h-9 cursor-default select-none items-center gap-2.5 rounded-md px-2.5 text-sm font-medium text-[#24292f] outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-[#f6f8fa]";
+  "flex min-h-9 cursor-default select-none items-center gap-2.5 rounded-md px-2.5 text-sm font-medium text-[#17233a] outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-[#f2f5fa]";
 
 const WORKBENCH_USER_MENU_POPOVER_CLASS_NAME =
-  "z-[90] w-[min(288px,calc(100vw-16px))] translate-y-1 rounded-lg border border-[#d0d7de] bg-white p-1.5 text-[#24292f] opacity-0 shadow-[0_12px_32px_rgba(31,35,40,0.16)] outline-none transition duration-150 data-[state=open]:translate-y-0 data-[state=open]:opacity-100 motion-reduce:transition-none";
+  "z-[90] w-[min(288px,calc(100vw-16px))] translate-y-1 rounded-lg border border-[#ccd5e1] bg-white p-1.5 text-[#17233a] opacity-0 shadow-[0_12px_32px_rgba(31,35,40,0.16)] outline-none transition duration-150 data-[state=open]:translate-y-0 data-[state=open]:opacity-100 motion-reduce:transition-none";
 
 function LogoutMenuItem({
   pending,
@@ -166,7 +166,7 @@ export function WorkbenchUserMenu({
         <button
           type="button"
           aria-label="打开账号菜单"
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-transparent outline-none transition-colors hover:bg-[#f6f8fa] focus-visible:ring-2 focus-visible:ring-[#0969da] focus-visible:ring-offset-1 data-[state=open]:bg-[#f6f8fa]"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-transparent outline-none transition-colors hover:bg-[#f2f5fa] focus-visible:ring-2 focus-visible:ring-[#0969da] focus-visible:ring-offset-1 data-[state=open]:bg-[#f2f5fa]"
         >
           <WorkbenchAvatar
             name={name}
@@ -194,12 +194,12 @@ export function WorkbenchUserMenu({
               textClassName="text-[11px]"
             />
             <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold text-[#24292f]">{displayName}</span>
-              <span className="mt-0.5 block truncate text-xs font-normal text-[#57606a]">{email ?? "未登录"}</span>
+              <span className="block truncate text-sm font-semibold text-[#17233a]">{displayName}</span>
+              <span className="mt-0.5 block truncate text-xs font-normal text-[#5d6b83]">{email ?? "未登录"}</span>
             </span>
           </DropdownMenu.Label>
 
-          <DropdownMenu.Separator className="my-1 h-px bg-[#d8dee4]" />
+          <DropdownMenu.Separator className="my-1 h-px bg-[#dde4ee]" />
           <DropdownMenu.Item asChild>
             <Link href="/settings" className={ACCOUNT_MENU_ITEM_CLASS_NAME}>
               <Settings size={16} aria-hidden="true" />
@@ -219,7 +219,7 @@ export function WorkbenchUserMenu({
             </Link>
           </DropdownMenu.Item>
 
-          <DropdownMenu.Separator className="my-1 h-px bg-[#d8dee4]" />
+          <DropdownMenu.Separator className="my-1 h-px bg-[#dde4ee]" />
           <LogoutMenuItem pending={pending} onLogout={logout} />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

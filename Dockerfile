@@ -1,4 +1,4 @@
-ARG NODE_BASE_IMAGE=node:24-bookworm-slim
+ARG NODE_BASE_IMAGE=internal.example.com/library/node:24-bookworm-slim
 
 FROM ${NODE_BASE_IMAGE} AS base
 
@@ -6,9 +6,9 @@ ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 ENV NEXT_TELEMETRY_DISABLED="1"
 
-ARG NPM_REGISTRY=https://registry.npmjs.org/
-ARG APT_MIRROR=http://deb.debian.org/debian
-ARG APT_SECURITY_MIRROR=http://deb.debian.org/debian-security
+ARG NPM_REGISTRY=http://internal.example.com:8081/repository/npm-public/
+ARG APT_MIRROR=http://mirrors.ustc.edu.cn/debian
+ARG APT_SECURITY_MIRROR=http://mirrors.ustc.edu.cn/debian-security
 ENV NPM_CONFIG_REGISTRY=$NPM_REGISTRY
 ENV COREPACK_NPM_REGISTRY=$NPM_REGISTRY
 
@@ -33,11 +33,13 @@ FROM base AS deps
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts tsconfig.base.json ./
 COPY apps/web/package.json apps/web/package.json
+COPY apps/local-agent/package.json apps/local-agent/package.json
 COPY apps/orchestration-worker/package.json apps/orchestration-worker/package.json
 COPY apps/live-relay/package.json apps/live-relay/package.json
 COPY packages/cli-wrapper/package.json packages/cli-wrapper/package.json
 COPY packages/db/package.json packages/db/package.json
 COPY packages/shared/package.json packages/shared/package.json
+COPY packages/plugin-sdk/package.json packages/plugin-sdk/package.json
 COPY packages/workbench-client/package.json packages/workbench-client/package.json
 COPY packages/workflow-core/package.json packages/workflow-core/package.json
 COPY packages/orchestration-core/package.json packages/orchestration-core/package.json
@@ -59,6 +61,7 @@ ENV NEXT_PUBLIC_HUMANTHREAD_BUILD_REVISION="$NEXT_PUBLIC_HUMANTHREAD_BUILD_REVIS
 RUN pnpm db:generate
 RUN pnpm --filter @humanthread/shared build
 RUN pnpm --filter @humanthread/workflow-core build
+RUN pnpm --filter @humanthread/plugin-sdk build
 RUN pnpm --filter @humanthread/orchestration-core build
 RUN pnpm --filter @humanthread/db build
 RUN pnpm --filter @humanthread/orchestration-worker build

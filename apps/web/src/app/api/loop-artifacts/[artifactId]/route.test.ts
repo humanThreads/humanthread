@@ -27,7 +27,7 @@ describe("Loop review Artifact route", () => {
     });
   });
 
-  it("serves only an authorized, non-executable inline HTML preview", async () => {
+  it("serves only an authorized HTML preview with isolated local interactions", async () => {
     const response = await GET(new Request("http://localhost/api/loop-artifacts/x"), {
       params: Promise.resolve({ artifactId: "a".repeat(32) }),
     });
@@ -42,6 +42,9 @@ describe("Loop review Artifact route", () => {
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(response.headers.get("content-security-policy")).toContain("sandbox");
+    expect(response.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
+    expect(response.headers.get("content-security-policy")).toContain("script-src 'unsafe-inline'");
+    expect(response.headers.get("content-security-policy")).not.toContain("allow-same-origin");
     expect(await response.text()).toContain("fine");
   });
 });

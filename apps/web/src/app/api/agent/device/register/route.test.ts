@@ -52,7 +52,7 @@ describe("POST /api/agent/device/register", () => {
         body: JSON.stringify({
           userId: "user_owner",
           deviceId: "device_mac_1",
-          deviceName: "agent-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
           capabilitySnapshot: {
             providers: [{ name: "codex", version: "0.108.0" }],
@@ -89,7 +89,7 @@ describe("POST /api/agent/device/register", () => {
     expect(vi.mocked(registerAgentDevice)).toHaveBeenCalledWith({
       userId: "user_owner",
       deviceId: "device_mac_1",
-      deviceName: "agent-macbook",
+      deviceName: "caoty-macbook",
       platform: "macos",
       capabilitySnapshot: {
         providers: [{ name: "codex", version: "0.108.0" }],
@@ -115,7 +115,7 @@ describe("POST /api/agent/device/register", () => {
       body: JSON.stringify({
         userId: "user_owner",
         deviceId: "device_mac_1",
-        deviceName: "agent-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
         capabilitySnapshot: {
           providers: [{ name: "codex", version: "unknown" }],
@@ -154,7 +154,7 @@ describe("POST /api/agent/device/register", () => {
       body: JSON.stringify({
         userId: "user_owner",
         deviceId: "device_mac_1",
-        deviceName: "agent-macbook",
+        deviceName: "caoty-macbook",
         platform: "macos",
         capabilitySnapshot: {
           providers: [{ name: "codex", version: "unknown" }],
@@ -193,7 +193,7 @@ describe("POST /api/agent/device/register", () => {
         body: JSON.stringify({
           userId: "user_owner",
           deviceId: "device_mac_1",
-          deviceName: "agent-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
           capabilitySnapshot: {
             providers: [{ name: "codex", version: "0.108.0", token: "raw" }],
@@ -256,7 +256,7 @@ describe("POST /api/agent/device/register", () => {
         body: JSON.stringify({
           userId: "user_owner",
           deviceId: "device_mac_1",
-          deviceName: "agent-macbook",
+          deviceName: "caoty-macbook",
           platform: "macos",
           capabilitySnapshot: {
             providers: [{ name: "codex", version: "0.108.0" }],

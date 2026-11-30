@@ -12,7 +12,7 @@ describe("workbench auth guard", () => {
   it("treats a resolved database Web session as authenticated", () => {
     expect(
       isWorkbenchSessionAuthenticated({
-        loginEmail: "alice@example.com",
+        loginEmail: "caoty@luckydcms.com",
         selectedUserId: null,
         webSessionId: "a".repeat(32),
         context: {

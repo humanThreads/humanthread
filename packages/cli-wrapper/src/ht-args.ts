@@ -4,7 +4,8 @@ export type HtArgs =
   | { command: "doctor"; json: boolean }
   | { command: "repair"; stageId: string; json: boolean }
   | { command: "migrate"; stageId: string; json: boolean }
-  | { command: "worker_run"; platformUrl: string; poolTokenEnv: string; stateDir: string; json: boolean }
+  | { command: "worker_run"; transport: { kind: "pool"; platformUrl: string; poolTokenEnv: string }; stateDir: string; json: boolean }
+  | { command: "worker_run"; transport: { kind: "gateway"; gatewaySessionFile: string }; stateDir: string; json: boolean }
   | { command: "version"; json: boolean }
   | { command: "help"; json: boolean };
 
@@ -49,14 +50,24 @@ export function parseHtArgs(argv: string[]): HtArgs {
     if (argv[1] !== "run") throw argumentError("ht worker requires the run subcommand");
     const platformUrl = optionValue(argv, "--platform-url");
     const poolTokenEnv = optionValue(argv, "--pool-token-env");
+    const gatewaySessionFile = optionValue(argv, "--gateway-session-file");
     const stateDir = optionValue(argv, "--state-dir");
-    if (!platformUrl) throw argumentError("ht worker run requires --platform-url");
-    try { new URL(platformUrl); } catch { throw argumentError("--platform-url must be an absolute URL"); }
-    if (!poolTokenEnv || !/^[A-Z][A-Z0-9_]{0,127}$/u.test(poolTokenEnv)) {
-      throw argumentError("ht worker run requires --pool-token-env <ENV_NAME>");
+    if (Boolean(poolTokenEnv) === Boolean(gatewaySessionFile)) {
+      throw argumentError("ht worker run requires exactly one of --pool-token-env or --gateway-session-file");
+    }
+    if (poolTokenEnv) {
+      if (!platformUrl) throw argumentError("ht worker run requires --platform-url");
+      try { new URL(platformUrl); } catch { throw argumentError("--platform-url must be an absolute URL"); }
+      if (!/^[A-Z][A-Z0-9_]{0,127}$/u.test(poolTokenEnv)) {
+        throw argumentError("ht worker run requires --pool-token-env <ENV_NAME>");
+      }
+    } else if (!gatewaySessionFile?.startsWith("/")) {
+      throw argumentError("--gateway-session-file must be an absolute path");
     }
     if (!stateDir || !stateDir.startsWith("/")) throw argumentError("ht worker run requires an absolute --state-dir");
-    return { command: "worker_run", platformUrl, poolTokenEnv, stateDir, json };
+    return poolTokenEnv
+      ? { command: "worker_run", transport: { kind: "pool", platformUrl: platformUrl!, poolTokenEnv }, stateDir, json }
+      : { command: "worker_run", transport: { kind: "gateway", gatewaySessionFile: gatewaySessionFile! }, stateDir, json };
   }
   throw argumentError(`Unknown ht command: ${command}`);
 }

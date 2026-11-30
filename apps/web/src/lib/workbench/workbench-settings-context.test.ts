@@ -9,8 +9,8 @@ describe("workbench settings context", () => {
   it("projects the current user and derives company management capability", async () => {
     const userFindUnique = vi.fn().mockResolvedValue({
       id: "user_1",
-      name: "Alice",
-      email: "alice@example.com",
+      name: "Caoty",
+      email: "caoty@example.com",
       avatarUrl: "/avatars/user_1.png",
       status: "active",
       isSiteAdmin: true,
@@ -45,8 +45,8 @@ describe("workbench settings context", () => {
     expect(context).toEqual({
       user: {
         id: "user_1",
-        name: "Alice",
-        email: "alice@example.com",
+        name: "Caoty",
+        email: "caoty@example.com",
         avatarUrl: "/avatars/user_1.png",
         status: "active",
       },

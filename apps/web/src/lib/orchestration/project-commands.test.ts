@@ -30,6 +30,7 @@ describe("project orchestration commands", () => {
       authorize: vi.fn().mockResolvedValue(undefined),
       loadProject: vi.fn().mockResolvedValue({ id: "project_1", status: "draft", version: 7 }),
       listMilestones: vi.fn().mockResolvedValue([{ id: "m1", status: "planned" }]),
+      listLiveWorkerInstances: vi.fn().mockResolvedValue([]),
       execute,
     } as never).then((result) => {
       expect(result).toMatchObject({ status: "completed" });
@@ -40,11 +41,71 @@ describe("project orchestration commands", () => {
     });
   });
 
+  it("refuses to close a project while its Worker pool still has a live instance", async () => {
+    // 完成/关闭前必须没有存活 Worker 实例：否则正在跑的执行会被终态项目
+    // 悬在那里，既不会继续也不能再领取。
+    const dependencies = {
+      authorize: vi.fn().mockResolvedValue(undefined),
+      loadProject: vi.fn().mockResolvedValue({ id: "project_1", status: "active", version: 3 }),
+      listMilestones: vi.fn().mockResolvedValue([{ id: "m1", status: "completed" }]),
+      listLiveWorkerInstances: vi.fn().mockResolvedValue([{ instanceId: "ht-ht-abc", lastSeenAt: new Date("2026-10-15T06:00:00.000Z") }]),
+      execute: vi.fn(),
+    };
+
+    await expect(completeProject({
+      projectId: "project_1",
+      actor: { type: "user", id: "user_owner" },
+      commandId: "cmd_complete_live_worker",
+      correlationId: "project:project_1",
+      expectedVersion: 3,
+    }, dependencies as never)).rejects.toMatchObject({ code: "worker_instances_alive" });
+    expect(dependencies.execute).not.toHaveBeenCalled();
+  });
+
+  it("closes a project once every Worker instance has gone", async () => {
+    const execute = vi.fn(async ({ result }) => result);
+    const dependencies = {
+      authorize: vi.fn().mockResolvedValue(undefined),
+      loadProject: vi.fn().mockResolvedValue({ id: "project_1", status: "active", version: 3 }),
+      listMilestones: vi.fn().mockResolvedValue([{ id: "m1", status: "completed" }]),
+      listLiveWorkerInstances: vi.fn().mockResolvedValue([]),
+      execute,
+    };
+
+    await expect(completeProject({
+      projectId: "project_1",
+      actor: { type: "user", id: "user_owner" },
+      commandId: "cmd_complete_no_worker",
+      correlationId: "project:project_1",
+      expectedVersion: 3,
+    }, dependencies as never)).resolves.toMatchObject({ status: "completed" });
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ eventType: "project.completed" }));
+  });
+
+  it("refuses to archive a project while its Worker pool still has a live instance", async () => {
+    const dependencies = {
+      authorize: vi.fn().mockResolvedValue(undefined),
+      loadProject: vi.fn().mockResolvedValue({ id: "project_1", status: "completed", version: 9 }),
+      listLiveWorkerInstances: vi.fn().mockResolvedValue([{ instanceId: "ht-ht-abc", lastSeenAt: new Date("2026-10-15T06:00:00.000Z") }]),
+      execute: vi.fn(),
+    };
+
+    await expect(archiveProject({
+      projectId: "project_1",
+      actor: { type: "user", id: "user_owner" },
+      commandId: "cmd_archive_live_worker",
+      correlationId: "project:project_1",
+      expectedVersion: 9,
+    }, dependencies as never)).rejects.toMatchObject({ code: "worker_instances_alive" });
+    expect(dependencies.execute).not.toHaveBeenCalled();
+  });
+
   it("refuses to complete while required milestones are open unless forced", async () => {
     const dependencies = {
       authorize: vi.fn().mockResolvedValue(undefined),
       loadProject: vi.fn().mockResolvedValue({ id: "project_1", status: "active", version: 3 }),
       listMilestones: vi.fn().mockResolvedValue([{ id: "m1", status: "active" }, { id: "m2", status: "completed" }]),
+      listLiveWorkerInstances: vi.fn().mockResolvedValue([]),
       execute: vi.fn(),
     };
 
@@ -63,6 +124,7 @@ describe("project orchestration commands", () => {
       authorize: vi.fn().mockResolvedValue(undefined),
       loadProject: vi.fn().mockResolvedValue({ id: "project_1", status: "active", version: 3 }),
       listMilestones: vi.fn().mockResolvedValue([{ id: "m1", status: "active" }]),
+      listLiveWorkerInstances: vi.fn().mockResolvedValue([]),
       execute: vi.fn(),
     };
 
@@ -93,6 +155,7 @@ describe("project orchestration commands", () => {
         { id: "m1", status: "completed" },
         { id: "m2", status: "cancelled" },
       ]),
+      listLiveWorkerInstances: vi.fn().mockResolvedValue([]),
       execute,
     } as never)).resolves.toMatchObject({ status: "completed" });
 
@@ -116,6 +179,7 @@ describe("project orchestration commands", () => {
       authorize: vi.fn().mockResolvedValue(undefined),
       loadProject: vi.fn().mockResolvedValue({ id: "project_1", status: "completed", version: 9 }),
       listMilestones: vi.fn().mockResolvedValue([]),
+      listLiveWorkerInstances: vi.fn().mockResolvedValue([]),
       execute,
     } as never)).resolves.toMatchObject({ status: "archived" });
 
@@ -133,6 +197,7 @@ describe("project orchestration commands", () => {
       authorize: vi.fn().mockResolvedValue(undefined),
       loadProject: vi.fn().mockResolvedValue({ id: "project_1", status: "planned", version: 2 }),
       listMilestones: vi.fn().mockResolvedValue([]),
+      listLiveWorkerInstances: vi.fn().mockResolvedValue([]),
       execute: vi.fn(),
     })).rejects.toMatchObject({ code: "validation_failed" });
   });
@@ -154,6 +219,7 @@ describe("project orchestration commands", () => {
       authorize: vi.fn().mockResolvedValue(undefined),
       loadProject: vi.fn().mockResolvedValue({ id: "project_1", status: "draft", version: 1 }),
       listMilestones: vi.fn(),
+      listLiveWorkerInstances: vi.fn().mockResolvedValue([]),
       execute,
     })).resolves.toMatchObject({ projectId: "project_1", status: "planned", version: 2 });
 

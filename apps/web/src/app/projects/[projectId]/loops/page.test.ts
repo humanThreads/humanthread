@@ -114,11 +114,11 @@ describe("Project Loop settings page", () => {
         localDeviceId: "device_1",
         status: "ready",
         configurationVersion: 2,
-        localDevice: { name: "Alice MacBook" },
+        localDevice: { name: "Caoty MacBook" },
       }],
       triggerTypes: ["manual", "task_event"],
     })).toMatchObject({
-      project: { id: "project_1", workspaceBindings: [{ id: "workspace_1", deviceName: "Alice MacBook" }] },
+      project: { id: "project_1", workspaceBindings: [{ id: "workspace_1", deviceName: "Caoty MacBook" }] },
       definitions: [{ versions: [{
         id: "version_3",
         humanGateCount: 0,

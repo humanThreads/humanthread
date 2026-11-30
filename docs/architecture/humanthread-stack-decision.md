@@ -19,7 +19,7 @@ HumanThread MVP 使用以下技术栈：
 | 共享类型 | TypeScript package |
 | 工作流核心 | TypeScript package |
 | CLI 包装器 | Node.js + TypeScript |
-| 三端客户端 | Electron + React + TypeScript（主进程承接原生能力；Android 使用 Capacitor 壳复用 Web 工作台） |
+| 三端客户端 | Electron + React + TypeScript（主进程承接原生能力；Android 使用 Capacitor 壳，见 docs/architecture/mobile-android-client.md） |
 | 会话恢复 | 抽象 Session Adapter；macOS/Linux/WSL 使用 tmux；Windows 后续 ConPTY 或降级 |
 
 ## 2. 关键约束

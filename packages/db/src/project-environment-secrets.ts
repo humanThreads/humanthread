@@ -31,15 +31,22 @@ interface SecretDb { $transaction<T>(callback: (tx: SecretTx) => Promise<T>): Pr
 export interface ProjectEnvironmentSecretDependencies {
   db: SecretDb;
   encryptionKey: string;
+  /** Older keys kept for reading ciphertext written before a key migration. */
+  fallbackEncryptionKeys?: readonly string[];
   assertCanReadProject: typeof assertCanReadProject;
   assertCanWriteProject: typeof assertCanWriteProject;
   createId: (parts: readonly string[]) => string;
   now: Date;
 }
 
+// Project credentials were originally sealed with the Worker model-site key
+// before a dedicated project key existed. Clusters that predate that split
+// still hold ciphertext under the older key, so both candidates are kept, in
+// order, and decryption falls back instead of failing the Worker claim.
 const DEFAULT_DEPENDENCIES: ProjectEnvironmentSecretDependencies = {
   db: prisma as unknown as SecretDb,
-  encryptionKey: process.env.HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY ?? process.env.HUMANTHREAD_WORKER_MODEL_SITE_ENCRYPTION_KEY ?? "",
+  encryptionKey: projectSecretEncryptionKey(),
+  fallbackEncryptionKeys: projectSecretFallbackEncryptionKeys(),
   assertCanReadProject,
   assertCanWriteProject,
   createId: derivedPersistenceId,
@@ -166,7 +173,9 @@ export async function resolveProjectEnvironmentSecrets(input: { projectId: strin
   const names = [...new Set(input.names.map(secretName))];
   const rows = await resolved.db.$transaction((tx) => tx.projectEnvironmentSecret.findMany({ where: { projectDigest: digest, name: { in: names }, status: "active" } }));
   const values: Record<string, string> = {};
-  for (const row of rows) values[row.name] = decryptWorkerSecret(row.encryptedValue, resolved.encryptionKey, "HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY");
+  for (const row of rows) {
+    values[row.name] = decryptProjectSecret(row.encryptedValue, resolved.encryptionKey, resolved.fallbackEncryptionKeys ?? []);
+  }
   return values;
 }
 
@@ -233,4 +242,37 @@ export async function revokeProjectEnvironmentSecrets(input: {
   names: string[];
 }, dependencies?: Partial<ProjectEnvironmentSecretDependencies>): Promise<SecretMetadata[]> {
   return replaceProjectEnvironmentSecrets({ ...input, values: {} }, dependencies);
+}
+
+function projectSecretEncryptionKey(): string {
+  return process.env.HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY
+    ?? process.env.HUMANTHREAD_WORKER_MODEL_SITE_ENCRYPTION_KEY
+    ?? "";
+}
+
+function projectSecretFallbackEncryptionKeys(): readonly string[] {
+  const primary = projectSecretEncryptionKey();
+  return [
+    process.env.HUMANTHREAD_WORKER_MODEL_SITE_ENCRYPTION_KEY ?? "",
+    process.env.HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY ?? "",
+  ].filter((candidate) => candidate !== "" && candidate !== primary);
+}
+
+/**
+ * Reads one stored project credential, trying the configured key first and the
+ * legacy keys after it. Rotation writes new ciphertext under the primary key,
+ * so this only ever rescues rows written before a key migration.
+ */
+export function decryptProjectSecret(encrypted: string, primaryKey: string, fallbackKeys: readonly string[] = []): string {
+  const candidates = [primaryKey, ...fallbackKeys].filter((candidate) => candidate !== "");
+  let lastError: unknown = null;
+  for (const candidate of candidates) {
+    try {
+      return decryptWorkerSecret(encrypted, candidate, "HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY");
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (lastError) throw lastError;
+  throw Object.assign(new Error("HUMANTHREAD_PROJECT_ENVIRONMENT_SECRET_ENCRYPTION_KEY is not configured"), { code: "worker_pool_configuration_required" });
 }
